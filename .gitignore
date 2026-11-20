@@ -1,0 +1,33 @@
+# build outputs
+/bin/
+/dist/
+/target/
+**/target/
+*.exe
+# go
+/.gocache/
+# python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+# node
+node_modules/
+.next/
+out/
+coverage/
+playwright-report/
+test-results/
+*.tsbuildinfo
+# runtime state
+/.rolloutlab/
+/var/
+*.log
+# secrets never committed
+.env
+*.pem
+*.key
+!**/testdata/**/*.pem
