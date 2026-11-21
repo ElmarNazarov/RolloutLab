@@ -1,0 +1,16 @@
+[package]
+name = "rolloutlab-ir"
+description = "Canonical transition IR for RolloutLab: model, state, actions, reducer and invariants"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+hex.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true

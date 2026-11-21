@@ -1,0 +1,15 @@
+[package]
+name = "rolloutlab-solver-protocol"
+description = "Finite constraint encoding, SMT-LIB2 emission and isolated solver helper protocol"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+rolloutlab-ir.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
