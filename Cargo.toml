@@ -1,0 +1,25 @@
+[workspace]
+resolver = "3"
+members = ["crates/ir", "crates/planner", "crates/trace-reducer", "crates/solver-protocol"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+repository = "https://example.invalid/rolloutlab"
+rust-version = "1.85"
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+hex = "0.4"
+petgraph = "0.8"
+proptest = "1"
+rolloutlab-ir = { path = "crates/ir" }
+rolloutlab-solver-protocol = { path = "crates/solver-protocol" }
+rolloutlab-trace-reducer = { path = "crates/trace-reducer" }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1

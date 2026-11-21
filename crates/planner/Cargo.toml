@@ -1,0 +1,24 @@
+[package]
+name = "rolloutlab-planner"
+description = "Bounded candidate synthesis and model checking over the RolloutLab transition IR"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "rolloutlab-planner"
+path = "src/bin/rolloutlab-planner.rs"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+hex.workspace = true
+petgraph.workspace = true
+rolloutlab-ir.workspace = true
+rolloutlab-solver-protocol.workspace = true
+rolloutlab-trace-reducer.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
