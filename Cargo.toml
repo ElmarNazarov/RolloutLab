@@ -6,7 +6,6 @@ members = ["crates/ir", "crates/planner", "crates/trace-reducer", "crates/solver
 version = "0.1.0"
 edition = "2024"
 license = "Apache-2.0"
-repository = "https://example.invalid/rolloutlab"
 rust-version = "1.85"
 
 [workspace.dependencies]
