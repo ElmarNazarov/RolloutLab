@@ -1,0 +1,61 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rolloutlab.io/schemas/plan/plan.v1.schema.json",
+  "title": "PlanSpec v1 (plan.yaml in bundles)",
+  "description": "Selected ordered actions with tested schedule, guards, assumptions, tested/untested combinations and recovery trials.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "planVersion",
+    "releaseSpecDigest",
+    "candidateId",
+    "actions",
+    "guards",
+    "assumptions",
+    "tested",
+    "untested",
+    "recovery",
+    "environment"
+  ],
+  "properties": {
+    "planVersion": {
+      "const": "rolloutlab.io/plan/v1"
+    },
+    "releaseSpecDigest": {
+      "type": "string"
+    },
+    "candidateId": {
+      "type": "string"
+    },
+    "actions": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "guards": {
+      "type": "array"
+    },
+    "assumptions": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "tested": {
+      "type": "array"
+    },
+    "untested": {
+      "type": "array"
+    },
+    "recovery": {
+      "type": "array"
+    },
+    "stopReasons": {
+      "type": "array"
+    },
+    "environment": {
+      "type": "object"
+    }
+  }
+}

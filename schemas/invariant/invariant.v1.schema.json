@@ -1,0 +1,327 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rolloutlab.io/schemas/invariant/invariant.v1.schema.json",
+  "title": "Invariant v1",
+  "description": "Approved, versioned business/data/service invariant evaluated by the deterministic oracle (RL-FR-20). Observation methods are an allowlist; free-form code is not accepted.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "apiVersion",
+    "kind",
+    "id",
+    "version",
+    "domain",
+    "observation",
+    "expect",
+    "source"
+  ],
+  "properties": {
+    "apiVersion": {
+      "const": "rolloutlab.io/v1"
+    },
+    "kind": {
+      "const": "Invariant"
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+    },
+    "version": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "domain": {
+      "enum": [
+        "service",
+        "data",
+        "message",
+        "availability",
+        "recovery"
+      ]
+    },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "declared",
+            "ai-suggested",
+            "imported"
+          ]
+        },
+        "reference": {
+          "type": "string",
+          "maxLength": 512
+        }
+      }
+    },
+    "observation": {
+      "enum": [
+        "ackLedger",
+        "sqlReadOnly",
+        "httpOutcome",
+        "latency",
+        "readiness",
+        "queueLag",
+        "eventLedger"
+      ]
+    },
+    "precondition": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "phases": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "baseline",
+              "transition",
+              "mixed",
+              "final",
+              "recovery"
+            ]
+          }
+        },
+        "minActions": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "expect": {
+      "type": "object",
+      "minProperties": 1,
+      "maxProperties": 1,
+      "additionalProperties": false,
+      "properties": {
+        "ackedPresent": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "table",
+            "key"
+          ],
+          "properties": {
+            "table": {
+              "type": "string",
+              "pattern": "^[a-z_][a-z0-9_]{0,62}$"
+            },
+            "key": {
+              "type": "string",
+              "pattern": "^[a-z_][a-z0-9_]{0,62}$"
+            }
+          }
+        },
+        "unique": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "table",
+            "columns"
+          ],
+          "properties": {
+            "table": {
+              "type": "string",
+              "pattern": "^[a-z_][a-z0-9_]{0,62}$"
+            },
+            "columns": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "string",
+                "pattern": "^[a-z_][a-z0-9_]{0,62}$"
+              }
+            }
+          }
+        },
+        "noOrphans": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "table",
+            "column",
+            "refTable",
+            "refColumn"
+          ],
+          "properties": {
+            "table": {
+              "type": "string",
+              "pattern": "^[a-z_][a-z0-9_]{0,62}$"
+            },
+            "column": {
+              "type": "string",
+              "pattern": "^[a-z_][a-z0-9_]{0,62}$"
+            },
+            "refTable": {
+              "type": "string",
+              "pattern": "^[a-z_][a-z0-9_]{0,62}$"
+            },
+            "refColumn": {
+              "type": "string",
+              "pattern": "^[a-z_][a-z0-9_]{0,62}$"
+            }
+          }
+        },
+        "notNull": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "table",
+            "column"
+          ],
+          "properties": {
+            "table": {
+              "type": "string",
+              "pattern": "^[a-z_][a-z0-9_]{0,62}$"
+            },
+            "column": {
+              "type": "string",
+              "pattern": "^[a-z_][a-z0-9_]{0,62}$"
+            }
+          }
+        },
+        "errorRate": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "max"
+          ],
+          "properties": {
+            "max": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "intentionalStatuses": {
+              "type": "array",
+              "items": {
+                "type": "integer"
+              }
+            }
+          }
+        },
+        "p95LatencyMs": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "max"
+          ],
+          "properties": {
+            "max": {
+              "type": "number",
+              "minimum": 0
+            }
+          }
+        },
+        "queueLag": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "max"
+          ],
+          "properties": {
+            "max": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
+        "readAfterWrite": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "fields"
+          ],
+          "properties": {
+            "fields": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "string",
+                "maxLength": 64
+              }
+            }
+          }
+        },
+        "noDuplicateEffects": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "table",
+            "key"
+          ],
+          "properties": {
+            "table": {
+              "type": "string",
+              "pattern": "^[a-z_][a-z0-9_]{0,62}$"
+            },
+            "key": {
+              "type": "string",
+              "pattern": "^[a-z_][a-z0-9_]{0,62}$"
+            }
+          }
+        },
+        "readyReplicas": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "min"
+          ],
+          "properties": {
+            "min": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
+        "sqlScalar": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "query",
+            "equals"
+          ],
+          "properties": {
+            "query": {
+              "type": "string",
+              "maxLength": 2000,
+              "pattern": "^\\s*(?i:select)\\s"
+            },
+            "equals": {}
+          }
+        }
+      }
+    },
+    "tolerance": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "windowSeconds": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "approval": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "by",
+        "at"
+      ],
+      "properties": {
+        "by": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "at": {
+          "type": "string"
+        }
+      }
+    }
+  }
+}

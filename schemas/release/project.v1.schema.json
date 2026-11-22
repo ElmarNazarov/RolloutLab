@@ -1,0 +1,361 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rolloutlab.io/schemas/release/project.v1.schema.json",
+  "title": "Local project registry v1 (rolloutlab.yaml)",
+  "description": "Declares authorized sources, pinned images, topology manifests, approved recipes, contracts, workloads, invariants and policies for a project. Paths are relative to the file and must stay inside its directory.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "apiVersion",
+    "kind",
+    "id",
+    "images",
+    "topology"
+  ],
+  "$defs": {
+    "id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+    },
+    "relpath": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 512,
+      "not": {
+        "pattern": "(^/|^[A-Za-z]:|\\.\\.)"
+      }
+    },
+    "approval": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "by",
+        "at"
+      ],
+      "properties": {
+        "by": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      }
+    }
+  },
+  "properties": {
+    "apiVersion": {
+      "const": "rolloutlab.io/v1"
+    },
+    "kind": {
+      "const": "Project"
+    },
+    "id": {
+      "$ref": "#/$defs/id"
+    },
+    "description": {
+      "type": "string",
+      "maxLength": 2000
+    },
+    "sources": {
+      "type": "array",
+      "maxItems": 32,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "kind",
+          "path"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/id"
+          },
+          "kind": {
+            "enum": [
+              "localDir",
+              "localGit"
+            ]
+          },
+          "path": {
+            "$ref": "#/$defs/relpath"
+          }
+        }
+      }
+    },
+    "images": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 128,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "ref",
+          "image"
+        ],
+        "properties": {
+          "ref": {
+            "$ref": "#/$defs/id"
+          },
+          "image": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9._/:-]{0,254}$"
+          },
+          "digest": {
+            "type": "string",
+            "pattern": "^sha256:[0-9a-f]{64}$"
+          },
+          "build": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "context"
+            ],
+            "properties": {
+              "context": {
+                "$ref": "#/$defs/relpath"
+              },
+              "dockerfile": {
+                "$ref": "#/$defs/relpath"
+              }
+            }
+          }
+        }
+      }
+    },
+    "topology": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "compose": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "old",
+            "new"
+          ],
+          "properties": {
+            "old": {
+              "$ref": "#/$defs/relpath"
+            },
+            "new": {
+              "$ref": "#/$defs/relpath"
+            }
+          }
+        },
+        "kubernetes": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "old",
+            "new"
+          ],
+          "properties": {
+            "old": {
+              "$ref": "#/$defs/relpath"
+            },
+            "new": {
+              "$ref": "#/$defs/relpath"
+            }
+          }
+        },
+        "sourcePaths": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "old",
+              "new"
+            ],
+            "properties": {
+              "old": {
+                "$ref": "#/$defs/relpath"
+              },
+              "new": {
+                "$ref": "#/$defs/relpath"
+              }
+            }
+          }
+        },
+        "dependencies": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "from",
+              "to",
+              "kind"
+            ],
+            "properties": {
+              "from": {
+                "$ref": "#/$defs/id"
+              },
+              "to": {
+                "$ref": "#/$defs/id"
+              },
+              "kind": {
+                "enum": [
+                  "declared",
+                  "static",
+                  "observed",
+                  "hypothesized"
+                ]
+              },
+              "reference": {
+                "type": "string",
+                "maxLength": 512
+              }
+            }
+          }
+        }
+      }
+    },
+    "database": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "engine",
+        "version"
+      ],
+      "properties": {
+        "engine": {
+          "enum": [
+            "postgres",
+            "mysql"
+          ]
+        },
+        "version": {
+          "type": "string",
+          "pattern": "^[0-9]+(\\.[0-9]+)*$"
+        },
+        "baseline": {
+          "$ref": "#/$defs/relpath"
+        },
+        "fixtureProfile": {
+          "$ref": "#/$defs/relpath"
+        }
+      }
+    },
+    "recipes": {
+      "type": "array",
+      "maxItems": 128,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "kind"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/id"
+          },
+          "kind": {
+            "enum": [
+              "sql",
+              "backfill",
+              "alembic",
+              "flyway",
+              "liquibase"
+            ]
+          },
+          "file": {
+            "$ref": "#/$defs/relpath"
+          },
+          "transactional": {
+            "type": "boolean"
+          },
+          "reversible": {
+            "$ref": "#/$defs/relpath"
+          },
+          "revision": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9._-]{1,64}$"
+          },
+          "backfill": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "table",
+              "set",
+              "key"
+            ],
+            "properties": {
+              "table": {
+                "type": "string",
+                "pattern": "^[a-z_][a-z0-9_]{0,62}$"
+              },
+              "set": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string",
+                  "pattern": "^[a-z_][a-z0-9_]{0,62}$"
+                },
+                "minProperties": 1
+              },
+              "key": {
+                "type": "string",
+                "pattern": "^[a-z_][a-z0-9_]{0,62}$"
+              },
+              "batchSize": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 100000
+              }
+            }
+          },
+          "approval": {
+            "$ref": "#/$defs/approval"
+          }
+        }
+      }
+    },
+    "contracts": {
+      "type": "array",
+      "maxItems": 256,
+      "items": {
+        "$ref": "#/$defs/relpath"
+      }
+    },
+    "workloads": {
+      "type": "array",
+      "maxItems": 64,
+      "items": {
+        "$ref": "#/$defs/relpath"
+      }
+    },
+    "invariants": {
+      "type": "array",
+      "maxItems": 256,
+      "items": {
+        "$ref": "#/$defs/relpath"
+      }
+    },
+    "policies": {
+      "type": "array",
+      "maxItems": 32,
+      "items": {
+        "$ref": "#/$defs/relpath"
+      }
+    },
+    "releases": {
+      "type": "array",
+      "maxItems": 64,
+      "items": {
+        "$ref": "#/$defs/relpath"
+      }
+    }
+  },
+  "$comment": "approval objects are recorded by an authenticated reviewer; a file claiming approval is only a request unless the server holds the matching approval record."
+}

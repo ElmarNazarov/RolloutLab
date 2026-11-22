@@ -1,0 +1,53 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rolloutlab.io/schemas/plan/plan-result.v1.schema.json",
+  "title": "Planner result v1",
+  "description": "Model-only planner output. MODEL_CANDIDATES never implies tested safety.",
+  "type": "object",
+  "required": [
+    "resultVersion",
+    "engineVersion",
+    "irDigest",
+    "verdict",
+    "stats",
+    "candidates",
+    "counterexamples",
+    "coverageGaps",
+    "pruningLog",
+    "proofScope"
+  ],
+  "properties": {
+    "resultVersion": {
+      "const": "rolloutlab.io/plan-result/v1"
+    },
+    "verdict": {
+      "enum": [
+        "MODEL_CANDIDATES",
+        "NO_MODEL_PLAN",
+        "INCONCLUSIVE",
+        "INVALID_INPUT"
+      ]
+    },
+    "candidates": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "rank",
+          "pathHash",
+          "actions",
+          "steps",
+          "coverage"
+        ]
+      }
+    },
+    "proofScope": {
+      "type": "object",
+      "required": [
+        "exhaustiveWithinBounds",
+        "statement"
+      ]
+    }
+  }
+}

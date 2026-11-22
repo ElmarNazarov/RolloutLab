@@ -1,0 +1,112 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rolloutlab.io/schemas/ir/ir.v1.schema.json",
+  "title": "Transition IR v1",
+  "description": "Canonical planner input. The Rust engine is authoritative and rejects unknown fields.",
+  "type": "object",
+  "required": [
+    "irVersion",
+    "model"
+  ],
+  "properties": {
+    "irVersion": {
+      "const": "rolloutlab.io/ir/v1"
+    },
+    "seed": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "model": {
+      "type": "object",
+      "required": [
+        "services"
+      ],
+      "properties": {
+        "services": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 64,
+          "items": {
+            "type": "object",
+            "required": [
+              "name",
+              "kind",
+              "oldVersion",
+              "newVersion",
+              "replicas",
+              "versions"
+            ],
+            "properties": {
+              "name": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+              },
+              "kind": {
+                "enum": [
+                  "http",
+                  "worker",
+                  "job"
+                ]
+              },
+              "oldVersion": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+              },
+              "newVersion": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+              },
+              "replicas": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 16
+              },
+              "maxUnavailable": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "maxSurge": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "versions": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "migrations": {
+          "type": "array",
+          "maxItems": 64
+        },
+        "flags": {
+          "type": "array"
+        },
+        "channels": {
+          "type": "array"
+        },
+        "initialFeatures": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "unknowns": {
+          "type": "array"
+        },
+        "invariants": {
+          "type": "array"
+        }
+      }
+    },
+    "constraints": {
+      "type": "object"
+    },
+    "budget": {
+      "type": "object"
+    },
+    "candidates": {
+      "type": "array"
+    }
+  }
+}
