@@ -26,6 +26,7 @@ impl Formula {
     pub fn var(s: impl Into<String>) -> Formula {
         Formula::Var(s.into())
     }
+    #[allow(clippy::should_implement_trait)]
     pub fn not(f: Formula) -> Formula {
         Formula::Not(Box::new(f))
     }
@@ -68,8 +69,14 @@ impl Formula {
             Formula::Not(f) => format!("(not {})", f.to_smt()),
             Formula::And(fs) if fs.is_empty() => "true".into(),
             Formula::Or(fs) if fs.is_empty() => "false".into(),
-            Formula::And(fs) => format!("(and {})", fs.iter().map(|f| f.to_smt()).collect::<Vec<_>>().join(" ")),
-            Formula::Or(fs) => format!("(or {})", fs.iter().map(|f| f.to_smt()).collect::<Vec<_>>().join(" ")),
+            Formula::And(fs) => format!(
+                "(and {})",
+                fs.iter().map(|f| f.to_smt()).collect::<Vec<_>>().join(" ")
+            ),
+            Formula::Or(fs) => format!(
+                "(or {})",
+                fs.iter().map(|f| f.to_smt()).collect::<Vec<_>>().join(" ")
+            ),
             Formula::Implies(a, b) => format!("(=> {} {})", a.to_smt(), b.to_smt()),
         }
     }
@@ -77,7 +84,10 @@ impl Formula {
 
 /// Quoted SMT-LIB symbol; `|` and `\` are not allowed inside quoted symbols, so they are replaced.
 pub fn smt_symbol(v: &str) -> String {
-    let clean: String = v.chars().map(|c| if c == '|' || c == '\\' { '_' } else { c }).collect();
+    let clean: String = v
+        .chars()
+        .map(|c| if c == '|' || c == '\\' { '_' } else { c })
+        .collect();
     format!("|{clean}|")
 }
 
@@ -107,12 +117,18 @@ pub fn encode_invariants(model: &Model) -> Formula {
                     parts.push(Formula::implies(act.clone(), Formula::var(feat_var(r))));
                 }
                 for f in &spec.forbids {
-                    parts.push(Formula::implies(act.clone(), Formula::not(Formula::var(feat_var(f)))));
+                    parts.push(Formula::implies(
+                        act.clone(),
+                        Formula::not(Formula::var(feat_var(f))),
+                    ));
                 }
             }
             if has(InvariantKind::DataCompleteness) {
                 for f in &spec.invalidates {
-                    parts.push(Formula::implies(act.clone(), Formula::not(Formula::var(feat_var(f)))));
+                    parts.push(Formula::implies(
+                        act.clone(),
+                        Formula::not(Formula::var(feat_var(f))),
+                    ));
                 }
             }
             if has(InvariantKind::ChannelCompat) {
@@ -134,14 +150,21 @@ pub fn encode_invariants(model: &Model) -> Formula {
             if f.initial == f.target {
                 continue;
             }
-            let on = if f.target { Formula::var(flag_var(&f.name)) } else { Formula::not(Formula::var(flag_var(&f.name))) };
+            let on = if f.target {
+                Formula::var(flag_var(&f.name))
+            } else {
+                Formula::not(Formula::var(flag_var(&f.name)))
+            };
             for r in &f.requires {
                 parts.push(Formula::implies(on.clone(), Formula::var(feat_var(r))));
             }
             for vr in &f.requires_versions {
                 if let Some(s) = model.services.iter().find(|s| s.name == vr.service) {
                     for ver in s.versions.keys().filter(|v| **v != vr.version) {
-                        parts.push(Formula::implies(on.clone(), Formula::not(Formula::var(active_var(&s.name, ver)))));
+                        parts.push(Formula::implies(
+                            on.clone(),
+                            Formula::not(Formula::var(active_var(&s.name, ver))),
+                        ));
                     }
                 }
             }
@@ -236,7 +259,10 @@ pub fn builtin_solve(q: &SolverQuery) -> SolverAnswer {
     let deadline = Duration::from_millis(q.timeout_ms);
     let mut vars = BTreeSet::new();
     q.formula.vars(&mut vars);
-    let free: Vec<String> = vars.into_iter().filter(|v| !q.fixed.contains_key(v)).collect();
+    let free: Vec<String> = vars
+        .into_iter()
+        .filter(|v| !q.fixed.contains_key(v))
+        .collect();
     let done = |answer, model, note: Option<String>| SolverAnswer {
         id: q.id.clone(),
         answer,
@@ -246,7 +272,11 @@ pub fn builtin_solve(q: &SolverQuery) -> SolverAnswer {
         note,
     };
     if free.len() > BUILTIN_MAX_FREE_VARS {
-        return done(SatAnswer::Unknown, None, Some(format!("{} free vars exceeds cap", free.len())));
+        return done(
+            SatAnswer::Unknown,
+            None,
+            Some(format!("{} free vars exceeds cap", free.len())),
+        );
     }
     let mut a = q.fixed.clone();
     for bits in 0u64..(1u64 << free.len()) {
@@ -274,7 +304,11 @@ pub fn to_smtlib(q: &SolverQuery) -> String {
     }
     s.push_str(&format!("(assert {})\n", q.formula.to_smt()));
     for (v, b) in &q.fixed {
-        let lit = if *b { smt_symbol(v) } else { format!("(not {})", smt_symbol(v)) };
+        let lit = if *b {
+            smt_symbol(v)
+        } else {
+            format!("(not {})", smt_symbol(v))
+        };
         s.push_str(&format!("(assert {lit})\n"));
     }
     s.push_str("(check-sat)\n(exit)\n");
@@ -301,7 +335,12 @@ impl ExternalSolver {
             note,
         };
         let child = Command::new(&self.binary)
-            .args(["-in", "-smt2", &format!("-T:{secs}"), &format!("-memory:{}", self.memory_mb)])
+            .args([
+                "-in",
+                "-smt2",
+                &format!("-T:{secs}"),
+                &format!("-memory:{}", self.memory_mb),
+            ])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -344,7 +383,11 @@ pub fn solve(q: &SolverQuery, external: Option<&ExternalSolver>) -> SolverAnswer
     match external {
         Some(x) => {
             let a = x.solve(q);
-            if a.answer == SatAnswer::Unknown && a.note.as_deref().is_some_and(|n| n.starts_with("solver unavailable")) {
+            if a.answer == SatAnswer::Unknown
+                && a.note
+                    .as_deref()
+                    .is_some_and(|n| n.starts_with("solver unavailable"))
+            {
                 builtin_solve(q)
             } else {
                 a
@@ -395,7 +438,12 @@ mod tests {
     fn mixed_window_absent_when_versions_conflict() {
         let mut m = s1_expand_contract().model;
         // v2 forbids the column v1 requires: no configuration lets both run.
-        m.services[0].versions.get_mut("v2").unwrap().forbids.push("col:orders.email".into());
+        m.services[0]
+            .versions
+            .get_mut("v2")
+            .unwrap()
+            .forbids
+            .push("col:orders.email".into());
         let a = builtin_solve(&mixed_window_query(&m, "api", 1000).unwrap());
         assert_eq!(a.answer, SatAnswer::Unsat);
     }
@@ -404,7 +452,10 @@ mod tests {
     fn missing_external_solver_falls_back_to_builtin() {
         let m = s1_expand_contract().model;
         let q = mixed_window_query(&m, "api", 500).unwrap();
-        let x = ExternalSolver { binary: "/nonexistent/z3".into(), memory_mb: 64 };
+        let x = ExternalSolver {
+            binary: "/nonexistent/z3".into(),
+            memory_mb: 64,
+        };
         let a = solve(&q, Some(&x));
         assert_eq!(a.engine, "builtin-exhaustive");
         assert_eq!(a.answer, SatAnswer::Sat);

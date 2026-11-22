@@ -17,7 +17,12 @@ pub struct Reduction<T> {
 
 /// Classic ddmin over a sequence. `fails` must return true iff the candidate still reproduces the
 /// failure. `budget` bounds the number of `fails` invocations.
-pub fn ddmin<T: Clone>(input: &[T], mut fails: impl FnMut(&[T]) -> bool, budget: usize) -> Reduction<T> {
+#[allow(clippy::mut_range_bound)]
+pub fn ddmin<T: Clone>(
+    input: &[T],
+    mut fails: impl FnMut(&[T]) -> bool,
+    budget: usize,
+) -> Reduction<T> {
     let mut cur: Vec<T> = input.to_vec();
     let mut tests = 0usize;
     let mut n = 2usize;
@@ -32,7 +37,11 @@ pub fn ddmin<T: Clone>(input: &[T], mut fails: impl FnMut(&[T]) -> bool, budget:
                 break;
             }
             let end = (start + chunk).min(cur.len());
-            let cand: Vec<T> = cur[..start].iter().chain(cur[end..].iter()).cloned().collect();
+            let cand: Vec<T> = cur[..start]
+                .iter()
+                .chain(cur[end..].iter())
+                .cloned()
+                .collect();
             if cand.is_empty() {
                 continue;
             }
@@ -73,7 +82,12 @@ pub fn ddmin<T: Clone>(input: &[T], mut fails: impl FnMut(&[T]) -> bool, budget:
             }
         }
     }
-    Reduction { original_len: input.len(), reduced: cur, tests_run: tests, minimal: !exhausted }
+    Reduction {
+        original_len: input.len(),
+        reduced: cur,
+        tests_run: tests,
+        minimal: !exhausted,
+    }
 }
 
 /// Violation signature used to decide that a reduced trace shows the *matching* failure.
@@ -90,7 +104,10 @@ pub fn reproduces(model: &Model, path: &[Action], sig: &Signature) -> Option<usi
     for (i, a) in path.iter().enumerate() {
         st = st.apply(model, a).ok()?;
         let r = check(model, &st);
-        if r.violations.iter().any(|v| v.invariant == sig.invariant && v.subject == sig.subject) {
+        if r.violations
+            .iter()
+            .any(|v| v.invariant == sig.invariant && v.subject == sig.subject)
+        {
             return Some(i);
         }
     }
@@ -98,15 +115,29 @@ pub fn reproduces(model: &Model, path: &[Action], sig: &Signature) -> Option<usi
 }
 
 /// Reduce a model counterexample, keeping preconditions meaningful and the violation identical.
-pub fn reduce_model_counterexample(model: &Model, path: &[Action], sig: &Signature, budget: usize) -> Reduction<Action> {
+pub fn reduce_model_counterexample(
+    model: &Model,
+    path: &[Action],
+    sig: &Signature,
+    budget: usize,
+) -> Reduction<Action> {
     // Truncate after the first matching violation: later steps are irrelevant.
     let trimmed: Vec<Action> = match reproduces(model, path, sig) {
         Some(i) => path[..=i].to_vec(),
         None => {
-            return Reduction { original_len: path.len(), reduced: path.to_vec(), tests_run: 1, minimal: false };
+            return Reduction {
+                original_len: path.len(),
+                reduced: path.to_vec(),
+                tests_run: 1,
+                minimal: false,
+            };
         }
     };
-    let mut r = ddmin(&trimmed, |cand| reproduces(model, cand, sig).is_some(), budget);
+    let mut r = ddmin(
+        &trimmed,
+        |cand| reproduces(model, cand, sig).is_some(),
+        budget,
+    );
     r.original_len = path.len();
     r
 }
@@ -144,19 +175,35 @@ mod tests {
     #[test]
     fn rl_t_22_model_reduction_keeps_same_violation() {
         let m = s1_expand_contract().model;
-        let path: Vec<Action> = ["migrate:expand_orders", "deploy:api", "migrate:backfill_contact_email", "migrate:drop_email", "deploy:api"]
-            .iter()
-            .map(|s| s.parse().unwrap())
-            .collect();
-        let sig = Signature { invariant: "schema-compat-v1".into(), subject: "api@v1".into() };
+        let path: Vec<Action> = [
+            "migrate:expand_orders",
+            "deploy:api",
+            "migrate:backfill_contact_email",
+            "migrate:drop_email",
+            "deploy:api",
+        ]
+        .iter()
+        .map(|s| s.parse().unwrap())
+        .collect();
+        let sig = Signature {
+            invariant: "schema-compat-v1".into(),
+            subject: "api@v1".into(),
+        };
         assert!(reproduces(&m, &path, &sig).is_some());
         let r = reduce_model_counterexample(&m, &path, &sig, 200);
         assert!(r.reduced.len() < path.len());
-        assert!(reproduces(&m, &r.reduced, &sig).is_some(), "reduced trace must keep the same violation");
+        assert!(
+            reproduces(&m, &r.reduced, &sig).is_some(),
+            "reduced trace must keep the same violation"
+        );
         // Preconditions remain meaningful: drop_email needs its predecessors.
         assert_eq!(
             r.reduced.iter().map(|a| a.to_string()).collect::<Vec<_>>(),
-            vec!["migrate:expand_orders", "migrate:backfill_contact_email", "migrate:drop_email"]
+            vec![
+                "migrate:expand_orders",
+                "migrate:backfill_contact_email",
+                "migrate:drop_email"
+            ]
         );
     }
 

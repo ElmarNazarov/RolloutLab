@@ -30,11 +30,19 @@ impl CheckResult {
 }
 
 pub fn version_spec<'a>(model: &'a Model, svc: &str, ver: &str) -> Option<&'a VersionSpec> {
-    model.services.iter().find(|s| s.name == svc).and_then(|s| s.versions.get(ver))
+    model
+        .services
+        .iter()
+        .find(|s| s.name == svc)
+        .and_then(|s| s.versions.get(ver))
 }
 
 fn inv_id(model: &Model, kind: InvariantKind) -> Option<String> {
-    model.invariants.iter().find(|i| i.kind == kind).map(|i| i.id.clone())
+    model
+        .invariants
+        .iter()
+        .find(|i| i.kind == kind)
+        .map(|i| i.id.clone())
 }
 
 /// Version-level schema problems (requires missing / forbids present).
@@ -69,7 +77,10 @@ pub fn check(model: &Model, st: &State) -> CheckResult {
         } else if let Some(c) = u.subject.strip_prefix("channel:") {
             st.channels.get(c).is_some_and(|s| !s.is_empty())
         } else if let Some(f) = u.subject.strip_prefix("flag:") {
-            model.flags.iter().any(|fl| fl.name == f && st.flags.get(f).copied() != Some(fl.initial))
+            model
+                .flags
+                .iter()
+                .any(|fl| fl.name == f && st.flags.get(f).copied() != Some(fl.initial))
         } else {
             true
         };
@@ -78,7 +89,10 @@ pub fn check(model: &Model, st: &State) -> CheckResult {
         }
     }
 
-    let active: Vec<(String, String, u32)> = st.active().map(|(s, v, c)| (s.to_string(), v.to_string(), c)).collect();
+    let active: Vec<(String, String, u32)> = st
+        .active()
+        .map(|(s, v, c)| (s.to_string(), v.to_string(), c))
+        .collect();
 
     for (svc, ver, _) in &active {
         let subject = format!("{svc}@{ver}");
@@ -103,7 +117,9 @@ pub fn check(model: &Model, st: &State) -> CheckResult {
                         invariant: id.clone(),
                         kind: InvariantKind::DataCompleteness,
                         subject: subject.clone(),
-                        detail: format!("{subject} writes rows lacking {f} after it was established"),
+                        detail: format!(
+                            "{subject} writes rows lacking {f} after it was established"
+                        ),
                     });
                 }
             }
@@ -112,8 +128,16 @@ pub fn check(model: &Model, st: &State) -> CheckResult {
             for (ch, accepted) in &spec.reads {
                 let present = st.channels.get(ch).cloned().unwrap_or_default();
                 for class in present.iter().filter(|c| !accepted.contains(c)) {
-                    let kind = model.channels.iter().find(|c| &c.name == ch).map(|c| c.kind);
-                    let what = if kind == Some(ChannelKind::Cache) { "cache entry shape" } else { "pending event class" };
+                    let kind = model
+                        .channels
+                        .iter()
+                        .find(|c| &c.name == ch)
+                        .map(|c| c.kind);
+                    let what = if kind == Some(ChannelKind::Cache) {
+                        "cache entry shape"
+                    } else {
+                        "pending event class"
+                    };
                     res.violations.push(Violation {
                         invariant: id.clone(),
                         kind: InvariantKind::ChannelCompat,
@@ -172,13 +196,20 @@ pub fn check(model: &Model, st: &State) -> CheckResult {
                 }
             }
             for vr in &f.requires_versions {
-                let total: u32 = st.replicas.get(&vr.service).map(|m| m.values().sum()).unwrap_or(0);
+                let total: u32 = st
+                    .replicas
+                    .get(&vr.service)
+                    .map(|m| m.values().sum())
+                    .unwrap_or(0);
                 if st.count(&vr.service, &vr.version) != total {
                     res.violations.push(Violation {
                         invariant: id.clone(),
                         kind: InvariantKind::FlagGuards,
                         subject: format!("flag:{}", f.name),
-                        detail: format!("flag {} switched while {} is not fully on {}", f.name, vr.service, vr.version),
+                        detail: format!(
+                            "flag {} switched while {} is not fully on {}",
+                            f.name, vr.service, vr.version
+                        ),
                     });
                 }
             }
@@ -197,15 +228,27 @@ pub fn check(model: &Model, st: &State) -> CheckResult {
 #[serde(rename_all = "camelCase", tag = "kind")]
 pub enum Guard {
     /// No replica of `service@version` may be active.
-    VersionDrained { service: String, version: String, reason: String },
+    VersionDrained {
+        service: String,
+        version: String,
+        reason: String,
+    },
     /// Feature must be present (schema/backfill observed).
     FeaturePresent { feature: String, reason: String },
     /// Feature must be absent.
     FeatureAbsent { feature: String, reason: String },
     /// Queue/cache must contain only classes acceptable to the readers that will be active.
-    ChannelClean { channel: String, allowed: Vec<String>, reason: String },
+    ChannelClean {
+        channel: String,
+        allowed: Vec<String>,
+        reason: String,
+    },
     /// All replicas ready and healthy on the version before proceeding.
-    VersionReady { service: String, version: String, reason: String },
+    VersionReady {
+        service: String,
+        version: String,
+        reason: String,
+    },
 }
 
 /// Derive the guards for an action from the model (independent of the path).
@@ -221,7 +264,10 @@ pub fn guards_for(model: &Model, action: &Action) -> Vec<Guard> {
                                 g.insert(Guard::VersionDrained {
                                     service: svc.name.clone(),
                                     version: ver.clone(),
-                                    reason: format!("{id} removes {r} required by {}@{ver}", svc.name),
+                                    reason: format!(
+                                        "{id} removes {r} required by {}@{ver}",
+                                        svc.name
+                                    ),
                                 });
                             }
                         }
@@ -230,14 +276,20 @@ pub fn guards_for(model: &Model, action: &Action) -> Vec<Guard> {
                                 g.insert(Guard::VersionDrained {
                                     service: svc.name.clone(),
                                     version: ver.clone(),
-                                    reason: format!("{id} adds {a} which {}@{ver} cannot tolerate", svc.name),
+                                    reason: format!(
+                                        "{id} adds {a} which {}@{ver} cannot tolerate",
+                                        svc.name
+                                    ),
                                 });
                             }
                             if spec.invalidates.contains(a) {
                                 g.insert(Guard::VersionDrained {
                                     service: svc.name.clone(),
                                     version: ver.clone(),
-                                    reason: format!("{}@{ver} would write rows lacking {a} after {id}", svc.name),
+                                    reason: format!(
+                                        "{}@{ver} would write rows lacking {a} after {id}",
+                                        svc.name
+                                    ),
                                 });
                             }
                         }
@@ -278,7 +330,10 @@ pub fn guards_for(model: &Model, action: &Action) -> Vec<Guard> {
         Action::Flag(name) => {
             if let Some(f) = model.flags.iter().find(|f| &f.name == name) {
                 for r in &f.requires {
-                    g.insert(Guard::FeaturePresent { feature: r.clone(), reason: format!("flag {name} requires {r}") });
+                    g.insert(Guard::FeaturePresent {
+                        feature: r.clone(),
+                        reason: format!("flag {name} requires {r}"),
+                    });
                 }
                 for vr in &f.requires_versions {
                     if let Some(svc) = model.services.iter().find(|s| s.name == vr.service) {
@@ -286,7 +341,10 @@ pub fn guards_for(model: &Model, action: &Action) -> Vec<Guard> {
                             g.insert(Guard::VersionDrained {
                                 service: svc.name.clone(),
                                 version: ver.clone(),
-                                reason: format!("flag {name} requires {} fully on {}", vr.service, vr.version),
+                                reason: format!(
+                                    "flag {name} requires {} fully on {}",
+                                    vr.service, vr.version
+                                ),
                             });
                         }
                     }
