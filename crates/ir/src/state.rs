@@ -45,7 +45,11 @@ impl State {
             replicas: BTreeMap::new(),
             applied: BTreeSet::new(),
             features: model.initial_features.iter().cloned().collect(),
-            flags: model.flags.iter().map(|f| (f.name.clone(), f.initial)).collect(),
+            flags: model
+                .flags
+                .iter()
+                .map(|f| (f.name.clone(), f.initial))
+                .collect(),
             channels: model
                 .channels
                 .iter()
@@ -71,21 +75,32 @@ impl State {
     }
 
     pub fn count(&self, service: &str, version: &str) -> u32 {
-        self.replicas.get(service).and_then(|m| m.get(version)).copied().unwrap_or(0)
+        self.replicas
+            .get(service)
+            .and_then(|m| m.get(version))
+            .copied()
+            .unwrap_or(0)
     }
 
     /// Active (service, version) pairs with at least one replica.
     pub fn active(&self) -> impl Iterator<Item = (&str, &str, u32)> {
-        self.replicas
-            .iter()
-            .flat_map(|(s, m)| m.iter().filter(|(_, c)| **c > 0).map(move |(v, c)| (s.as_str(), v.as_str(), *c)))
+        self.replicas.iter().flat_map(|(s, m)| {
+            m.iter()
+                .filter(|(_, c)| **c > 0)
+                .map(move |(v, c)| (s.as_str(), v.as_str(), *c))
+        })
     }
 
     /// Writers of active versions keep producing their shapes/classes.
     fn absorb_writes(&mut self, model: &Model) {
         let mut adds: Vec<(String, String)> = Vec::new();
         for (svc, ver, _) in self.active() {
-            if let Some(spec) = model.services.iter().find(|s| s.name == svc).and_then(|s| s.versions.get(ver)) {
+            if let Some(spec) = model
+                .services
+                .iter()
+                .find(|s| s.name == svc)
+                .and_then(|s| s.versions.get(ver))
+            {
                 for (ch, shape) in &spec.writes {
                     adds.push((ch.clone(), shape.clone()));
                 }
@@ -99,7 +114,12 @@ impl State {
     fn produced_by_active(&self, model: &Model, channel: &str) -> BTreeSet<String> {
         let mut out = BTreeSet::new();
         for (svc, ver, _) in self.active() {
-            if let Some(spec) = model.services.iter().find(|s| s.name == svc).and_then(|s| s.versions.get(ver)) {
+            if let Some(spec) = model
+                .services
+                .iter()
+                .find(|s| s.name == svc)
+                .and_then(|s| s.versions.get(ver))
+            {
                 if let Some(shape) = spec.writes.get(channel) {
                     out.insert(shape.clone());
                 }
@@ -136,7 +156,10 @@ impl State {
                     .ok_or_else(|| TransitionError::UnknownTarget(format!("service:{svc}")))?;
                 let old = self.count(svc, &s.old_version);
                 if old == 0 {
-                    return Err(TransitionError::PreconditionFailed(format!("{svc}: no {} replicas left", s.old_version)));
+                    return Err(TransitionError::PreconditionFailed(format!(
+                        "{svc}: no {} replicas left",
+                        s.old_version
+                    )));
                 }
                 let m = next.replicas.entry(svc.clone()).or_default();
                 if old == 1 {
@@ -153,7 +176,9 @@ impl State {
                     .find(|s| &s.name == svc)
                     .ok_or_else(|| TransitionError::UnknownTarget(format!("service:{svc}")))?;
                 if self.count(svc, &s.new_version) == 0 {
-                    return Err(TransitionError::PreconditionFailed(format!("{svc}: nothing to roll back")));
+                    return Err(TransitionError::PreconditionFailed(format!(
+                        "{svc}: nothing to roll back"
+                    )));
                 }
                 let m = next.replicas.entry(svc.clone()).or_default();
                 m.clear();
@@ -168,10 +193,14 @@ impl State {
                     .find(|m| &m.id == id)
                     .ok_or_else(|| TransitionError::UnknownTarget(format!("migration:{id}")))?;
                 if self.applied.contains(id) {
-                    return Err(TransitionError::PreconditionFailed(format!("migration {id} already applied")));
+                    return Err(TransitionError::PreconditionFailed(format!(
+                        "migration {id} already applied"
+                    )));
                 }
                 if !self.deps_applied(model, id)? {
-                    return Err(TransitionError::PreconditionFailed(format!("migration {id}: dependencies not applied")));
+                    return Err(TransitionError::PreconditionFailed(format!(
+                        "migration {id}: dependencies not applied"
+                    )));
                 }
                 next.applied.insert(id.clone());
                 for r in &mig.removes {
@@ -191,7 +220,9 @@ impl State {
                     .find(|f| &f.name == name)
                     .ok_or_else(|| TransitionError::UnknownTarget(format!("flag:{name}")))?;
                 if self.flags.get(name).copied() == Some(f.target) {
-                    return Err(TransitionError::PreconditionFailed(format!("flag {name} already at target")));
+                    return Err(TransitionError::PreconditionFailed(format!(
+                        "flag {name} already at target"
+                    )));
                 }
                 next.flags.insert(name.clone(), f.target);
             }
@@ -201,14 +232,23 @@ impl State {
                     .iter()
                     .find(|c| &c.name == ch)
                     .ok_or_else(|| TransitionError::UnknownTarget(format!("channel:{ch}")))?;
-                let want = if matches!(action, Action::Drain(_)) { ChannelKind::Queue } else { ChannelKind::Cache };
+                let want = if matches!(action, Action::Drain(_)) {
+                    ChannelKind::Queue
+                } else {
+                    ChannelKind::Cache
+                };
                 if c.kind != want {
-                    return Err(TransitionError::PreconditionFailed(format!("{ch} is not a {:?}", want)));
+                    return Err(TransitionError::PreconditionFailed(format!(
+                        "{ch} is not a {:?}",
+                        want
+                    )));
                 }
                 let keep = self.produced_by_active(model, ch);
                 let present = self.channels.get(ch).cloned().unwrap_or_default();
                 if present == keep {
-                    return Err(TransitionError::PreconditionFailed(format!("{ch}: nothing to drain/invalidate")));
+                    return Err(TransitionError::PreconditionFailed(format!(
+                        "{ch}: nothing to drain/invalidate"
+                    )));
                 }
                 if c.kind == ChannelKind::Queue {
                     // Every stale class must be consumable by at least one active reader, else drain never completes.
@@ -237,9 +277,18 @@ impl State {
     }
 
     pub fn is_goal(&self, model: &Model) -> bool {
-        model.services.iter().all(|s| s.replicas == 0 || self.count(&s.name, &s.new_version) == s.replicas)
-            && model.migrations.iter().all(|m| self.applied.contains(&m.id))
-            && model.flags.iter().all(|f| self.flags.get(&f.name).copied() == Some(f.target))
+        model
+            .services
+            .iter()
+            .all(|s| s.replicas == 0 || self.count(&s.name, &s.new_version) == s.replicas)
+            && model
+                .migrations
+                .iter()
+                .all(|m| self.applied.contains(&m.id))
+            && model
+                .flags
+                .iter()
+                .all(|f| self.flags.get(&f.name).copied() == Some(f.target))
     }
 
     /// Recovery projection: every service back on the old binary, flags reset; schema, data and

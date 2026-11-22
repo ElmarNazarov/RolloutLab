@@ -55,7 +55,10 @@ pub mod fixtures {
     use std::collections::BTreeMap;
 
     pub fn version(requires: &[&str]) -> VersionSpec {
-        VersionSpec { requires: requires.iter().map(|s| s.to_string()).collect(), ..Default::default() }
+        VersionSpec {
+            requires: requires.iter().map(|s| s.to_string()).collect(),
+            ..Default::default()
+        }
     }
 
     /// S1: orders.email -> orders.contact_email via expand/backfill/contract; 2 api replicas.

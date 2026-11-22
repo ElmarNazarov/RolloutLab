@@ -11,14 +11,20 @@ pub const MAX_STATES_CAP: usize = 1_000_000;
 pub const MAX_TRANSITIONS_CAP: usize = 1_000;
 
 fn ident_ok(s: &str) -> bool {
-    !s.is_empty() && s.len() <= 128 && s.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
+    !s.is_empty()
+        && s.len() <= 128
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
 }
 
 /// Returns all validation errors (empty = valid).
 pub fn validate(ir: &Ir) -> Vec<String> {
     let mut e = Vec::new();
     if ir.ir_version != IR_VERSION {
-        e.push(format!("irVersion must be {IR_VERSION}, got {}", ir.ir_version));
+        e.push(format!(
+            "irVersion must be {IR_VERSION}, got {}",
+            ir.ir_version
+        ));
     }
     let m = &ir.model;
     if m.services.is_empty() {
@@ -39,7 +45,10 @@ pub fn validate(ir: &Ir) -> Vec<String> {
             e.push(format!("duplicate service {}", s.name));
         }
         if s.replicas > MAX_REPLICAS {
-            e.push(format!("{}: replicas {} exceeds cap {MAX_REPLICAS}", s.name, s.replicas));
+            e.push(format!(
+                "{}: replicas {} exceeds cap {MAX_REPLICAS}",
+                s.name, s.replicas
+            ));
         }
         if s.max_unavailable > s.replicas {
             e.push(format!("{}: maxUnavailable > replicas", s.name));
@@ -91,8 +100,15 @@ pub fn validate(ir: &Ir) -> Vec<String> {
             e.push(format!("duplicate flag {}", f.name));
         }
         for vr in &f.requires_versions {
-            if !m.services.iter().any(|s| s.name == vr.service && s.versions.contains_key(&vr.version)) {
-                e.push(format!("flag {} requires unknown {}@{}", f.name, vr.service, vr.version));
+            if !m
+                .services
+                .iter()
+                .any(|s| s.name == vr.service && s.versions.contains_key(&vr.version))
+            {
+                e.push(format!(
+                    "flag {} requires unknown {}@{}",
+                    f.name, vr.service, vr.version
+                ));
             }
         }
     }
@@ -105,7 +121,9 @@ pub fn validate(ir: &Ir) -> Vec<String> {
         e.push(format!("budget.maxStates must be in 1..={MAX_STATES_CAP}"));
     }
     if b.max_transitions == 0 || b.max_transitions > MAX_TRANSITIONS_CAP {
-        e.push(format!("budget.maxTransitions must be in 1..={MAX_TRANSITIONS_CAP}"));
+        e.push(format!(
+            "budget.maxTransitions must be in 1..={MAX_TRANSITIONS_CAP}"
+        ));
     }
     if b.max_plans == 0 || b.max_plans > 200 {
         e.push("budget.maxPlans must be in 1..=200".into());

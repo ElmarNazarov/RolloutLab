@@ -55,7 +55,11 @@ pub struct ParseActionError(pub String);
 
 impl fmt::Display for ParseActionError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "invalid action {:?}: expected <deploy|migrate|flag|drain|invalidate|rollback>:<target>", self.0)
+        write!(
+            f,
+            "invalid action {:?}: expected <deploy|migrate|flag|drain|invalidate|rollback>:<target>",
+            self.0
+        )
     }
 }
 
@@ -64,10 +68,13 @@ impl std::error::Error for ParseActionError {}
 impl FromStr for Action {
     type Err = ParseActionError;
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        let (k, t) = s.split_once(':').ok_or_else(|| ParseActionError(s.to_string()))?;
+        let (k, t) = s
+            .split_once(':')
+            .ok_or_else(|| ParseActionError(s.to_string()))?;
         let valid_target = !t.is_empty()
             && t.len() <= 128
-            && t.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c));
+            && t.chars()
+                .all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c));
         if !valid_target {
             return Err(ParseActionError(s.to_string()));
         }
@@ -103,7 +110,14 @@ mod tests {
 
     #[test]
     fn roundtrip() {
-        for s in ["deploy:api", "migrate:expand_orders", "flag:x.y", "drain:events", "invalidate:c", "rollback:api"] {
+        for s in [
+            "deploy:api",
+            "migrate:expand_orders",
+            "flag:x.y",
+            "drain:events",
+            "invalidate:c",
+            "rollback:api",
+        ] {
             let a: Action = s.parse().unwrap();
             assert_eq!(a.to_string(), s);
         }
@@ -111,7 +125,14 @@ mod tests {
 
     #[test]
     fn rejects_shell_like_targets() {
-        for s in ["deploy:", "deploy:a b", "exec:rm", "migrate:$(rm -rf /)", "deploy:a;b", "noColon"] {
+        for s in [
+            "deploy:",
+            "deploy:a b",
+            "exec:rm",
+            "migrate:$(rm -rf /)",
+            "deploy:a;b",
+            "noColon",
+        ] {
             assert!(s.parse::<Action>().is_err(), "{s}");
         }
     }

@@ -52,7 +52,10 @@ pub fn default_invariants() -> Vec<InvariantRef> {
         ("flag-guards-v1", FlagGuards),
     ]
     .into_iter()
-    .map(|(id, kind)| InvariantRef { id: id.to_string(), kind })
+    .map(|(id, kind)| InvariantRef {
+        id: id.to_string(),
+        kind,
+    })
     .collect()
 }
 
