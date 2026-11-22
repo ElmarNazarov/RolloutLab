@@ -1,0 +1,143 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rolloutlab.io/schemas/bundle/manifest.v1.schema.json",
+  "title": "Rollout Plan Bundle manifest v1",
+  "description": "Signed manifest binding scope, digests and verdicts (RL-FR-27). Bundled scripts are never executed on import.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "bundleVersion",
+    "bundleId",
+    "project",
+    "campaignId",
+    "candidateId",
+    "releaseSpecDigest",
+    "irDigest",
+    "verdict",
+    "files",
+    "createdAt",
+    "engine"
+  ],
+  "properties": {
+    "bundleVersion": {
+      "const": "rolloutlab.io/bundle/v1"
+    },
+    "bundleId": {
+      "type": "string"
+    },
+    "project": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+    },
+    "campaignId": {
+      "type": "string"
+    },
+    "candidateId": {
+      "type": "string"
+    },
+    "releaseSpecDigest": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "irDigest": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "verdict": {
+      "enum": [
+        "TESTED_PASS",
+        "MODEL_ONLY",
+        "MODEL_UNSAFE",
+        "OBSERVED_UNSAFE",
+        "NO_TESTED_PLAN",
+        "INCONCLUSIVE",
+        "UNSUPPORTED",
+        "INFRA_ERROR"
+      ]
+    },
+    "recovery": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "checkpoint",
+          "action",
+          "verdict"
+        ],
+        "properties": {
+          "checkpoint": {
+            "type": "integer"
+          },
+          "action": {
+            "type": "string"
+          },
+          "verdict": {
+            "enum": [
+              "ROLLBACK_TESTED",
+              "FORWARD_TESTED",
+              "RESTORE_TESTED_WITH_DECLARED_LOSS",
+              "UNSAFE",
+              "UNKNOWN"
+            ]
+          },
+          "lostAcknowledgedWrites": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      }
+    },
+    "scope": {
+      "type": "object",
+      "additionalProperties": true
+    },
+    "environment": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "files": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "path",
+          "sha256",
+          "size"
+        ],
+        "properties": {
+          "path": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9._/-]{1,256}$",
+            "not": {
+              "pattern": "\\.\\."
+            }
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "size": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      }
+    },
+    "createdAt": {
+      "type": "string"
+    },
+    "expiresAt": {
+      "type": "string"
+    },
+    "engine": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      }
+    }
+  }
+}

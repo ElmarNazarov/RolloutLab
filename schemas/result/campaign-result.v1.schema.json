@@ -1,0 +1,91 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rolloutlab.io/schemas/result/campaign-result.v1.schema.json",
+  "title": "Campaign result v1",
+  "description": "Qualified campaign result. Job state is separate from verdict; there is no global safe verdict.",
+  "type": "object",
+  "additionalProperties": true,
+  "required": [
+    "resultVersion",
+    "campaignId",
+    "state",
+    "verdict",
+    "candidates",
+    "coverage"
+  ],
+  "properties": {
+    "resultVersion": {
+      "const": "rolloutlab.io/campaign-result/v1"
+    },
+    "campaignId": {
+      "type": "string"
+    },
+    "state": {
+      "enum": [
+        "DRAFT",
+        "VALIDATING",
+        "WAITING_APPROVAL",
+        "WAITING_INPUT",
+        "QUEUED",
+        "MODELING",
+        "PLANNING",
+        "PROVISIONING",
+        "REHEARSING",
+        "RECOVERY_TESTING",
+        "VERIFYING",
+        "PACKAGING",
+        "COMPLETED",
+        "BUDGET_EXHAUSTED",
+        "POLICY_DENIED",
+        "FAILED",
+        "CANCELLING",
+        "CANCELLED",
+        "RETRYING"
+      ]
+    },
+    "verdict": {
+      "enum": [
+        "TESTED_PASS",
+        "MODEL_ONLY",
+        "MODEL_UNSAFE",
+        "OBSERVED_UNSAFE",
+        "NO_TESTED_PLAN",
+        "INCONCLUSIVE",
+        "UNSUPPORTED",
+        "INFRA_ERROR",
+        "PENDING"
+      ]
+    },
+    "selectedCandidate": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "candidates": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "modelVerdict",
+          "labVerdict"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "modelVerdict": {
+            "type": "string"
+          },
+          "labVerdict": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "coverage": {
+      "type": "object"
+    }
+  }
+}

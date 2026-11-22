@@ -1,0 +1,158 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rolloutlab.io/schemas/release/policy.v1.schema.json",
+  "title": "Policy v1",
+  "description": "Project execution and gate policy. Deny-by-default.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "apiVersion",
+    "kind",
+    "id",
+    "network",
+    "gate"
+  ],
+  "properties": {
+    "apiVersion": {
+      "const": "rolloutlab.io/v1"
+    },
+    "kind": {
+      "const": "Policy"
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+    },
+    "network": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "egress"
+      ],
+      "properties": {
+        "egress": {
+          "const": "deny"
+        }
+      }
+    },
+    "runtimes": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "maxLength": 64
+      }
+    },
+    "gate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "strict",
+            "advisory"
+          ]
+        },
+        "unknownIsFailure": {
+          "type": "boolean"
+        }
+      }
+    },
+    "recovery": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "requireRollbackTested": {
+          "type": "boolean"
+        },
+        "allowForwardOnly": {
+          "type": "boolean"
+        },
+        "requireRestoreTested": {
+          "type": "boolean"
+        }
+      }
+    },
+    "ai": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "provider": {
+          "enum": [
+            "off",
+            "local",
+            "openai",
+            "anthropic"
+          ]
+        },
+        "model": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "maxTokens": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "maxCostUsd": {
+          "type": "number",
+          "minimum": 0
+        }
+      }
+    },
+    "limits": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "maxWallSeconds": {
+          "type": "integer",
+          "minimum": 10
+        },
+        "maxParallelLabs": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "maxCandidateRuns": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "maxConcurrentCampaigns": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "requiredApprovals": {
+      "type": "array",
+      "items": {
+        "enum": [
+          "releaseSpec",
+          "recipes",
+          "workload",
+          "invariants",
+          "contracts",
+          "forwardOnly"
+        ]
+      }
+    },
+    "retention": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "evidenceDays": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "rawDays": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "auditDays": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    }
+  }
+}

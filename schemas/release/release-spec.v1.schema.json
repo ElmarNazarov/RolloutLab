@@ -1,0 +1,91 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rolloutlab.io/schemas/release/release-spec.v1.schema.json",
+  "title": "ReleaseSpec v1",
+  "description": "Immutable release rehearsal request. Untrusted until validated by the control plane (RL-FR-02).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["apiVersion", "project", "old", "new", "runtime", "services", "workloadRef", "invariants", "policyRef", "budget", "seed"],
+  "$defs": {
+    "id": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"},
+    "commit": {"type": "string", "pattern": "^[0-9a-f]{7,64}$"},
+    "revision": {
+      "type": "object", "additionalProperties": false, "required": ["commit", "imageDigestRef"],
+      "properties": {
+        "commit": {"$ref": "#/$defs/commit"},
+        "imageDigestRef": {"$ref": "#/$defs/id"},
+        "sourceRef": {"$ref": "#/$defs/id"}
+      }
+    }
+  },
+  "properties": {
+    "apiVersion": {"const": "rolloutlab.io/v1"},
+    "kind": {"const": "ReleaseSpec"},
+    "project": {"$ref": "#/$defs/id"},
+    "old": {"$ref": "#/$defs/revision"},
+    "new": {"$ref": "#/$defs/revision"},
+    "topologyRef": {"$ref": "#/$defs/id"},
+    "runtime": {"enum": ["compose-pg", "compose-pg-kafka", "compose-pg-rabbitmq", "compose-mysql", "kind-pg", "kubernetes-lab"]},
+    "services": {"type": "array", "minItems": 1, "maxItems": 64, "uniqueItems": true, "items": {"$ref": "#/$defs/id"}},
+    "migrations": {
+      "type": "array", "maxItems": 64,
+      "items": {
+        "type": "object", "additionalProperties": false, "required": ["id", "phase", "approvedRecipeRef"],
+        "properties": {
+          "id": {"$ref": "#/$defs/id"},
+          "phase": {"enum": ["expand", "backfill", "contract", "other"]},
+          "approvedRecipeRef": {"$ref": "#/$defs/id"},
+          "dependsOn": {"type": "array", "items": {"$ref": "#/$defs/id"}}
+        }
+      }
+    },
+    "flags": {
+      "type": "array", "maxItems": 64,
+      "items": {
+        "type": "object", "additionalProperties": false, "required": ["name", "initial", "target"],
+        "properties": {
+          "name": {"$ref": "#/$defs/id"},
+          "initial": {"type": "boolean"},
+          "target": {"type": "boolean"},
+          "requires": {"type": "array", "items": {"type": "string", "maxLength": 256}},
+          "requiresVersions": {"type": "array", "items": {"type": "string", "pattern": "^[A-Za-z0-9._-]+@[A-Za-z0-9._-]+$"}}
+        }
+      }
+    },
+    "contracts": {"type": "array", "maxItems": 256, "uniqueItems": true, "items": {"$ref": "#/$defs/id"}},
+    "workloadRef": {"$ref": "#/$defs/id"},
+    "invariants": {"type": "array", "minItems": 1, "maxItems": 128, "uniqueItems": true, "items": {"$ref": "#/$defs/id"}},
+    "policyRef": {"$ref": "#/$defs/id"},
+    "budget": {
+      "type": "object", "additionalProperties": false, "required": ["maxPlans", "maxStates", "maxWallSeconds", "parallelLabs"],
+      "properties": {
+        "maxPlans": {"type": "integer", "minimum": 1, "maximum": 200},
+        "maxStates": {"type": "integer", "minimum": 1, "maximum": 1000000},
+        "maxTransitions": {"type": "integer", "minimum": 1, "maximum": 1000},
+        "maxWallSeconds": {"type": "integer", "minimum": 10, "maximum": 86400},
+        "parallelLabs": {"type": "integer", "minimum": 1, "maximum": 16},
+        "maxCandidateRuns": {"type": "integer", "minimum": 0, "maximum": 200},
+        "solverTimeoutMs": {"type": "integer", "minimum": 10, "maximum": 600000}
+      }
+    },
+    "seed": {"type": "integer", "minimum": 0},
+    "candidates": {
+      "type": "array", "maxItems": 50,
+      "items": {
+        "type": "object", "additionalProperties": false, "required": ["id", "actions"],
+        "properties": {
+          "id": {"$ref": "#/$defs/id"},
+          "actions": {"type": "array", "maxItems": 1000, "items": {"type": "string", "pattern": "^(deploy|migrate|flag|drain|invalidate):[A-Za-z0-9._-]{1,128}$"}}
+        }
+      }
+    },
+    "recovery": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "requireRollbackBeforeBarrier": {"type": "boolean"},
+        "allowForwardOnly": {"type": "boolean"},
+        "checkpoints": {"type": "array", "items": {"type": "integer", "minimum": 0}}
+      }
+    }
+  }
+}
