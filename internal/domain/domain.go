@@ -114,11 +114,11 @@ const (
 type RecoveryVerdict string
 
 const (
-	RecoveryRollbackTested         RecoveryVerdict = "ROLLBACK_TESTED"
-	RecoveryForwardTested          RecoveryVerdict = "FORWARD_TESTED"
-	RecoveryRestoreTestedWithLoss  RecoveryVerdict = "RESTORE_TESTED_WITH_DECLARED_LOSS"
-	RecoveryUnsafe                 RecoveryVerdict = "UNSAFE"
-	RecoveryUnknown                RecoveryVerdict = "UNKNOWN"
+	RecoveryRollbackTested        RecoveryVerdict = "ROLLBACK_TESTED"
+	RecoveryForwardTested         RecoveryVerdict = "FORWARD_TESTED"
+	RecoveryRestoreTestedWithLoss RecoveryVerdict = "RESTORE_TESTED_WITH_DECLARED_LOSS"
+	RecoveryUnsafe                RecoveryVerdict = "UNSAFE"
+	RecoveryUnknown               RecoveryVerdict = "UNKNOWN"
 )
 
 // EvidenceKind distinguishes how an edge or fact is known (RL-FR-10).
