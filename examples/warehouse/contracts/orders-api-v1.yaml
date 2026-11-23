@@ -1,0 +1,13 @@
+apiVersion: rolloutlab.io/v1
+kind: Contract
+id: orders-api-v1
+contractKind: api
+owner: team-orders
+version: "1"
+service: api
+serviceVersion: v1
+api:
+  routes:
+    - {method: POST, path: /orders, requiredFields: [sku, qty], responseFields: [id, sku, qty, status], expectedRejections: [422]}
+    - {method: GET, path: "/orders/{id}", responseFields: [id, sku, qty, status], expectedRejections: [404]}
+provenance: {kind: declared, reference: examples/warehouse/app/v1/app.py}

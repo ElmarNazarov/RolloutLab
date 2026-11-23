@@ -1,0 +1,349 @@
+package releases
+
+import (
+	"io/fs"
+	"os"
+	"path"
+	"path/filepath"
+	"sort"
+	"strings"
+
+	"github.com/rolloutlab/rolloutlab/internal/domain"
+	"github.com/rolloutlab/rolloutlab/internal/policy"
+	"github.com/rolloutlab/rolloutlab/schemas"
+)
+
+// Limits for reading untrusted project trees.
+const (
+	MaxFileBytes  = 4 << 20
+	MaxTreeFiles  = 5000
+	MaxTreeBytes  = 64 << 20
+	ProjectFileNm = "rolloutlab.yaml"
+)
+
+// File is a sandboxed, digested file read from a project directory.
+type File struct {
+	Path   string `json:"path"`
+	Digest string `json:"digest"`
+	Size   int64  `json:"size"`
+	Data   []byte `json:"-"`
+}
+
+// Registry is the loaded project: every referenced document validated and digested.
+type Registry struct {
+	Root          string                   `json:"-"`
+	Project       ProjectFile              `json:"project"`
+	ProjectDigest string                   `json:"projectDigest"`
+	Files         map[string]File          `json:"files"`
+	Images        map[string]ImageDecl     `json:"images"`
+	Recipes       map[string]RecipeDecl    `json:"recipes"`
+	Contracts     map[string]Contract      `json:"contracts"`
+	ContractPath  map[string]string        `json:"contractPath"`
+	Workloads     map[string]Workload      `json:"workloads"`
+	WorkloadPath  map[string]string        `json:"workloadPath"`
+	Invariants    map[string]Invariant     `json:"invariants"`
+	InvariantPath map[string]string        `json:"invariantPath"`
+	Policies      map[string]policy.Policy `json:"policies"`
+	PolicyPath    map[string]string        `json:"policyPath"`
+	Releases      map[string]ReleaseSpec   `json:"releases"`
+}
+
+// SafeRel validates a repository-relative path (no absolute, no traversal, forward slashes).
+func SafeRel(rel string) (string, error) {
+	if rel == "" || strings.ContainsRune(rel, 0) || strings.Contains(rel, "\\") {
+		return "", domain.E(domain.CodeInvalidInput, "invalid path %q", rel)
+	}
+	if path.IsAbs(rel) || filepath.IsAbs(rel) || (len(rel) > 1 && rel[1] == ':') {
+		return "", domain.E(domain.CodeInvalidInput, "absolute path %q not allowed", rel)
+	}
+	c := path.Clean(rel)
+	if c == ".." || strings.HasPrefix(c, "../") || strings.Contains(c, "/../") {
+		return "", domain.E(domain.CodeInvalidInput, "path traversal %q not allowed", rel)
+	}
+	for _, seg := range strings.Split(rel, "/") {
+		if seg == ".." {
+			return "", domain.E(domain.CodeInvalidInput, "path traversal %q not allowed", rel)
+		}
+	}
+	return c, nil
+}
+
+// resolve joins root and rel, rejecting any symlink component.
+func (r *Registry) resolve(rel string) (string, error) {
+	c, err := SafeRel(rel)
+	if err != nil {
+		return "", err
+	}
+	cur := r.Root
+	for _, seg := range strings.Split(c, "/") {
+		if seg == "." {
+			continue
+		}
+		cur = filepath.Join(cur, seg)
+		fi, err := os.Lstat(cur)
+		if err != nil {
+			return "", domain.Wrap(domain.CodeInvalidInput, err, "missing file %s", rel)
+		}
+		if fi.Mode()&fs.ModeSymlink != 0 {
+			return "", domain.E(domain.CodeInvalidInput, "symlink %s not allowed", rel)
+		}
+	}
+	return cur, nil
+}
+
+// ReadFile reads and digests a sandboxed file (cached).
+func (r *Registry) ReadFile(rel string) (File, error) {
+	c, err := SafeRel(rel)
+	if err != nil {
+		return File{}, err
+	}
+	if f, ok := r.Files[c]; ok {
+		return f, nil
+	}
+	p, err := r.resolve(c)
+	if err != nil {
+		return File{}, err
+	}
+	fi, err := os.Stat(p)
+	if err != nil {
+		return File{}, err
+	}
+	if !fi.Mode().IsRegular() {
+		return File{}, domain.E(domain.CodeInvalidInput, "%s is not a regular file", rel)
+	}
+	if fi.Size() > MaxFileBytes {
+		return File{}, domain.E(domain.CodeResourceLimit, "%s exceeds %d bytes", rel, MaxFileBytes)
+	}
+	b, err := os.ReadFile(p)
+	if err != nil {
+		return File{}, err
+	}
+	f := File{Path: c, Digest: domain.SHA256(b), Size: int64(len(b)), Data: b}
+	r.Files[c] = f
+	return f, nil
+}
+
+// ReadTree reads every regular file under rel (for static analysis), bounded and symlink-free.
+func (r *Registry) ReadTree(rel string) ([]File, error) {
+	c, err := SafeRel(rel)
+	if err != nil {
+		return nil, err
+	}
+	base, err := r.resolve(c)
+	if err != nil {
+		return nil, err
+	}
+	var out []File
+	var total int64
+	err = filepath.WalkDir(base, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.Type()&fs.ModeSymlink != 0 {
+			return nil // never follow
+		}
+		name := d.Name()
+		if d.IsDir() {
+			if name == ".git" || name == "node_modules" || name == "__pycache__" || name == ".venv" {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !d.Type().IsRegular() {
+			return nil
+		}
+		if len(out) >= MaxTreeFiles {
+			return domain.E(domain.CodeResourceLimit, "source tree %s exceeds %d files", rel, MaxTreeFiles)
+		}
+		info, err := d.Info()
+		if err != nil || info.Size() > MaxFileBytes {
+			return nil
+		}
+		total += info.Size()
+		if total > MaxTreeBytes {
+			return domain.E(domain.CodeResourceLimit, "source tree %s exceeds %d bytes", rel, MaxTreeBytes)
+		}
+		b, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		relp, _ := filepath.Rel(r.Root, p)
+		relp = filepath.ToSlash(relp)
+		f := File{Path: relp, Digest: domain.SHA256(b), Size: int64(len(b)), Data: b}
+		r.Files[relp] = f
+		out = append(out, f)
+		return nil
+	})
+	sort.Slice(out, func(i, j int) bool { return out[i].Path < out[j].Path })
+	return out, err
+}
+
+func (r *Registry) expand(patterns []string) ([]string, error) {
+	var out []string
+	seen := map[string]bool{}
+	for _, pat := range patterns {
+		c, err := SafeRel(pat)
+		if err != nil {
+			return nil, err
+		}
+		if strings.ContainsAny(c, "*?[") {
+			matches, err := filepath.Glob(filepath.Join(r.Root, filepath.FromSlash(c)))
+			if err != nil {
+				return nil, domain.Wrap(domain.CodeInvalidInput, err, "bad glob %s", pat)
+			}
+			sort.Strings(matches)
+			for _, m := range matches {
+				rel, _ := filepath.Rel(r.Root, m)
+				rel = filepath.ToSlash(rel)
+				if !seen[rel] {
+					seen[rel] = true
+					out = append(out, rel)
+				}
+			}
+			continue
+		}
+		if !seen[c] {
+			seen[c] = true
+			out = append(out, c)
+		}
+	}
+	return out, nil
+}
+
+// LoadDir loads rolloutlab.yaml and every referenced document from dir.
+func LoadDir(dir string) (*Registry, error) {
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return nil, err
+	}
+	r := &Registry{
+		Root: abs, Files: map[string]File{}, Images: map[string]ImageDecl{}, Recipes: map[string]RecipeDecl{},
+		Contracts: map[string]Contract{}, ContractPath: map[string]string{}, Workloads: map[string]Workload{},
+		WorkloadPath: map[string]string{}, Invariants: map[string]Invariant{}, InvariantPath: map[string]string{},
+		Policies: map[string]policy.Policy{}, PolicyPath: map[string]string{}, Releases: map[string]ReleaseSpec{},
+	}
+	pf, err := r.ReadFile(ProjectFileNm)
+	if err != nil {
+		return nil, err
+	}
+	if err := Decode(pf.Data, schemas.Project, &r.Project); err != nil {
+		return nil, err
+	}
+	r.ProjectDigest = pf.Digest
+	for _, im := range r.Project.Images {
+		if _, dup := r.Images[im.Ref]; dup {
+			return nil, domain.E(domain.CodeInvalidInput, "duplicate image ref %s", im.Ref)
+		}
+		r.Images[im.Ref] = im
+	}
+	for _, rc := range r.Project.Recipes {
+		if _, dup := r.Recipes[rc.ID]; dup {
+			return nil, domain.E(domain.CodeInvalidInput, "duplicate recipe %s", rc.ID)
+		}
+		if (rc.Kind == "sql") && rc.File == "" {
+			return nil, domain.E(domain.CodeInvalidInput, "recipe %s: sql recipe requires file", rc.ID)
+		}
+		if rc.Kind == "backfill" && rc.Backfill == nil {
+			return nil, domain.E(domain.CodeInvalidInput, "recipe %s: backfill recipe requires backfill", rc.ID)
+		}
+		for _, f := range []string{rc.File, rc.Reversible} {
+			if f != "" {
+				if _, err := r.ReadFile(f); err != nil {
+					return nil, err
+				}
+			}
+		}
+		r.Recipes[rc.ID] = rc
+	}
+	load := func(patterns []string, schema string, each func(path string, f File) error) error {
+		paths, err := r.expand(patterns)
+		if err != nil {
+			return err
+		}
+		for _, p := range paths {
+			f, err := r.ReadFile(p)
+			if err != nil {
+				return err
+			}
+			if err := each(p, f); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	if err := load(r.Project.Contracts, schemas.Contract, func(p string, f File) error {
+		var c Contract
+		if err := Decode(f.Data, schemas.Contract, &c); err != nil {
+			return domain.Wrap(domain.CodeInvalidInput, err, "%s", p)
+		}
+		if _, dup := r.Contracts[c.ID]; dup {
+			return domain.E(domain.CodeInvalidInput, "duplicate contract %s", c.ID)
+		}
+		r.Contracts[c.ID], r.ContractPath[c.ID] = c, p
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	if err := load(r.Project.Workloads, schemas.Workload, func(p string, f File) error {
+		var w Workload
+		if err := Decode(f.Data, schemas.Workload, &w); err != nil {
+			return domain.Wrap(domain.CodeInvalidInput, err, "%s", p)
+		}
+		r.Workloads[w.ID], r.WorkloadPath[w.ID] = w, p
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	if err := load(r.Project.Invariants, schemas.Invariant, func(p string, f File) error {
+		var iv Invariant
+		if err := Decode(f.Data, schemas.Invariant, &iv); err != nil {
+			return domain.Wrap(domain.CodeInvalidInput, err, "%s", p)
+		}
+		r.Invariants[iv.ID], r.InvariantPath[iv.ID] = iv, p
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	if err := load(r.Project.Policies, schemas.Policy, func(p string, f File) error {
+		var pol policy.Policy
+		if err := Decode(f.Data, schemas.Policy, &pol); err != nil {
+			return domain.Wrap(domain.CodeInvalidInput, err, "%s", p)
+		}
+		if err := pol.Validate(); err != nil {
+			return err
+		}
+		r.Policies[pol.ID], r.PolicyPath[pol.ID] = pol, p
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	if err := load(r.Project.Releases, schemas.ReleaseSpec, func(p string, f File) error {
+		var rs ReleaseSpec
+		if err := Decode(f.Data, schemas.ReleaseSpec, &rs); err != nil {
+			return domain.Wrap(domain.CodeInvalidInput, err, "%s", p)
+		}
+		r.Releases[p] = rs
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	for _, m := range []*OldNew{r.Project.Topology.Compose, r.Project.Topology.Kubernetes} {
+		if m != nil {
+			for _, p := range []string{m.Old, m.New} {
+				if _, err := r.ReadFile(p); err != nil {
+					return nil, err
+				}
+			}
+		}
+	}
+	if db := r.Project.Database; db != nil {
+		for _, p := range []string{db.Baseline, db.FixtureProfile} {
+			if p != "" {
+				if _, err := r.ReadFile(p); err != nil {
+					return nil, err
+				}
+			}
+		}
+	}
+	return r, nil
+}

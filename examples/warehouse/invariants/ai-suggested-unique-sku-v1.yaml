@@ -1,0 +1,10 @@
+# Example of an AI-suggested invariant: it is listed but excluded until a reviewer approves it.
+apiVersion: rolloutlab.io/v1
+kind: Invariant
+id: ai-suggested-unique-sku-v1
+version: 1
+domain: data
+source: {kind: ai-suggested, reference: "ai:suggestion-001"}
+observation: sqlReadOnly
+expect:
+  unique: {table: orders, columns: [sku]}
