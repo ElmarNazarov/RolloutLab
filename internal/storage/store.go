@@ -18,33 +18,33 @@ import (
 type Kind string
 
 const (
-	KindProject          Kind = "projects"
-	KindMembership       Kind = "membership"
-	KindPrincipal        Kind = "service_principals"
-	KindPolicy           Kind = "policies"
-	KindIntegration      Kind = "integration_refs"
-	KindApproval         Kind = "approvals"
-	KindSourceRevision   Kind = "source_revisions"
-	KindInventory        Kind = "inventories"
-	KindContract         Kind = "contract_versions"
-	KindRegistry         Kind = "registries"
-	KindRelease          Kind = "release_specs"
-	KindGraph            Kind = "graph_artifacts"
-	KindCandidate        Kind = "candidates"
-	KindCampaign         Kind = "campaigns"
-	KindCandidateRun     Kind = "candidate_runs"
-	KindTransition       Kind = "transition_attempts"
-	KindInvariantResult  Kind = "invariant_results"
-	KindRecoveryTrial    Kind = "recovery_trials"
-	KindCounterexample   Kind = "counterexamples"
-	KindBundle           Kind = "plan_bundles"
-	KindArtifact         Kind = "artifact_refs"
-	KindLease            Kind = "worker_leases"
-	KindQuota            Kind = "quota_usage"
-	KindOutbox           Kind = "outbox"
-	KindWebhookReceipt   Kind = "webhook_receipts"
-	KindAudit            Kind = "audit_events"
-	KindPlugin           Kind = "plugins"
+	KindProject         Kind = "projects"
+	KindMembership      Kind = "membership"
+	KindPrincipal       Kind = "service_principals"
+	KindPolicy          Kind = "policies"
+	KindIntegration     Kind = "integration_refs"
+	KindApproval        Kind = "approvals"
+	KindSourceRevision  Kind = "source_revisions"
+	KindInventory       Kind = "inventories"
+	KindContract        Kind = "contract_versions"
+	KindRegistry        Kind = "registries"
+	KindRelease         Kind = "release_specs"
+	KindGraph           Kind = "graph_artifacts"
+	KindCandidate       Kind = "candidates"
+	KindCampaign        Kind = "campaigns"
+	KindCandidateRun    Kind = "candidate_runs"
+	KindTransition      Kind = "transition_attempts"
+	KindInvariantResult Kind = "invariant_results"
+	KindRecoveryTrial   Kind = "recovery_trials"
+	KindCounterexample  Kind = "counterexamples"
+	KindBundle          Kind = "plan_bundles"
+	KindArtifact        Kind = "artifact_refs"
+	KindLease           Kind = "worker_leases"
+	KindQuota           Kind = "quota_usage"
+	KindOutbox          Kind = "outbox"
+	KindWebhookReceipt  Kind = "webhook_receipts"
+	KindAudit           Kind = "audit_events"
+	KindPlugin          Kind = "plugins"
 )
 
 // AllKinds lists every table-backed kind.
@@ -116,7 +116,9 @@ var (
 func IsNotFound(err error) bool { return domain.CodeOf(err) == domain.CodeNotFound }
 
 // IsConflict reports whether err is a conflict.
-func IsConflict(err error) bool { return errors.Is(err, ErrConflict) || domain.CodeOf(err) == domain.CodeConflict }
+func IsConflict(err error) bool {
+	return errors.Is(err, ErrConflict) || domain.CodeOf(err) == domain.CodeConflict
+}
 
 // Store is the metadata store contract shared by all implementations.
 type Store interface {
