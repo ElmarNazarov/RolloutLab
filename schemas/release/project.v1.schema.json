@@ -312,6 +312,14 @@
                 "type": "integer",
                 "minimum": 1,
                 "maximum": 100000
+              },
+              "nullFallback": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string",
+                  "maxLength": 128,
+                  "pattern": "^[A-Za-z0-9 _.-]*$"
+                }
               }
             }
           },

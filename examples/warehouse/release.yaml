@@ -1,0 +1,24 @@
+apiVersion: rolloutlab.io/v1
+kind: ReleaseSpec
+project: demo-order
+old: {commit: "3f8a1c0d9e2b4f6a8c7d5e1f0a9b8c7d6e5f4a3b", imageDigestRef: api-v1}
+new: {commit: "9b7e2d4c6a8f0e1d3c5b7a9f2e4d6c8b0a1f3e5d", imageDigestRef: api-v2}
+topologyRef: inventory-001
+runtime: compose-pg
+services: [api]
+migrations:
+  - {id: expand_orders, phase: expand, approvedRecipeRef: migration-01}
+  - {id: populate_shipping_status, phase: backfill, approvedRecipeRef: migration-02}
+  - {id: remove_old_status, phase: contract, approvedRecipeRef: migration-03}
+contracts: [orders-api-v1, orders-api-v2]
+workloadRef: warehouse-flow-v1
+invariants: [acknowledged-writes-preserved-v1, no-server-errors-v1, read-after-write-v1, shipping-status-complete-v1]
+policyRef: test-only-v1
+budget: {maxPlans: 20, maxStates: 10000, maxWallSeconds: 1800, parallelLabs: 2, maxCandidateRuns: 2}
+seed: 10482
+candidates:
+  # The order proposed in the pull request: migrate everything, then roll the API.
+  - id: pr-author
+    actions: [migrate:expand_orders, migrate:populate_shipping_status, migrate:remove_old_status, deploy:api, deploy:api]
+recovery:
+  checkpoints: [2, 4]
