@@ -21,4 +21,5 @@ const (
 	Plan        = "plan/plan.v1.schema.json"
 	Result      = "result/campaign-result.v1.schema.json"
 	Bundle      = "bundle/manifest.v1.schema.json"
+	Fixture     = "fixture/fixture-profile.v1.schema.json"
 )

@@ -31,7 +31,7 @@ func compileAll() {
 	c := jsonschema.NewCompiler()
 	compiled = map[string]*jsonschema.Schema{}
 	names := []string{schemas.ReleaseSpec, schemas.Project, schemas.Contract, schemas.Policy, schemas.LabManifest,
-		schemas.Workload, schemas.Invariant, schemas.IR, schemas.PlanResult, schemas.Plan, schemas.Result, schemas.Bundle}
+		schemas.Workload, schemas.Invariant, schemas.IR, schemas.PlanResult, schemas.Plan, schemas.Result, schemas.Bundle, schemas.Fixture}
 	for _, n := range names {
 		b, err := fs.ReadFile(schemas.FS, n)
 		if err != nil {

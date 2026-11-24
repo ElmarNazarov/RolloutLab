@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rolloutlab.io/schemas/fixture/fixture-profile.v1.schema.json",
+  "title": "Synthetic fixture profile v1",
+  "description": "Deterministic synthetic data generation (RL-FR-12). No production data is copied; edge classes are declared explicitly.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["apiVersion", "kind", "id", "tables"],
+  "properties": {
+    "apiVersion": {"const": "rolloutlab.io/v1"},
+    "kind": {"const": "FixtureProfile"},
+    "id": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"},
+    "description": {"type": "string", "maxLength": 2000},
+    "tables": {
+      "type": "array", "minItems": 1, "maxItems": 64,
+      "items": {
+        "type": "object", "additionalProperties": false, "required": ["name", "rows", "columns"],
+        "properties": {
+          "name": {"type": "string", "pattern": "^[a-z_][a-z0-9_]{0,62}$"},
+          "rows": {"type": "integer", "minimum": 0, "maximum": 1000000},
+          "columns": {
+            "type": "object", "maxProperties": 128,
+            "propertyNames": {"pattern": "^[a-z_][a-z0-9_]{0,62}$"},
+            "additionalProperties": {
+              "type": "object", "additionalProperties": false, "required": ["gen"],
+              "properties": {
+                "gen": {"enum": ["pick", "int", "text", "bool", "const"]},
+                "values": {"type": "array", "maxItems": 256, "items": {"type": "string", "maxLength": 256}},
+                "min": {"type": "integer"},
+                "max": {"type": "integer"},
+                "prefix": {"type": "string", "maxLength": 64},
+                "value": {"type": "string", "maxLength": 256},
+                "nullRatio": {"type": "number", "minimum": 0, "maximum": 1},
+                "edgeClass": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"}
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
