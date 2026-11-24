@@ -1,0 +1,73 @@
+package fixtures
+
+import (
+	"os"
+	"strings"
+	"testing"
+)
+
+func profile(t *testing.T) *Profile {
+	t.Helper()
+	b, err := os.ReadFile("../../examples/warehouse/db/fixture-profile.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := Parse(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+// RL-FR-12: identical profile + seed => identical fixture; edge classes are reported.
+func TestDeterministic(t *testing.T) {
+	p := profile(t)
+	a, err := Generate(p, 10482, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := Generate(p, 10482, 0)
+	if a.Digest != b.Digest || a.SQL != b.SQL {
+		t.Fatal("fixture not deterministic")
+	}
+	c, _ := Generate(p, 1, 0)
+	if c.Digest == a.Digest {
+		t.Fatal("seed has no effect")
+	}
+	if a.Rows["orders"] != 120 || a.EdgeClasses["legacy-null-status"] == 0 {
+		t.Fatalf("rows %v edge %v", a.Rows, a.EdgeClasses)
+	}
+	if !strings.HasPrefix(a.SQL, `INSERT INTO "orders" ("qty", "sku", "status") VALUES`) {
+		t.Fatalf("sql: %.80s", a.SQL)
+	}
+}
+
+func TestEnsureEdgeClass(t *testing.T) {
+	p := profile(t)
+	p.Tables[0].Rows = 1
+	c := p.Tables[0].Columns["status"]
+	c.NullRatio = 0.0000001
+	p.Tables[0].Columns["status"] = c
+	g, _ := Generate(p, 3, 0)
+	if g.EdgeClasses["legacy-null-status"] != 0 {
+		t.Skip("sampled an edge row")
+	}
+	if m := EnsureEdgeClasses(p, g); len(m) != 1 || !strings.Contains(g.SQL, "SET \"status\" = NULL") {
+		t.Fatalf("missing=%v", m)
+	}
+}
+
+func TestRejectsHostileProfile(t *testing.T) {
+	for _, doc := range []string{
+		"apiVersion: rolloutlab.io/v1\nkind: FixtureProfile\nid: x\ntables: [{name: \"orders; drop table x\", rows: 1, columns: {}}]\n",
+		"apiVersion: rolloutlab.io/v1\nkind: FixtureProfile\nid: x\ntables: [{name: orders, rows: 1, columns: {\"a b\": {gen: int}}}]\n",
+		"apiVersion: rolloutlab.io/v1\nkind: FixtureProfile\nid: x\ntables: [{name: orders, rows: 1, columns: {a: {gen: pick}}}]\n",
+	} {
+		if _, err := Parse([]byte(doc)); err == nil {
+			t.Fatalf("accepted: %s", doc)
+		}
+	}
+	if QuoteLiteral("it's") != "'it''s'" || QuoteIdent(`a"b`) != `"a""b"` {
+		t.Fatal("quoting")
+	}
+}
