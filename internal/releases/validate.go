@@ -68,6 +68,17 @@ func ValidateJSON(schema string, v any) error {
 	if !ok {
 		return domain.E(domain.CodeInternal, "unknown schema %s", schema)
 	}
+	switch v.(type) {
+	case map[string]any, []any, string, bool, float64, nil, json.Number:
+	default: // typed Go values: validate their JSON form
+		b, err := json.Marshal(v)
+		if err != nil {
+			return domain.Wrap(domain.CodeInvalidInput, err, "encode for validation")
+		}
+		if v, err = jsonschema.UnmarshalJSON(bytes.NewReader(b)); err != nil {
+			return domain.Wrap(domain.CodeInvalidInput, err, "decode for validation")
+		}
+	}
 	if err := s.Validate(v); err != nil {
 		e := domain.E(domain.CodeInvalidInput, "document does not match %s", schema)
 		e.Fields = map[string]string{}
@@ -75,7 +86,11 @@ func ValidateJSON(schema string, v any) error {
 			for _, u := range flatten(ve) {
 				loc := "/" + strings.Join(u.InstanceLocation, "/")
 				if _, dup := e.Fields[loc]; !dup && len(e.Fields) < 20 {
-					e.Fields[loc] = u.ErrorKind.KeywordPath()[len(u.ErrorKind.KeywordPath())-1]
+					kw := "invalid"
+					if kp := u.ErrorKind.KeywordPath(); len(kp) > 0 {
+						kw = kp[len(kp)-1]
+					}
+					e.Fields[loc] = kw
 				}
 			}
 		}
