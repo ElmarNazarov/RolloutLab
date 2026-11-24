@@ -1,0 +1,551 @@
+// Package inventory discovers topology, data usage and change classes from authorized inputs
+// (RL-FR-03, RL-FR-04, RL-FR-10). Every fact carries provenance; what cannot be established is
+// recorded as UNKNOWN instead of being assumed.
+package inventory
+
+import (
+	"errors"
+	"fmt"
+	"regexp"
+	"sort"
+	"strings"
+
+	"github.com/rolloutlab/rolloutlab/internal/domain"
+	"github.com/rolloutlab/rolloutlab/internal/releases"
+)
+
+type Service struct {
+	Name           string              `json:"name"`
+	Role           string              `json:"role"`
+	Kind           string              `json:"kind"`
+	Owner          string              `json:"owner"`
+	OldImage       string              `json:"oldImage"`
+	NewImage       string              `json:"newImage"`
+	OldReplicas    int                 `json:"oldReplicas"`
+	NewReplicas    int                 `json:"newReplicas"`
+	MaxSurge       int                 `json:"maxSurge"`
+	MaxUnavailable int                 `json:"maxUnavailable"`
+	Port           int                 `json:"port,omitempty"`
+	Health         string              `json:"health,omitempty"`
+	OldEnv         map[string]string   `json:"oldEnv,omitempty"`
+	NewEnv         map[string]string   `json:"newEnv,omitempty"`
+	Provenance     []domain.Provenance `json:"provenance"`
+}
+
+type Edge struct {
+	From      string              `json:"from"`
+	To        string              `json:"to"`
+	Kind      domain.EvidenceKind `json:"kind"`
+	Reference string              `json:"reference"`
+}
+
+type Change struct {
+	Class   string `json:"class"` // db|api|event|config|cache|flag|replica|worker|image
+	Subject string `json:"subject"`
+	Detail  string `json:"detail"`
+	Source  string `json:"source"`
+}
+
+type Unknown struct {
+	Subject string `json:"subject"`
+	Reason  string `json:"reason"`
+}
+
+type ChannelUse struct {
+	Channel string   `json:"channel"`
+	Kind    string   `json:"kind"` // queue|cache
+	Writes  string   `json:"writes,omitempty"`
+	Reads   []string `json:"reads,omitempty"`
+}
+
+// VersionUsage is the per service-version compatibility summary consumed by the IR compiler.
+type VersionUsage struct {
+	Service     string              `json:"service"`
+	Version     string              `json:"version"`
+	Requires    []string            `json:"requires"`
+	Forbids     []string            `json:"forbids"`
+	Invalidates []string            `json:"invalidates"`
+	Channels    []ChannelUse        `json:"channels,omitempty"`
+	Provenance  []domain.Provenance `json:"provenance"`
+	Dynamic     []string            `json:"dynamic,omitempty"`
+}
+
+type MigrationEffect struct {
+	ID            string   `json:"id"`
+	Phase         string   `json:"phase"`
+	RecipeRef     string   `json:"recipeRef"`
+	Kind          string   `json:"kind"`
+	Adds          []string `json:"adds"`
+	Removes       []string `json:"removes"`
+	Transactional bool     `json:"transactional"`
+	Reversible    bool     `json:"reversible"`
+	Unparsed      []string `json:"unparsed,omitempty"`
+	Source        string   `json:"source"`
+}
+
+type Inventory struct {
+	ID             string            `json:"id"`
+	Project        string            `json:"project"`
+	Runtime        string            `json:"runtime"`
+	Services       []Service         `json:"services"`
+	Infrastructure []TopoService     `json:"infrastructure"`
+	Edges          []Edge            `json:"edges"`
+	Changes        []Change          `json:"changes"`
+	Unknowns       []Unknown         `json:"unknowns"`
+	Migrations     []MigrationEffect `json:"migrations"`
+	Usage          []VersionUsage    `json:"usage"`
+	InitialSchema  []string          `json:"initialSchema"`
+	Channels       []ChannelUse      `json:"channels"`
+}
+
+// Options control which contracts count as approved (only approved contracts affect verdicts).
+type Options struct {
+	ApprovedContracts map[string]bool
+}
+
+func sortedSet(m map[string]bool) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
+}
+
+var hostRe = regexp.MustCompile(`(?:@|//)([a-z0-9][a-z0-9_-]*)(?::\d+)?(?:/|$)`)
+
+// Build constructs the inventory for a resolved release.
+func Build(reg *releases.Registry, spec releases.ReleaseSpec, opt Options) (*Inventory, error) {
+	topo := reg.Project.Topology
+	inv := &Inventory{ID: topo.ID, Project: spec.Project, Runtime: spec.Runtime}
+	unknown := func(s, r string) { inv.Unknowns = append(inv.Unknowns, Unknown{s, r}) }
+	change := func(c, s, d, src string) { inv.Changes = append(inv.Changes, Change{c, s, d, src}) }
+
+	var oldS, newS []TopoService
+	var oldSrc, newSrc string
+	parse := ParseCompose
+	switch {
+	case topo.Compose != nil:
+		oldSrc, newSrc = topo.Compose.Old, topo.Compose.New
+	case topo.Kubernetes != nil:
+		oldSrc, newSrc, parse = topo.Kubernetes.Old, topo.Kubernetes.New, ParseKubernetes
+	default:
+		return nil, domain.E(domain.CodeInvalidInput, "topology has no manifests")
+	}
+	var hostile []string
+	for _, x := range []struct {
+		path string
+		out  *[]TopoService
+	}{{oldSrc, &oldS}, {newSrc, &newS}} {
+		f, err := reg.ReadFile(x.path)
+		if err != nil {
+			return nil, err
+		}
+		svcs, err := parse(f.Data, x.path)
+		var he *HostileError
+		if errors.As(err, &he) {
+			hostile = append(hostile, he.Findings...)
+		} else if err != nil {
+			return nil, err
+		}
+		*x.out = svcs
+	}
+	if len(hostile) > 0 {
+		return nil, &HostileError{Findings: hostile}
+	}
+	byName := func(l []TopoService) map[string]TopoService {
+		m := map[string]TopoService{}
+		for _, s := range l {
+			m[s.Name] = s
+		}
+		return m
+	}
+	om, nm := byName(oldS), byName(newS)
+	inScope := map[string]bool{}
+	for _, s := range spec.Services {
+		inScope[s] = true
+	}
+	allNames := map[string]bool{}
+	for n := range om {
+		allNames[n] = true
+	}
+	for n := range nm {
+		allNames[n] = true
+	}
+	for _, n := range sortedSet(allNames) {
+		o, okO := om[n]
+		nw, okN := nm[n]
+		if !inScope[n] {
+			if okN {
+				inv.Infrastructure = append(inv.Infrastructure, nw)
+			} else {
+				inv.Infrastructure = append(inv.Infrastructure, o)
+			}
+			continue
+		}
+		if !okO || !okN {
+			unknown("service:"+n, "service present in only one revision; add/remove of services is not modeled")
+			continue
+		}
+		svc := Service{
+			Name: n, Role: nw.Role, Kind: nw.Kind, Owner: nw.Owner, OldImage: o.Image, NewImage: nw.Image,
+			OldReplicas: o.Replicas, NewReplicas: nw.Replicas, MaxSurge: nw.MaxSurge, MaxUnavailable: nw.MaxUnavailable,
+			Port: nw.Port, Health: nw.Health, OldEnv: o.Env, NewEnv: nw.Env,
+			Provenance: []domain.Provenance{{Kind: domain.EvidenceDeclared, Reference: oldSrc + "#services." + n}, {Kind: domain.EvidenceDeclared, Reference: newSrc + "#services." + n}},
+		}
+		if svc.Owner == "UNKNOWN" {
+			unknown("owner:"+n, "no rolloutlab.io/owner label")
+		}
+		if svc.Health == "" && svc.Kind == "http" {
+			unknown("health:"+n, "no health endpoint declared (rolloutlab.io/health)")
+		}
+		if o.Image != nw.Image {
+			change("image", n, fmt.Sprintf("%s -> %s", o.Image, nw.Image), newSrc)
+			if svc.Kind == "worker" {
+				change("worker", n, "worker binary changes while queued work may be pending", newSrc)
+			}
+		}
+		if o.Replicas != nw.Replicas {
+			change("replica", n, fmt.Sprintf("replicas %d -> %d", o.Replicas, nw.Replicas), newSrc)
+		}
+		for k, v := range nw.Env {
+			if ov, ok := o.Env[k]; !ok || ov != v {
+				change("config", n, "env "+k+" changed", newSrc)
+			}
+		}
+		for k := range o.Env {
+			if _, ok := nw.Env[k]; !ok {
+				change("config", n, "env "+k+" removed", newSrc)
+			}
+		}
+		inv.Services = append(inv.Services, svc)
+	}
+	for _, n := range spec.Services {
+		if _, ok := om[n]; !ok {
+			if _, ok2 := nm[n]; !ok2 {
+				unknown("service:"+n, "service not found in topology manifests")
+			}
+		}
+	}
+	// Dependency edges with provenance.
+	names := map[string]bool{}
+	for n := range allNames {
+		names[n] = true
+	}
+	for _, s := range newS {
+		for _, d := range s.DependsOn {
+			inv.Edges = append(inv.Edges, Edge{s.Name, d, domain.EvidenceDeclared, newSrc + "#services." + s.Name + ".depends_on"})
+		}
+		for k, v := range s.Env {
+			for _, m := range hostRe.FindAllStringSubmatch(strings.ToLower(v), -1) {
+				h := m[1]
+				if h == s.Name {
+					continue
+				}
+				if names[h] {
+					inv.Edges = append(inv.Edges, Edge{s.Name, h, domain.EvidenceStatic, newSrc + "#services." + s.Name + ".environment." + k})
+				} else if inScope[s.Name] {
+					unknown("edge:"+s.Name+"->"+h, "environment "+k+" references a host outside the topology")
+				}
+			}
+		}
+	}
+	for _, d := range topo.Dependencies {
+		inv.Edges = append(inv.Edges, Edge{d.From, d.To, d.Kind, d.Reference})
+	}
+	sort.Slice(inv.Edges, func(i, j int) bool {
+		a, b := inv.Edges[i], inv.Edges[j]
+		return a.From+a.To+string(a.Kind) < b.From+b.To+string(b.Kind)
+	})
+
+	// Schema evolution through migrations.
+	schema := NewSchema()
+	if db := reg.Project.Database; db != nil && db.Baseline != "" {
+		eff := ApplyDDL(schema, string(reg.Files[db.Baseline].Data))
+		for _, u := range eff.Unparsed {
+			unknown("schema:baseline", "unparsed baseline statement: "+u)
+		}
+	} else {
+		unknown("schema:baseline", "no baseline schema supplied; column usage cannot be checked")
+	}
+	inv.InitialSchema = schema.Features()
+	union := schema.Clone()
+	backfilled := map[string][]string{} // table -> columns completed by backfill
+	notnulls := map[string]bool{}
+	for _, f := range schema.Features() {
+		if strings.HasPrefix(f, "notnull:") {
+			notnulls[f] = true
+		}
+	}
+	for _, m := range spec.Migrations {
+		rc, ok := reg.Recipes[m.ApprovedRecipeRef]
+		if !ok {
+			unknown("migration:"+m.ID, "recipe "+m.ApprovedRecipeRef+" not found")
+			continue
+		}
+		me := MigrationEffect{ID: m.ID, Phase: m.Phase, RecipeRef: rc.ID, Kind: rc.Kind, Transactional: true, Reversible: rc.Reversible != ""}
+		if rc.Transactional != nil {
+			me.Transactional = *rc.Transactional
+		}
+		switch rc.Kind {
+		case "sql":
+			eff := ApplyDDL(schema, string(reg.Files[rc.File].Data))
+			me.Adds, me.Removes, me.Unparsed, me.Source = eff.Adds, eff.Removes, eff.Unparsed, rc.File
+			me.Transactional = me.Transactional && eff.Transactional
+			for _, u := range eff.Unparsed {
+				unknown("migration:"+m.ID, "unparsed statement: "+u)
+			}
+			for _, a := range eff.Adds {
+				if strings.HasPrefix(a, "notnull:") {
+					notnulls[a] = true
+				}
+			}
+		case "backfill":
+			bf := rc.Backfill
+			cols := make([]string, 0, len(bf.Set))
+			for c := range bf.Set {
+				cols = append(cols, c)
+			}
+			sort.Strings(cols)
+			for _, c := range cols {
+				me.Adds = append(me.Adds, "backfilled:"+bf.Table+"."+c)
+			}
+			backfilled[bf.Table] = append(backfilled[bf.Table], cols...)
+			me.Source = "recipe:" + rc.ID
+			me.Transactional = false
+		default:
+			// Command adapters (alembic/flyway/liquibase) have no static DDL view.
+			unknown("migration:"+m.ID, rc.Kind+" adapter: structural effect not statically known; supply an approved db contract")
+			me.Source = "recipe:" + rc.ID
+		}
+		for tn, t := range schema.Tables {
+			ut := union.Tables[tn]
+			if ut == nil {
+				union.Tables[tn] = &Table{Name: tn, Columns: map[string]*Column{}}
+				ut = union.Tables[tn]
+			}
+			for cn, c := range t.Columns {
+				cc := *c
+				ut.Columns[cn] = &cc
+			}
+		}
+		for _, r := range me.Removes {
+			change("db", m.ID, "removes "+r, me.Source)
+		}
+		for _, a := range me.Adds {
+			change("db", m.ID, "adds "+a, me.Source)
+		}
+		if !me.Transactional {
+			change("db", m.ID, "non-transactional step: partial effects possible", me.Source)
+		}
+		inv.Migrations = append(inv.Migrations, me)
+	}
+
+	// Per-version data usage: static analysis plus approved db contracts.
+	for _, svc := range inv.Services {
+		sp, hasSrc := topo.SourcePaths[svc.Name]
+		for _, side := range []struct{ version, path, commit string }{
+			{"old", sp.Old, spec.Old.Commit}, {"new", sp.New, spec.New.Commit},
+		} {
+			vu := VersionUsage{Service: svc.Name, Version: side.version}
+			req, forb, inval := map[string]bool{}, map[string]bool{}, map[string]bool{}
+			if hasSrc {
+				files, err := reg.ReadTree(side.path)
+				if err != nil {
+					return nil, err
+				}
+				m := map[string][]byte{}
+				for _, f := range files {
+					m[f.Path] = f.Data
+				}
+				u := ScanSource(m, side.commit, union)
+				for t, cols := range u.Reads {
+					req["table:"+t] = true
+					for _, c := range cols {
+						req["col:"+t+"."+c] = true
+					}
+				}
+				for t, cols := range u.Writes {
+					req["table:"+t] = true
+					for _, c := range cols {
+						req["col:"+t+"."+c] = true
+					}
+				}
+				for t, cols := range u.Inserts {
+					written := map[string]bool{}
+					for _, c := range cols {
+						written[c] = true
+					}
+					for _, c := range backfilled[t] {
+						if !written[c] {
+							inval["backfilled:"+t+"."+c] = true
+						}
+					}
+					for f := range notnulls {
+						tc := strings.TrimPrefix(f, "notnull:")
+						tt, cc, _ := strings.Cut(tc, ".")
+						if tt == t && !written[cc] {
+							forb[f] = true
+						}
+					}
+				}
+				for _, e := range u.Evidence {
+					vu.Provenance = append(vu.Provenance, domain.Provenance{Kind: domain.EvidenceStatic, Reference: e})
+				}
+				vu.Dynamic = u.Dynamic
+			}
+			approvedDB := false
+			for id, c := range reg.Contracts {
+				if c.Service != svc.Name || !versionMatches(c.ServiceVersion, side.version, svc) {
+					continue
+				}
+				if !opt.ApprovedContracts[id] {
+					continue
+				}
+				ref := domain.Provenance{Kind: domain.EvidenceDeclared, Reference: "contract:" + id}
+				if c.DB != nil {
+					approvedDB = true
+					for _, r := range c.DB.Requires {
+						req[r] = true
+					}
+					for _, r := range c.DB.Forbids {
+						forb[r] = true
+					}
+					for _, r := range c.DB.Invalidates {
+						inval[r] = true
+					}
+					vu.Provenance = append(vu.Provenance, ref)
+				}
+				for _, ch := range []*releases.ChannelContract{c.Event, c.Cache} {
+					if ch == nil {
+						continue
+					}
+					kind := "queue"
+					if ch == c.Cache {
+						kind = "cache"
+					}
+					vu.Channels = append(vu.Channels, ChannelUse{Channel: ch.Channel, Kind: kind, Writes: ch.Writes, Reads: ch.Reads})
+					vu.Provenance = append(vu.Provenance, ref)
+				}
+			}
+			if !hasSrc && !approvedDB {
+				unknown("service:"+svc.Name+"@"+side.version, "no source path and no approved db contract: data usage unknown")
+			}
+			if len(vu.Dynamic) > 0 && !approvedDB {
+				unknown("service:"+svc.Name+"@"+side.version, "dynamic SQL at "+strings.Join(vu.Dynamic, ", ")+": usage unknown until an approved db contract is supplied")
+			}
+			vu.Requires, vu.Forbids, vu.Invalidates = sortedSet(req), sortedSet(forb), sortedSet(inval)
+			sort.Slice(vu.Channels, func(i, j int) bool { return vu.Channels[i].Channel < vu.Channels[j].Channel })
+			inv.Usage = append(inv.Usage, vu)
+		}
+	}
+	// Channel declarations and API/event diffs.
+	chans := map[string]string{}
+	for _, u := range inv.Usage {
+		for _, c := range u.Channels {
+			chans[c.Channel] = c.Kind
+		}
+	}
+	names2 := make([]string, 0, len(chans))
+	for n := range chans {
+		names2 = append(names2, n)
+	}
+	sort.Strings(names2)
+	for _, n := range names2 {
+		inv.Channels = append(inv.Channels, ChannelUse{Channel: n, Kind: chans[n]})
+	}
+	diffContracts(reg, spec, inv, opt)
+	for _, f := range spec.Flags {
+		change("flag", f.Name, fmt.Sprintf("%v -> %v", f.Initial, f.Target), "release")
+	}
+	sort.Slice(inv.Unknowns, func(i, j int) bool {
+		return inv.Unknowns[i].Subject+inv.Unknowns[i].Reason < inv.Unknowns[j].Subject+inv.Unknowns[j].Reason
+	})
+	return inv, nil
+}
+
+func versionMatches(contractVersion, side string, _ Service) bool {
+	switch contractVersion {
+	case side:
+		return true
+	case "v1", "old":
+		return side == "old"
+	case "v2", "new":
+		return side == "new"
+	}
+	return false
+}
+
+func diffContracts(reg *releases.Registry, spec releases.ReleaseSpec, inv *Inventory, opt Options) {
+	for _, svc := range inv.Services {
+		var oldAPI, newAPI *releases.Contract
+		for _, id := range spec.Contracts {
+			c, ok := reg.Contracts[id]
+			if !ok || c.Service != svc.Name || c.ContractKind != "api" || c.API == nil {
+				continue
+			}
+			cc := c
+			if versionMatches(c.ServiceVersion, "old", svc) {
+				oldAPI = &cc
+			} else if versionMatches(c.ServiceVersion, "new", svc) {
+				newAPI = &cc
+			}
+		}
+		if oldAPI == nil || newAPI == nil {
+			if svc.Kind == "http" {
+				inv.Unknowns = append(inv.Unknowns, Unknown{"api:" + svc.Name, "old and new API contracts are required to classify API changes"})
+			}
+			continue
+		}
+		src := "contract:" + newAPI.ID
+		routes := map[string]releases.Route{}
+		for _, r := range oldAPI.API.Routes {
+			routes[r.Method+" "+r.Path] = r
+		}
+		for _, r := range newAPI.API.Routes {
+			o, ok := routes[r.Method+" "+r.Path]
+			if !ok {
+				inv.Changes = append(inv.Changes, Change{"api", svc.Name, "route added " + r.Method + " " + r.Path, src})
+				continue
+			}
+			delete(routes, r.Method+" "+r.Path)
+			nf := map[string]bool{}
+			for _, f := range r.ResponseFields {
+				nf[f] = true
+			}
+			for _, f := range o.ResponseFields {
+				if !nf[f] {
+					inv.Changes = append(inv.Changes, Change{"api", svc.Name, fmt.Sprintf("%s %s response field %s removed (old clients break)", r.Method, r.Path, f), src})
+				}
+			}
+			of := map[string]bool{}
+			for _, f := range o.RequiredFields {
+				of[f] = true
+			}
+			for _, f := range r.RequiredFields {
+				if !of[f] {
+					inv.Changes = append(inv.Changes, Change{"api", svc.Name, fmt.Sprintf("%s %s new required request field %s", r.Method, r.Path, f), src})
+				}
+			}
+		}
+		for k := range routes {
+			inv.Changes = append(inv.Changes, Change{"api", svc.Name, "route removed " + k, src})
+		}
+	}
+	for _, u := range inv.Usage {
+		for _, c := range u.Channels {
+			if c.Writes != "" {
+				cls := "event"
+				if c.Kind == "cache" {
+					cls = "cache"
+				}
+				inv.Changes = append(inv.Changes, Change{cls, u.Service + "@" + u.Version, "writes " + c.Writes + " on " + c.Channel, "contract"})
+			}
+		}
+	}
+	sort.SliceStable(inv.Changes, func(i, j int) bool {
+		a, b := inv.Changes[i], inv.Changes[j]
+		return a.Class+a.Subject+a.Detail < b.Class+b.Subject+b.Detail
+	})
+	_ = opt
+}

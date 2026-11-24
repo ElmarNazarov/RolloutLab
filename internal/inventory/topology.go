@@ -1,0 +1,371 @@
+package inventory
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io"
+	"sort"
+	"strconv"
+	"strings"
+
+	"go.yaml.in/yaml/v3"
+
+	"github.com/rolloutlab/rolloutlab/internal/domain"
+)
+
+// TopoService is one discovered workload in a topology manifest.
+type TopoService struct {
+	Name           string            `json:"name"`
+	Role           string            `json:"role"` // service|worker|job|database|broker|cache
+	Kind           string            `json:"kind"` // http|worker|job
+	Image          string            `json:"image"`
+	Replicas       int               `json:"replicas"`
+	MaxSurge       int               `json:"maxSurge"`
+	MaxUnavailable int               `json:"maxUnavailable"`
+	Port           int               `json:"port,omitempty"`
+	Health         string            `json:"health,omitempty"`
+	Owner          string            `json:"owner"`
+	Env            map[string]string `json:"env,omitempty"`
+	DependsOn      []string          `json:"dependsOn,omitempty"`
+	Source         string            `json:"source"`
+	Flags          map[string]string `json:"flags,omitempty"`
+}
+
+// HostileError lists every rejected manifest setting (RL-FR-11, RL-T-10).
+type HostileError struct{ Findings []string }
+
+func (h *HostileError) Error() string {
+	return "manifest rejected: " + strings.Join(h.Findings, "; ")
+}
+
+func asStringMap(v any) map[string]string {
+	out := map[string]string{}
+	switch t := v.(type) {
+	case map[string]any:
+		for k, x := range t {
+			if x == nil {
+				out[k] = ""
+			} else {
+				out[k] = fmt.Sprint(x)
+			}
+		}
+	case []any:
+		for _, x := range t {
+			s := fmt.Sprint(x)
+			if k, val, ok := strings.Cut(s, "="); ok {
+				out[k] = val
+			} else {
+				out[s] = ""
+			}
+		}
+	}
+	return out
+}
+
+func asStrings(v any) []string {
+	var out []string
+	switch t := v.(type) {
+	case []any:
+		for _, x := range t {
+			out = append(out, fmt.Sprint(x))
+		}
+	case map[string]any:
+		for k := range t {
+			out = append(out, k)
+		}
+	case string:
+		out = []string{t}
+	}
+	sort.Strings(out)
+	return out
+}
+
+func roleOf(image, label string) string {
+	if label != "" {
+		return label
+	}
+	img := strings.ToLower(image)
+	switch {
+	case strings.HasPrefix(img, "postgres") || strings.HasPrefix(img, "mysql") || strings.HasPrefix(img, "mariadb"):
+		return "database"
+	case strings.Contains(img, "kafka") || strings.Contains(img, "rabbitmq") || strings.Contains(img, "redpanda"):
+		return "broker"
+	case strings.HasPrefix(img, "redis") || strings.HasPrefix(img, "valkey"):
+		return "cache"
+	}
+	return "service"
+}
+
+// ParseCompose parses a Compose v2 file, rejecting host-escaping settings before anything runs.
+func ParseCompose(b []byte, source string) ([]TopoService, error) {
+	var doc struct {
+		Services map[string]map[string]any `yaml:"services"`
+		Networks map[string]map[string]any `yaml:"networks"`
+		Volumes  map[string]any            `yaml:"volumes"`
+	}
+	if err := yaml.Unmarshal(b, &doc); err != nil {
+		return nil, domain.Wrap(domain.CodeInvalidInput, err, "%s: invalid compose YAML", source)
+	}
+	if len(doc.Services) == 0 {
+		return nil, domain.E(domain.CodeInvalidInput, "%s: no services", source)
+	}
+	var hostile []string
+	for n, net := range doc.Networks {
+		if ext, ok := net["external"]; ok && fmt.Sprint(ext) == "true" {
+			hostile = append(hostile, fmt.Sprintf("network %s is external", n))
+		}
+		if d, ok := net["driver"]; ok && fmt.Sprint(d) == "host" {
+			hostile = append(hostile, fmt.Sprintf("network %s uses host driver", n))
+		}
+	}
+	var out []TopoService
+	names := make([]string, 0, len(doc.Services))
+	for n := range doc.Services {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		s := doc.Services[name]
+		bad := func(f string, a ...any) { hostile = append(hostile, fmt.Sprintf("%s: ", name)+fmt.Sprintf(f, a...)) }
+		if v, ok := s["privileged"]; ok && fmt.Sprint(v) == "true" {
+			bad("privileged container")
+		}
+		for _, k := range []string{"cap_add", "devices", "device_cgroup_rules"} {
+			if _, ok := s[k]; ok {
+				bad("%s is not allowed", k)
+			}
+		}
+		for _, k := range []string{"network_mode", "pid", "ipc", "userns_mode", "uts", "cgroup"} {
+			if v, ok := s[k]; ok && strings.HasPrefix(fmt.Sprint(v), "host") || ok && strings.HasPrefix(fmt.Sprint(v), "container:") {
+				bad("%s=%v shares a host/foreign namespace", k, v)
+			}
+		}
+		if v, ok := s["security_opt"]; ok {
+			for _, o := range asStrings(v) {
+				if strings.Contains(o, "unconfined") || strings.Contains(o, "no-new-privileges:false") {
+					bad("security_opt %s", o)
+				}
+			}
+		}
+		if v, ok := s["volumes"]; ok {
+			for _, vol := range volumeSources(v) {
+				if strings.Contains(vol, "docker.sock") {
+					bad("mounts the Docker socket")
+				} else if strings.HasPrefix(vol, "/") || strings.HasPrefix(vol, ".") || strings.HasPrefix(vol, "~") || (len(vol) > 1 && vol[1] == ':') {
+					bad("host bind mount %s", vol)
+				}
+			}
+		}
+		if _, ok := s["build"]; ok && s["image"] == nil {
+			bad("build without image: the lab only runs pinned images")
+		}
+		labels := asStringMap(s["labels"])
+		image := fmt.Sprint(s["image"])
+		ts := TopoService{
+			Name: name, Image: image, Replicas: 1, MaxSurge: 1, MaxUnavailable: 0,
+			Role: roleOf(image, labels["rolloutlab.io/role"]), Kind: labels["rolloutlab.io/kind"],
+			Health: labels["rolloutlab.io/health"], Owner: labels["rolloutlab.io/owner"],
+			Env: asStringMap(s["environment"]), DependsOn: asStrings(s["depends_on"]), Source: source,
+		}
+		if ts.Kind == "" {
+			ts.Kind = "http"
+			if ts.Role == "worker" {
+				ts.Kind = "worker"
+			}
+		}
+		if p, err := strconv.Atoi(labels["rolloutlab.io/port"]); err == nil {
+			ts.Port = p
+		}
+		if d, ok := s["deploy"].(map[string]any); ok {
+			if r, ok := d["replicas"].(int); ok {
+				ts.Replicas = r
+			}
+			if uc, ok := d["update_config"].(map[string]any); ok {
+				par := 1
+				if p, ok := uc["parallelism"].(int); ok && p > 0 {
+					par = p
+				}
+				if fmt.Sprint(uc["order"]) == "start-first" {
+					ts.MaxSurge, ts.MaxUnavailable = par, 0
+				} else {
+					ts.MaxSurge, ts.MaxUnavailable = 0, par
+				}
+			}
+		}
+		if ts.Owner == "" {
+			ts.Owner = "UNKNOWN"
+		}
+		if ts.Replicas < 0 || ts.Replicas > 16 {
+			bad("replicas %d outside lab cap 0..16", ts.Replicas)
+		}
+		out = append(out, ts)
+	}
+	if len(hostile) > 0 {
+		return out, &HostileError{Findings: hostile}
+	}
+	return out, nil
+}
+
+func volumeSources(v any) []string {
+	var out []string
+	l, _ := v.([]any)
+	for _, x := range l {
+		switch t := x.(type) {
+		case string:
+			src, _, _ := strings.Cut(t, ":")
+			out = append(out, src)
+		case map[string]any:
+			if fmt.Sprint(t["type"]) == "bind" || strings.Contains(fmt.Sprint(t["source"]), "/") {
+				out = append(out, fmt.Sprint(t["source"]))
+			}
+		}
+	}
+	return out
+}
+
+// ParseKubernetes parses multi-document manifests: Deployments, StatefulSets, Jobs, Services and
+// ConfigMaps (flags). Host-escaping pod settings are rejected.
+func ParseKubernetes(b []byte, source string) ([]TopoService, error) {
+	dec := yaml.NewDecoder(bytes.NewReader(b))
+	var out []TopoService
+	var hostile []string
+	flags := map[string]string{}
+	for i := 0; i < 500; i++ {
+		var doc map[string]any
+		err := dec.Decode(&doc)
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return nil, domain.Wrap(domain.CodeInvalidInput, err, "%s: invalid YAML", source)
+		}
+		if doc == nil {
+			continue
+		}
+		kind := fmt.Sprint(doc["kind"])
+		meta, _ := doc["metadata"].(map[string]any)
+		name := fmt.Sprint(meta["name"])
+		labels := asStringMap(meta["labels"])
+		switch kind {
+		case "ConfigMap":
+			ann := asStringMap(meta["annotations"])
+			if ann["rolloutlab.io/flags"] == "true" {
+				for k, v := range asStringMap(doc["data"]) {
+					flags[k] = v
+				}
+			}
+			continue
+		case "Deployment", "StatefulSet", "Job":
+		default:
+			continue
+		}
+		spec, _ := doc["spec"].(map[string]any)
+		tmpl, _ := spec["template"].(map[string]any)
+		pod, _ := tmpl["spec"].(map[string]any)
+		bad := func(f string, a ...any) {
+			hostile = append(hostile, fmt.Sprintf("%s/%s: ", kind, name)+fmt.Sprintf(f, a...))
+		}
+		for _, k := range []string{"hostNetwork", "hostPID", "hostIPC"} {
+			if fmt.Sprint(pod[k]) == "true" {
+				bad("%s", k)
+			}
+		}
+		if vols, ok := pod["volumes"].([]any); ok {
+			for _, v := range vols {
+				if m, ok := v.(map[string]any); ok {
+					if _, ok := m["hostPath"]; ok {
+						bad("hostPath volume")
+					}
+				}
+			}
+		}
+		ts := TopoService{Name: name, Replicas: 1, MaxSurge: 1, Owner: labels["rolloutlab.io/owner"], Source: source, Kind: labels["rolloutlab.io/kind"]}
+		if kind == "Job" {
+			ts.Kind, ts.Role = "job", "job"
+		}
+		if r, ok := spec["replicas"].(int); ok {
+			ts.Replicas = r
+		}
+		if st, ok := spec["strategy"].(map[string]any); ok {
+			if ru, ok := st["rollingUpdate"].(map[string]any); ok {
+				ts.MaxSurge = intOrPercent(ru["maxSurge"], ts.Replicas, 1)
+				ts.MaxUnavailable = intOrPercent(ru["maxUnavailable"], ts.Replicas, 0)
+			}
+			if fmt.Sprint(st["type"]) == "Recreate" {
+				ts.MaxSurge, ts.MaxUnavailable = 0, ts.Replicas
+			}
+		}
+		if cs, ok := pod["containers"].([]any); ok && len(cs) > 0 {
+			c, _ := cs[0].(map[string]any)
+			ts.Image = fmt.Sprint(c["image"])
+			if sc, ok := c["securityContext"].(map[string]any); ok {
+				if fmt.Sprint(sc["privileged"]) == "true" {
+					bad("privileged container")
+				}
+				if fmt.Sprint(sc["allowPrivilegeEscalation"]) == "true" {
+					bad("allowPrivilegeEscalation")
+				}
+			}
+			if rp, ok := c["readinessProbe"].(map[string]any); ok {
+				if hg, ok := rp["httpGet"].(map[string]any); ok {
+					ts.Health = fmt.Sprint(hg["path"])
+					if p, ok := hg["port"].(int); ok {
+						ts.Port = p
+					}
+				}
+			}
+			ts.Env = map[string]string{}
+			if env, ok := c["env"].([]any); ok {
+				for _, e := range env {
+					if m, ok := e.(map[string]any); ok {
+						ts.Env[fmt.Sprint(m["name"])] = fmt.Sprint(m["value"])
+					}
+				}
+			}
+		}
+		ts.Role = roleOf(ts.Image, labels["rolloutlab.io/role"])
+		if kind == "Job" {
+			ts.Role = "job"
+		}
+		if ts.Kind == "" {
+			ts.Kind = "http"
+		}
+		if ts.Owner == "" {
+			ts.Owner = "UNKNOWN"
+		}
+		out = append(out, ts)
+	}
+	if len(flags) > 0 {
+		for i := range out {
+			out[i].Flags = flags
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	if len(hostile) > 0 {
+		return out, &HostileError{Findings: hostile}
+	}
+	return out, nil
+}
+
+func intOrPercent(v any, replicas, def int) int {
+	switch t := v.(type) {
+	case int:
+		return t
+	case string:
+		if strings.HasSuffix(t, "%") {
+			p, err := strconv.Atoi(strings.TrimSuffix(t, "%"))
+			if err == nil {
+				n := replicas * p / 100
+				if n == 0 && p > 0 && def > 0 {
+					n = 1
+				}
+				return n
+			}
+		}
+		if n, err := strconv.Atoi(t); err == nil {
+			return n
+		}
+	}
+	return def
+}
