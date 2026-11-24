@@ -373,6 +373,8 @@ func addTo(m map[string][]string, t string, cols ...string) {
 	sort.Strings(m[t])
 }
 
+var reConstSelect = regexp.MustCompile(`^select\s+[0-9]+(\s*,\s*[0-9]+)*\s*;?$`)
+
 // ScanSource finds SQL string literals in source files and derives column-level usage.
 // Identifier placeholders (f-strings, %s table names, concatenation) are reported as dynamic.
 func ScanSource(files map[string][]byte, commit string, s *Schema) Usage {
@@ -433,6 +435,8 @@ func ScanSource(files map[string][]byte, commit string, s *Schema) Usage {
 				m := reDelete.FindStringSubmatch(st)
 				addTo(u.Reads, m[1], identCols(m[2], s.Tables[m[1]])...)
 				addTo(u.Writes, m[1])
+			case reConstSelect.MatchString(st):
+				// e.g. "SELECT 1" health probes touch no schema object.
 			case reSelect.MatchString(st):
 				m := reSelect.FindStringSubmatch(st)
 				t := s.Tables[m[2]]
