@@ -1,0 +1,357 @@
+// Package oracle evaluates approved invariants against lab observations (RL-FR-14). Predicates are
+// typed; SQL is generated from validated identifiers and runs read-only. Anything that cannot be
+// evaluated is INCONCLUSIVE, never PASS.
+package oracle
+
+import (
+	"context"
+	"fmt"
+	"math"
+	"slices"
+	"sort"
+	"strings"
+
+	"github.com/rolloutlab/rolloutlab/internal/fixtures"
+	"github.com/rolloutlab/rolloutlab/internal/releases"
+	"github.com/rolloutlab/rolloutlab/internal/workload"
+)
+
+type Status string
+
+const (
+	Pass          Status = "PASS"
+	Fail          Status = "FAIL"
+	Inconclusive  Status = "INCONCLUSIVE"
+	NotApplicable Status = "NOT_APPLICABLE"
+)
+
+// Querier is the read-only database view.
+type Querier interface {
+	QueryReadOnly(ctx context.Context, sql string, args ...any) ([][]any, error)
+}
+
+// Observations collected for one checkpoint.
+type Observations struct {
+	Phase         string
+	Step          int
+	Outcomes      []workload.Outcome
+	Ledger        []workload.Ack
+	ReadyReplicas map[string]int // service -> ready replicas (minimum over the window)
+	DB            Querier
+	// ExcludedAcks are acks the operator declared as accepted loss (restore trials only).
+	ExcludedAcks map[string]bool
+}
+
+type Result struct {
+	Invariant string         `json:"invariant"`
+	Kind      string         `json:"kind"`
+	Phase     string         `json:"phase"`
+	Step      int            `json:"step"`
+	Status    Status         `json:"status"`
+	Detail    string         `json:"detail"`
+	Evidence  []string       `json:"evidence,omitempty"`
+	Observed  map[string]any `json:"observed,omitempty"`
+}
+
+func q(s string) string { return fixtures.QuoteIdent(s) }
+
+func str(m map[string]any, k string) string { s, _ := m[k].(string); return s }
+
+func num(m map[string]any, k string) float64 {
+	switch v := m[k].(type) {
+	case float64:
+		return v
+	case int:
+		return float64(v)
+	case int64:
+		return float64(v)
+	}
+	return 0
+}
+
+func strs(m map[string]any, k string) []string {
+	var out []string
+	if xs, ok := m[k].([]any); ok {
+		for _, x := range xs {
+			out = append(out, fmt.Sprint(x))
+		}
+	}
+	return out
+}
+
+// Evaluate one invariant at one checkpoint.
+func Evaluate(ctx context.Context, inv releases.Invariant, o Observations) Result {
+	r := Result{Invariant: inv.ID, Phase: o.Phase, Step: o.Step}
+	if inv.Precondition != nil && len(inv.Precondition.Phases) > 0 && !slices.Contains(inv.Precondition.Phases, o.Phase) {
+		r.Status, r.Detail = NotApplicable, "phase "+o.Phase+" outside precondition"
+		return r
+	}
+	for kind, args := range inv.Expect {
+		r.Kind = kind
+		switch kind {
+		case "ackedPresent":
+			ackedPresent(ctx, &r, args, o)
+		case "errorRate":
+			errorRate(&r, inv, args, o)
+		case "readAfterWrite":
+			readAfterWrite(&r, o)
+		case "p95LatencyMs":
+			latency(&r, inv, args, o)
+		case "readyReplicas":
+			ready(&r, args, o)
+		case "notNull":
+			sqlCount(ctx, &r, o, fmt.Sprintf("SELECT count(*) FROM %s WHERE %s IS NULL", q(str(args, "table")), q(str(args, "column"))),
+				"rows with NULL "+str(args, "table")+"."+str(args, "column"))
+		case "unique":
+			cols := strs(args, "columns")
+			qc := make([]string, len(cols))
+			for i, c := range cols {
+				qc[i] = q(c)
+			}
+			sqlCount(ctx, &r, o, fmt.Sprintf("SELECT count(*) FROM (SELECT 1 FROM %s GROUP BY %s HAVING count(*) > 1) d", q(str(args, "table")), strings.Join(qc, ", ")),
+				"duplicate groups on "+str(args, "table")+"("+strings.Join(cols, ",")+")")
+		case "noDuplicateEffects":
+			sqlCount(ctx, &r, o, fmt.Sprintf("SELECT count(*) FROM (SELECT 1 FROM %s GROUP BY %s HAVING count(*) > 1) d", q(str(args, "table")), q(str(args, "key"))),
+				"duplicate effects on "+str(args, "table")+"."+str(args, "key"))
+		case "noOrphans":
+			sqlCount(ctx, &r, o, fmt.Sprintf("SELECT count(*) FROM %s c WHERE c.%s IS NOT NULL AND NOT EXISTS (SELECT 1 FROM %s p WHERE p.%s = c.%s)",
+				q(str(args, "table")), q(str(args, "column")), q(str(args, "refTable")), q(str(args, "refColumn")), q(str(args, "column"))), "orphan rows")
+		case "sqlScalar":
+			sqlScalar(ctx, &r, args, o)
+		default:
+			r.Status, r.Detail = Inconclusive, "observation "+kind+" is not supported by this runtime"
+		}
+	}
+	return r
+}
+
+func ackedPresent(ctx context.Context, r *Result, args map[string]any, o Observations) {
+	if o.DB == nil {
+		r.Status, r.Detail = Inconclusive, "no database observation"
+		return
+	}
+	var ids []string
+	for _, a := range o.Ledger {
+		if !o.ExcludedAcks[a.ID] {
+			ids = append(ids, a.ID)
+		}
+	}
+	if len(ids) == 0 {
+		r.Status, r.Detail = Inconclusive, "no acknowledged writes to check"
+		return
+	}
+	table, key := str(args, "table"), str(args, "key")
+	rows, err := o.DB.QueryReadOnly(ctx, fmt.Sprintf("SELECT %s::text FROM %s WHERE %s::text = ANY($1)", q(key), q(table), q(key)), ids)
+	if err != nil {
+		r.Status, r.Detail = Inconclusive, "query failed: "+err.Error()
+		return
+	}
+	present := map[string]bool{}
+	for _, row := range rows {
+		present[fmt.Sprint(row[0])] = true
+	}
+	var missing []string
+	for _, id := range ids {
+		if !present[id] {
+			missing = append(missing, id)
+		}
+	}
+	r.Observed = map[string]any{"acked": len(ids), "missing": len(missing), "excluded": len(o.ExcludedAcks)}
+	if len(missing) > 0 {
+		sort.Strings(missing)
+		r.Status = Fail
+		r.Detail = fmt.Sprintf("%d of %d acknowledged writes missing from %s", len(missing), len(ids), table)
+		r.Evidence = append(r.Evidence, "missing ids: "+strings.Join(missing[:min(20, len(missing))], ","))
+		return
+	}
+	r.Status, r.Detail = Pass, fmt.Sprintf("%d acknowledged writes present", len(ids))
+}
+
+func phaseOutcomes(o Observations) []workload.Outcome {
+	var out []workload.Outcome
+	for _, x := range o.Outcomes {
+		if x.Class != workload.Skipped && x.Class != workload.Unsupported {
+			out = append(out, x)
+		}
+	}
+	return out
+}
+
+func errorRate(r *Result, inv releases.Invariant, args map[string]any, o Observations) {
+	outs := phaseOutcomes(o)
+	minActions := 1
+	if inv.Precondition != nil && inv.Precondition.MinActions > 0 {
+		minActions = inv.Precondition.MinActions
+	}
+	if len(outs) < minActions {
+		r.Status, r.Detail = Inconclusive, fmt.Sprintf("only %d actions observed, precondition needs %d", len(outs), minActions)
+		return
+	}
+	intentional := map[int]bool{}
+	for _, s := range strs(args, "intentionalStatuses") {
+		var v int
+		fmt.Sscan(s, &v)
+		intentional[v] = true
+	}
+	errs := 0
+	var ev []string
+	for _, x := range outs {
+		bad := x.Class == workload.ServerError || x.Class == workload.Transport || x.Class == workload.Unexpected
+		if bad && intentional[x.Status] {
+			bad = false
+		}
+		if bad {
+			errs++
+			if len(ev) < 10 {
+				ev = append(ev, fmt.Sprintf("seq %d %s %s %s@%s -> %d %s", x.Seq, x.Method, x.Path, x.Actor, x.Replica, x.Status, x.Detail))
+			}
+		}
+	}
+	rate := float64(errs) / float64(len(outs))
+	r.Observed = map[string]any{"actions": len(outs), "errors": errs, "rate": rate}
+	r.Evidence = ev
+	if rate > num(args, "max")+1e-12 {
+		r.Status, r.Detail = Fail, fmt.Sprintf("error rate %.3f > %.3f (%d/%d)", rate, num(args, "max"), errs, len(outs))
+		return
+	}
+	r.Status, r.Detail = Pass, fmt.Sprintf("error rate %.3f over %d actions", rate, len(outs))
+}
+
+func readAfterWrite(r *Result, o Observations) {
+	reads, bad := 0, 0
+	var ev []string
+	for _, x := range phaseOutcomes(o) {
+		if x.LedgerRef == "" {
+			continue
+		}
+		reads++
+		if x.Class == workload.Mismatch || x.Class == workload.LostAck {
+			bad++
+			if len(ev) < 10 {
+				ev = append(ev, fmt.Sprintf("seq %d %s via %s: %s", x.Seq, x.Path, x.Replica, x.Detail))
+			}
+		}
+	}
+	r.Observed = map[string]any{"reads": reads, "violations": bad}
+	r.Evidence = ev
+	switch {
+	case reads == 0:
+		r.Status, r.Detail = Inconclusive, "no reads of acknowledged writes in this window"
+	case bad > 0:
+		r.Status, r.Detail = Fail, fmt.Sprintf("%d of %d reads did not return the acknowledged write", bad, reads)
+	default:
+		r.Status, r.Detail = Pass, fmt.Sprintf("%d reads consistent", reads)
+	}
+}
+
+func latency(r *Result, inv releases.Invariant, args map[string]any, o Observations) {
+	var ls []float64
+	for _, x := range phaseOutcomes(o) {
+		if x.Class == workload.OK || x.Class == workload.Intentional {
+			ls = append(ls, float64(x.LatencyMs))
+		}
+	}
+	if len(ls) < 20 {
+		r.Status, r.Detail = Inconclusive, fmt.Sprintf("%d samples is too few for a p95", len(ls))
+		return
+	}
+	sort.Float64s(ls)
+	p95 := ls[int(math.Ceil(0.95*float64(len(ls))))-1]
+	r.Observed = map[string]any{"p95Ms": p95, "samples": len(ls)}
+	if p95 > num(args, "max") {
+		r.Status, r.Detail = Fail, fmt.Sprintf("p95 %.0fms > %.0fms", p95, num(args, "max"))
+		return
+	}
+	r.Status, r.Detail = Pass, fmt.Sprintf("p95 %.0fms", p95)
+}
+
+func ready(r *Result, args map[string]any, o Observations) {
+	if len(o.ReadyReplicas) == 0 {
+		r.Status, r.Detail = Inconclusive, "no readiness observation"
+		return
+	}
+	want := int(num(args, "min"))
+	r.Observed = map[string]any{"ready": o.ReadyReplicas}
+	for svc, n := range o.ReadyReplicas {
+		if n < want {
+			r.Status, r.Detail = Fail, fmt.Sprintf("%s had %d ready replicas (< %d)", svc, n, want)
+			return
+		}
+	}
+	r.Status, r.Detail = Pass, "readiness held"
+}
+
+func sqlCount(ctx context.Context, r *Result, o Observations, query, what string) {
+	if o.DB == nil {
+		r.Status, r.Detail = Inconclusive, "no database observation"
+		return
+	}
+	rows, err := o.DB.QueryReadOnly(ctx, query)
+	if err != nil || len(rows) != 1 {
+		r.Status, r.Detail = Inconclusive, fmt.Sprintf("predicate not evaluable: %v", err)
+		return
+	}
+	n := toInt(rows[0][0])
+	r.Observed = map[string]any{"count": n}
+	r.Evidence = []string{query}
+	if n > 0 {
+		r.Status, r.Detail = Fail, fmt.Sprintf("%d %s", n, what)
+		return
+	}
+	r.Status, r.Detail = Pass, "0 "+what
+}
+
+func sqlScalar(ctx context.Context, r *Result, args map[string]any, o Observations) {
+	if o.DB == nil {
+		r.Status, r.Detail = Inconclusive, "no database observation"
+		return
+	}
+	rows, err := o.DB.QueryReadOnly(ctx, str(args, "query"))
+	if err != nil || len(rows) != 1 || len(rows[0]) != 1 {
+		r.Status, r.Detail = Inconclusive, fmt.Sprintf("scalar not evaluable: %v", err)
+		return
+	}
+	got, want := fmt.Sprint(rows[0][0]), fmt.Sprint(args["equals"])
+	r.Observed = map[string]any{"value": got}
+	if got != want {
+		r.Status, r.Detail = Fail, fmt.Sprintf("got %s, want %s", got, want)
+		return
+	}
+	r.Status, r.Detail = Pass, "scalar matched"
+}
+
+func toInt(v any) int64 {
+	switch x := v.(type) {
+	case int64:
+		return x
+	case int32:
+		return int64(x)
+	case int:
+		return int64(x)
+	case float64:
+		return int64(x)
+	}
+	var n int64
+	fmt.Sscan(fmt.Sprint(v), &n)
+	return n
+}
+
+// Aggregate folds checkpoint results: any FAIL fails; otherwise any INCONCLUSIVE is inconclusive;
+// all NOT_APPLICABLE is inconclusive (the invariant never ran).
+func Aggregate(rs []Result) Status {
+	ran, inc := false, false
+	for _, r := range rs {
+		switch r.Status {
+		case Fail:
+			return Fail
+		case Inconclusive:
+			inc = true
+		case Pass:
+			ran = true
+		}
+	}
+	if inc || !ran {
+		return Inconclusive
+	}
+	return Pass
+}
