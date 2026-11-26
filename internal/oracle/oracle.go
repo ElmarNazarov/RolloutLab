@@ -51,6 +51,8 @@ type Result struct {
 	Detail    string         `json:"detail"`
 	Evidence  []string       `json:"evidence,omitempty"`
 	Observed  map[string]any `json:"observed,omitempty"`
+	// Sparse marks an INCONCLUSIVE window caused only by too few samples in that window.
+	Sparse bool `json:"sparse,omitempty"`
 }
 
 func q(s string) string { return fixtures.QuoteIdent(s) }
@@ -138,6 +140,7 @@ func ackedPresent(ctx context.Context, r *Result, args map[string]any, o Observa
 	}
 	if len(ids) == 0 {
 		r.Status, r.Detail = Inconclusive, "no acknowledged writes to check"
+		r.Sparse = true
 		return
 	}
 	table, key := str(args, "table"), str(args, "key")
@@ -185,6 +188,7 @@ func errorRate(r *Result, inv releases.Invariant, args map[string]any, o Observa
 	}
 	if len(outs) < minActions {
 		r.Status, r.Detail = Inconclusive, fmt.Sprintf("only %d actions observed, precondition needs %d", len(outs), minActions)
+		r.Sparse = true
 		return
 	}
 	intentional := map[int]bool{}
@@ -237,6 +241,7 @@ func readAfterWrite(r *Result, o Observations) {
 	switch {
 	case reads == 0:
 		r.Status, r.Detail = Inconclusive, "no reads of acknowledged writes in this window"
+		r.Sparse = true
 	case bad > 0:
 		r.Status, r.Detail = Fail, fmt.Sprintf("%d of %d reads did not return the acknowledged write", bad, reads)
 	default:
@@ -253,6 +258,7 @@ func latency(r *Result, inv releases.Invariant, args map[string]any, o Observati
 	}
 	if len(ls) < 20 {
 		r.Status, r.Detail = Inconclusive, fmt.Sprintf("%d samples is too few for a p95", len(ls))
+		r.Sparse = true
 		return
 	}
 	sort.Float64s(ls)
@@ -351,6 +357,29 @@ func Aggregate(rs []Result) Status {
 		}
 	}
 	if inc || !ran {
+		return Inconclusive
+	}
+	return Pass
+}
+
+// AggregateWindows folds one invariant's results over all windows of a run: any FAIL fails; a
+// window that could not be evaluated (not merely sparse) makes the run INCONCLUSIVE; otherwise the
+// invariant must have passed in at least one window.
+func AggregateWindows(rs []Result) Status {
+	passed, inc := false, false
+	for _, r := range rs {
+		switch r.Status {
+		case Fail:
+			return Fail
+		case Inconclusive:
+			if !r.Sparse {
+				inc = true
+			}
+		case Pass:
+			passed = true
+		}
+	}
+	if inc || !passed {
 		return Inconclusive
 	}
 	return Pass

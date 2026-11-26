@@ -1,3 +1,4 @@
--- expand: additive only. New column has a default so old writers stay valid.
-ALTER TABLE orders ADD COLUMN shipping_status text NOT NULL DEFAULT 'new';
+-- expand: additive only. The new column is nullable, so revision v1 (which does not know it)
+-- keeps inserting successfully; those rows are completed by the re-runnable backfill.
+ALTER TABLE orders ADD COLUMN shipping_status text;
 ALTER TABLE orders ALTER COLUMN status SET DEFAULT 'new';

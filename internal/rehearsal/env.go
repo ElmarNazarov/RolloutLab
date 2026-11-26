@@ -1,0 +1,87 @@
+package rehearsal
+
+import (
+	"github.com/rolloutlab/rolloutlab/internal/domain"
+	"github.com/rolloutlab/rolloutlab/internal/fixtures"
+	"github.com/rolloutlab/rolloutlab/internal/inventory"
+	"github.com/rolloutlab/rolloutlab/internal/lab"
+	"github.com/rolloutlab/rolloutlab/internal/releases"
+)
+
+// EnvInput assembles a rehearsal environment from a resolved release.
+type EnvInput struct {
+	Registry  *releases.Registry
+	Spec      releases.ReleaseSpec
+	Inventory *inventory.Inventory
+	Runtime   lab.Runtime
+	// Images maps topology image names to immutable digest references.
+	Images map[string]string
+	// Approved restricts invariants to the approved set (nil = all listed in the spec that are
+	// declared, i.e. not AI-suggested).
+	Approved     map[string]bool
+	LeaseSeconds int
+}
+
+// Excluded lists inputs left out of the rehearsal and why.
+type Excluded struct {
+	Ref    string `json:"ref"`
+	Reason string `json:"reason"`
+}
+
+func NewEnv(in EnvInput) (*Env, []Excluded, []string, error) {
+	var excluded []Excluded
+	w, ok := in.Registry.Workloads[in.Spec.WorkloadRef]
+	if !ok {
+		return nil, nil, nil, domain.E(domain.CodeInvalidInput, "workload %s not found", in.Spec.WorkloadRef)
+	}
+	var invs []releases.Invariant
+	for _, id := range in.Spec.Invariants {
+		inv, ok := in.Registry.Invariants[id]
+		switch {
+		case !ok:
+			excluded = append(excluded, Excluded{id, "not found in registry"})
+		case in.Approved != nil && !in.Approved[id]:
+			excluded = append(excluded, Excluded{id, "not approved"})
+		case in.Approved == nil && inv.Source.Kind == "ai-suggested":
+			excluded = append(excluded, Excluded{id, "AI-suggested invariant awaiting reviewer approval"})
+		default:
+			invs = append(invs, inv)
+		}
+	}
+	m, notes, err := lab.Build("template", in.Spec.Project, in.Inventory, in.Images, in.LeaseSeconds)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	env := &Env{Runtime: in.Runtime, Registry: in.Registry, Spec: in.Spec, Inventory: in.Inventory, Manifest: m,
+		Workload: &w, Invariants: invs, Seed: in.Spec.Seed}
+	if db := in.Registry.Project.Database; db != nil {
+		if db.Baseline != "" {
+			f, err := in.Registry.ReadFile(db.Baseline)
+			if err != nil {
+				return nil, nil, nil, err
+			}
+			env.Baseline = string(f.Data)
+		}
+		if db.FixtureProfile != "" {
+			f, err := in.Registry.ReadFile(db.FixtureProfile)
+			if err != nil {
+				return nil, nil, nil, err
+			}
+			p, err := fixtures.Parse(f.Data)
+			if err != nil {
+				return nil, nil, nil, err
+			}
+			rows := 0
+			if w.Fixture != nil {
+				rows = w.Fixture.Rows
+			}
+			g, err := fixtures.Generate(p, in.Spec.Seed, rows)
+			if err != nil {
+				return nil, nil, nil, err
+			}
+			fixtures.EnsureEdgeClasses(p, g)
+			env.FixtureSQL = g.SQL
+		}
+	}
+	return env, excluded, notes, nil
+}
