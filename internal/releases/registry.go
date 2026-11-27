@@ -1,6 +1,8 @@
 package releases
 
 import (
+	"bytes"
+	"encoding/json"
 	"io/fs"
 	"os"
 	"path"
@@ -210,6 +212,23 @@ func (r *Registry) expand(patterns []string) ([]string, error) {
 	return out, nil
 }
 
+// LockFileNm records immutable image pins written by `rolloutlab release pin`.
+const LockFileNm = "rolloutlab.lock.json"
+
+// Lock is the pin file document.
+type Lock struct {
+	Images map[string]string `json:"images"`
+}
+
+// WriteLock writes pins to dir/rolloutlab.lock.json deterministically.
+func WriteLock(dir string, l Lock) error {
+	b, err := json.MarshalIndent(l, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(dir, LockFileNm), append(b, '\n'), 0o644)
+}
+
 // LoadDir loads rolloutlab.yaml and every referenced document from dir.
 func LoadDir(dir string) (*Registry, error) {
 	abs, err := filepath.Abs(dir)
@@ -235,6 +254,29 @@ func LoadDir(dir string) (*Registry, error) {
 			return nil, domain.E(domain.CodeInvalidInput, "duplicate image ref %s", im.Ref)
 		}
 		r.Images[im.Ref] = im
+	}
+	if _, err := os.Stat(filepath.Join(abs, LockFileNm)); err == nil {
+		lf, err := r.ReadFile(LockFileNm)
+		if err != nil {
+			return nil, err
+		}
+		var lock Lock
+		dec := json.NewDecoder(bytes.NewReader(lf.Data))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&lock); err != nil {
+			return nil, domain.Wrap(domain.CodeInvalidInput, err, "%s", LockFileNm)
+		}
+		for ref, d := range lock.Images {
+			im, ok := r.Images[ref]
+			if !ok || !digestRe.MatchString(d) {
+				return nil, domain.E(domain.CodeInvalidInput, "%s: bad pin for %s", LockFileNm, ref)
+			}
+			if im.Digest != "" && im.Digest != d {
+				return nil, domain.E(domain.CodeConflict, "%s: pin for %s differs from rolloutlab.yaml", LockFileNm, ref)
+			}
+			im.Digest = d
+			r.Images[ref] = im
+		}
 	}
 	for _, rc := range r.Project.Recipes {
 		if _, dup := r.Recipes[rc.ID]; dup {

@@ -221,6 +221,11 @@ func (p Policy) Decide(in GateInput) GateDecision {
 		}
 	}
 	for _, r := range in.Recovery {
+		if r == domain.RecoveryUnsafe && !in.ForwardOnlyOK {
+			return fail(ExitUnsafe, "RECOVERY_UNSAFE", "a recovery experiment at a required checkpoint failed")
+		}
+	}
+	for _, r := range in.Recovery {
 		if r == domain.RecoveryUnknown && (p.Gate.UnknownIsFailure == nil || *p.Gate.UnknownIsFailure) && !in.ForwardOnlyOK {
 			return fail(ExitInconclusive, "RECOVERY_UNKNOWN", "a required recovery checkpoint is UNKNOWN")
 		}
