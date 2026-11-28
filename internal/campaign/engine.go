@@ -619,3 +619,8 @@ func (e *Engine) Result(ctx context.Context, c *Campaign) (*Result, error) {
 	dec := json.NewDecoder(bytes.NewReader(b))
 	return &r, dec.Decode(&r)
 }
+
+// Revalidate re-checks inputs and approvals of a waiting campaign.
+func (e *Engine) Revalidate(ctx context.Context, project, id string) (*Campaign, error) {
+	return e.revalidate(ctx, project, id)
+}

@@ -1,0 +1,973 @@
+# Generated from scripts/spec/openapi.py conventions; keep in sync with internal/api/api.go routes.
+openapi: 3.1.0
+info:
+  title: RolloutLab API
+  version: 1.0.0
+  description: Lab-only rehearsal of release rollouts. There is no deploy endpoint.
+    Results are evidence-qualified; no endpoint returns a global safe verdict.
+  license:
+    name: Apache-2.0
+    identifier: Apache-2.0
+servers:
+- url: /v1
+security:
+- bearer: []
+paths:
+  /capabilities:
+    get:
+      summary: Server capabilities
+      tags:
+      - meta
+      x-rolloutlab-effect: read
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+        default:
+          $ref: '#/components/responses/Problem'
+  /worker-pools:
+    get:
+      summary: Worker pools
+      tags:
+      - meta
+      x-rolloutlab-effect: read
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+        default:
+          $ref: '#/components/responses/Problem'
+  /projects:
+    get:
+      summary: List projects of the caller
+      tags:
+      - projects
+      x-rolloutlab-effect: read
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Page'
+        default:
+          $ref: '#/components/responses/Problem'
+    post:
+      summary: Create project (caller becomes owner)
+      tags:
+      - projects
+      x-rolloutlab-effect: write
+      responses:
+        '201':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+        default:
+          $ref: '#/components/responses/Problem'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - id
+              - registryPath
+              additionalProperties: false
+              properties:
+                id:
+                  type: string
+                name:
+                  type: string
+                registryPath:
+                  type: string
+  /projects/{project}:
+    get:
+      summary: Get project
+      tags:
+      - projects
+      x-rolloutlab-effect: read
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+        default:
+          $ref: '#/components/responses/Problem'
+      parameters:
+      - $ref: '#/components/parameters/project'
+  /projects/{project}/members:
+    get:
+      summary: List members
+      tags:
+      - projects
+      x-rolloutlab-effect: read
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Page'
+        default:
+          $ref: '#/components/responses/Problem'
+      parameters:
+      - $ref: '#/components/parameters/project'
+  /projects/{project}/members/{subject}:
+    put:
+      summary: Set member role
+      tags:
+      - projects
+      x-rolloutlab-effect: write
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+        default:
+          $ref: '#/components/responses/Problem'
+      parameters:
+      - $ref: '#/components/parameters/project'
+      - $ref: '#/components/parameters/subject'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - role
+              properties:
+                role:
+                  enum:
+                  - owner
+                  - admin
+                  - reviewer
+                  - developer
+                  - operator
+    delete:
+      summary: Remove member
+      tags:
+      - projects
+      x-rolloutlab-effect: write
+      responses:
+        '204':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+        default:
+          $ref: '#/components/responses/Problem'
+      parameters:
+      - $ref: '#/components/parameters/project'
+      - $ref: '#/components/parameters/subject'
+  /projects/{project}/tokens:
+    post:
+      summary: Create a project-bound service token (CI)
+      tags:
+      - projects
+      x-rolloutlab-effect: write
+      responses:
+        '201':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+        default:
+          $ref: '#/components/responses/Problem'
+      parameters:
+      - $ref: '#/components/parameters/project'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                scopes:
+                  type: array
+                  items:
+                    enum:
+                    - read
+                    - start
+                    - webhook
+                ttlSeconds:
+                  type: integer
+  /projects/{project}/audit:
+    get:
+      summary: Audit events
+      tags:
+      - projects
+      x-rolloutlab-effect: read
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Page'
+        default:
+          $ref: '#/components/responses/Problem'
+      parameters:
+      - $ref: '#/components/parameters/project'
+      - $ref: '#/components/parameters/cursor'
+  /projects/{project}/releases:
+    get:
+      summary: List releases
+      tags:
+      - releases
+      x-rolloutlab-effect: read
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Page'
+        default:
+          $ref: '#/components/responses/Problem'
+      parameters:
+      - $ref: '#/components/parameters/project'
+      - $ref: '#/components/parameters/cursor'
+    post:
+      summary: Import and resolve a release spec from the project registry
+      tags:
+      - releases
+      x-rolloutlab-effect: write
+      responses:
+        '201':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+        default:
+          $ref: '#/components/responses/Problem'
+      parameters:
+      - $ref: '#/components/parameters/project'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - specFile
+              properties:
+                specFile:
+                  type: string
+  /projects/{project}/releases/{release}:
+    get:
+      summary: Get release
+      tags:
+      - releases
+      x-rolloutlab-effect: read
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+        default:
+          $ref: '#/components/responses/Problem'
+      parameters:
+      - $ref: '#/components/parameters/project'
+      - $ref: '#/components/parameters/release'
+  /projects/{project}/releases/{release}/validate:
+    post:
+      summary: Validate inputs, approvals and drift
+      tags:
+      - releases
+      x-rolloutlab-effect: read
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+        default:
+          $ref: '#/components/responses/Problem'
+      parameters:
+      - $ref: '#/components/parameters/project'
+      - $ref: '#/components/parameters/release'
+  /projects/{project}/releases/{release}/campaigns:
+    post:
+      summary: Start a rehearsal campaign (lab-only effect)
+      tags:
+      - campaigns
+      x-rolloutlab-effect: lab-job
+      responses:
+        '201':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Campaign'
+        default:
+          $ref: '#/components/responses/Problem'
+      parameters:
+      - $ref: '#/components/parameters/project'
+      - $ref: '#/components/parameters/release'
+      - $ref: '#/components/parameters/idempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                mode:
+                  enum:
+                  - full
+                  - model
+  /projects/{project}/campaigns:
+    get:
+      summary: List campaigns
+      tags:
+      - campaigns
+      x-rolloutlab-effect: read
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Page'
+        default:
+          $ref: '#/components/responses/Problem'
+      parameters:
+      - $ref: '#/components/parameters/project'
+      - $ref: '#/components/parameters/state'
+      - $ref: '#/components/parameters/cursor'
+  /projects/{project}/campaigns/{campaign}:
+    get:
+      summary: Get campaign (job state and verdict are separate)
+      tags:
+      - campaigns
+      x-rolloutlab-effect: read
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Campaign'
+        default:
+          $ref: '#/components/responses/Problem'
+      parameters:
+      - $ref: '#/components/parameters/project'
+      - $ref: '#/components/parameters/campaign'
+  /projects/{project}/campaigns/{campaign}/events:
+    get:
+      summary: Ordered campaign events (SSE with Last-Event-ID, or JSON with format=json)
+      tags:
+      - campaigns
+      parameters:
+      - $ref: '#/components/parameters/project'
+      - $ref: '#/components/parameters/campaign'
+      - $ref: '#/components/parameters/after'
+      responses:
+        '200':
+          description: events
+          content:
+            text/event-stream:
+              schema:
+                type: string
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Page'
+        default:
+          $ref: '#/components/responses/Problem'
+  /projects/{project}/campaigns/{campaign}/graph:
+    get:
+      summary: Planner result incl. state graph and counterexamples
+      tags:
+      - campaigns
+      x-rolloutlab-effect: read
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: https://rolloutlab.io/schemas/plan/plan-result.v1.schema.json
+        default:
+          $ref: '#/components/responses/Problem'
+      parameters:
+      - $ref: '#/components/parameters/project'
+      - $ref: '#/components/parameters/campaign'
+  /projects/{project}/campaigns/{campaign}/candidates:
+    get:
+      summary: Candidates with model and lab verdicts
+      tags:
+      - campaigns
+      x-rolloutlab-effect: read
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Page'
+        default:
+          $ref: '#/components/responses/Problem'
+      parameters:
+      - $ref: '#/components/parameters/project'
+      - $ref: '#/components/parameters/campaign'
+  /projects/{project}/campaigns/{campaign}/coverage:
+    get:
+      summary: Coverage, gaps and proof scope
+      tags:
+      - campaigns
+      x-rolloutlab-effect: read
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+        default:
+          $ref: '#/components/responses/Problem'
+      parameters:
+      - $ref: '#/components/parameters/project'
+      - $ref: '#/components/parameters/campaign'
+  /projects/{project}/campaigns/{campaign}/results:
+    get:
+      summary: Campaign result document
+      tags:
+      - campaigns
+      x-rolloutlab-effect: read
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: https://rolloutlab.io/schemas/result/campaign-result.v1.schema.json
+        default:
+          $ref: '#/components/responses/Problem'
+      parameters:
+      - $ref: '#/components/parameters/project'
+      - $ref: '#/components/parameters/campaign'
+  /projects/{project}/campaigns/{campaign}/gate:
+    get:
+      summary: Deterministic gate decision
+      tags:
+      - campaigns
+      x-rolloutlab-effect: read
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+        default:
+          $ref: '#/components/responses/Problem'
+      parameters:
+      - $ref: '#/components/parameters/project'
+      - $ref: '#/components/parameters/campaign'
+  /projects/{project}/campaigns/{campaign}/cancel:
+    post:
+      summary: Cancel (idempotent)
+      tags:
+      - campaigns
+      x-rolloutlab-effect: write
+      responses:
+        '202':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+        default:
+          $ref: '#/components/responses/Problem'
+      parameters:
+      - $ref: '#/components/parameters/project'
+      - $ref: '#/components/parameters/campaign'
+  /projects/{project}/campaigns/{campaign}/resume:
+    post:
+      summary: Re-validate a waiting campaign or retry a failed one
+      tags:
+      - campaigns
+      x-rolloutlab-effect: lab-job
+      responses:
+        '202':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+        default:
+          $ref: '#/components/responses/Problem'
+      parameters:
+      - $ref: '#/components/parameters/project'
+      - $ref: '#/components/parameters/campaign'
+  /projects/{project}/campaigns/{campaign}/approvals:
+    post:
+      summary: Approve a digest-bound resource (human reviewers only)
+      tags:
+      - campaigns
+      x-rolloutlab-effect: write
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+        default:
+          $ref: '#/components/responses/Problem'
+      parameters:
+      - $ref: '#/components/parameters/project'
+      - $ref: '#/components/parameters/campaign'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - resource
+              - digest
+              properties:
+                resource:
+                  type: string
+                digest:
+                  type: string
+                  pattern: ^sha256:[0-9a-f]{64}$
+                comment:
+                  type: string
+  /projects/{project}/campaigns/{campaign}/candidates/{candidate}/steps:
+    get:
+      summary: Candidate steps and guards
+      tags:
+      - candidates
+      x-rolloutlab-effect: read
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+        default:
+          $ref: '#/components/responses/Problem'
+      parameters:
+      - $ref: '#/components/parameters/project'
+      - $ref: '#/components/parameters/campaign'
+      - $ref: '#/components/parameters/candidate'
+  /projects/{project}/campaigns/{campaign}/candidates/{candidate}/recovery:
+    get:
+      summary: Recovery evidence per checkpoint
+      tags:
+      - candidates
+      x-rolloutlab-effect: read
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+        default:
+          $ref: '#/components/responses/Problem'
+      parameters:
+      - $ref: '#/components/parameters/project'
+      - $ref: '#/components/parameters/campaign'
+      - $ref: '#/components/parameters/candidate'
+  /projects/{project}/campaigns/{campaign}/candidates/{candidate}/evidence:
+    get:
+      summary: Lab runs and counterexample
+      tags:
+      - candidates
+      x-rolloutlab-effect: read
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+        default:
+          $ref: '#/components/responses/Problem'
+      parameters:
+      - $ref: '#/components/parameters/project'
+      - $ref: '#/components/parameters/campaign'
+      - $ref: '#/components/parameters/candidate'
+  /projects/{project}/campaigns/{campaign}/candidates/{candidate}/bundle:
+    post:
+      summary: Get the signed bundle of the selected candidate
+      tags:
+      - bundles
+      x-rolloutlab-effect: read
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+        default:
+          $ref: '#/components/responses/Problem'
+      parameters:
+      - $ref: '#/components/parameters/project'
+      - $ref: '#/components/parameters/campaign'
+      - $ref: '#/components/parameters/candidate'
+  /projects/{project}/campaigns/{campaign}/evidence/{digest}:
+    get:
+      summary: Lab trace referenced by the campaign
+      tags:
+      - candidates
+      x-rolloutlab-effect: read
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+        default:
+          $ref: '#/components/responses/Problem'
+      parameters:
+      - $ref: '#/components/parameters/project'
+      - $ref: '#/components/parameters/campaign'
+      - $ref: '#/components/parameters/digest'
+  /projects/{project}/bundles/{bundle}:
+    get:
+      summary: Bundle metadata
+      tags:
+      - bundles
+      x-rolloutlab-effect: read
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+        default:
+          $ref: '#/components/responses/Problem'
+      parameters:
+      - $ref: '#/components/parameters/project'
+      - $ref: '#/components/parameters/bundle'
+  /projects/{project}/bundles/{bundle}/manifest:
+    get:
+      summary: Signed manifest
+      tags:
+      - bundles
+      x-rolloutlab-effect: read
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: https://rolloutlab.io/schemas/bundle/manifest.v1.schema.json
+        default:
+          $ref: '#/components/responses/Problem'
+      parameters:
+      - $ref: '#/components/parameters/project'
+      - $ref: '#/components/parameters/bundle'
+  /projects/{project}/bundles/{bundle}/download:
+    get:
+      summary: Download bundle zip
+      tags:
+      - bundles
+      parameters:
+      - $ref: '#/components/parameters/project'
+      - $ref: '#/components/parameters/bundle'
+      responses:
+        '200':
+          description: zip
+          content:
+            application/zip:
+              schema:
+                type: string
+                format: binary
+        default:
+          $ref: '#/components/responses/Problem'
+  /projects/{project}/bundles/{bundle}/replay:
+    post:
+      summary: Fresh replay of a stored bundle (no model)
+      tags:
+      - bundles
+      x-rolloutlab-effect: lab-job
+      responses:
+        '201':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+        default:
+          $ref: '#/components/responses/Problem'
+      parameters:
+      - $ref: '#/components/parameters/project'
+      - $ref: '#/components/parameters/bundle'
+  /projects/{project}/bundles:inspect:
+    post:
+      summary: Inspect an uploaded bundle (never executed)
+      tags:
+      - bundles
+      parameters:
+      - $ref: '#/components/parameters/project'
+      requestBody:
+        content:
+          application/zip:
+            schema:
+              type: string
+              format: binary
+      responses:
+        '200':
+          description: report
+        default:
+          $ref: '#/components/responses/Problem'
+  /projects/{project}/bundles:replay:
+    post:
+      summary: Replay an uploaded trusted bundle
+      tags:
+      - bundles
+      x-rolloutlab-effect: lab-job
+      parameters:
+      - $ref: '#/components/parameters/project'
+      requestBody:
+        content:
+          application/zip:
+            schema:
+              type: string
+              format: binary
+      responses:
+        '201':
+          description: campaign
+        default:
+          $ref: '#/components/responses/Problem'
+  /webhooks/{integration}:
+    post:
+      summary: Signed webhook receiver (GitHub/GitLab); HMAC verified, deduplicated
+      tags:
+      - integrations
+      security: []
+      parameters:
+      - name: integration
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '202':
+          description: accepted
+        default:
+          $ref: '#/components/responses/Problem'
+components:
+  securitySchemes:
+    bearer:
+      type: http
+      scheme: bearer
+      description: rlt_ API token or OIDC ID token
+  parameters:
+    project:
+      name: project
+      in: path
+      required: true
+      schema:
+        type: string
+    campaign:
+      name: campaign
+      in: path
+      required: true
+      schema:
+        type: string
+    release:
+      name: release
+      in: path
+      required: true
+      schema:
+        type: string
+    candidate:
+      name: candidate
+      in: path
+      required: true
+      schema:
+        type: string
+    bundle:
+      name: bundle
+      in: path
+      required: true
+      schema:
+        type: string
+    subject:
+      name: subject
+      in: path
+      required: true
+      schema:
+        type: string
+    digest:
+      name: digest
+      in: path
+      required: true
+      schema:
+        type: string
+    cursor:
+      name: cursor
+      in: query
+      required: false
+      schema:
+        type: string
+      description: Opaque cursor
+    state:
+      name: state
+      in: query
+      required: false
+      schema:
+        type: string
+    after:
+      name: after
+      in: query
+      required: false
+      schema:
+        type: integer
+      description: Event sequence to resume after
+    idempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: false
+      schema:
+        type: string
+      description: Same key + same body returns the same campaign; different body
+        returns 409
+  responses:
+    Problem:
+      description: problem+json
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+  schemas:
+    Problem:
+      type: object
+      required:
+      - type
+      - title
+      - status
+      - code
+      - request_id
+      properties:
+        type:
+          type: string
+        title:
+          type: string
+        status:
+          type: integer
+        code:
+          enum:
+          - INVALID_INPUT
+          - POLICY_DENIED
+          - APPROVAL_REQUIRED
+          - CONFLICT
+          - RESOURCE_LIMIT
+          - UNSUPPORTED
+          - INCONCLUSIVE
+          - INTERNAL_ERROR
+          - NOT_FOUND
+          - UNAUTHENTICATED
+        detail:
+          type: string
+        request_id:
+          type: string
+        fields:
+          type: object
+          additionalProperties:
+            type: string
+    Page:
+      type: object
+      properties:
+        items:
+          type: array
+          items: {}
+        nextCursor:
+          type: string
+    Campaign:
+      type: object
+      required:
+      - id
+      - project
+      - release
+      - state
+      - verdict
+      properties:
+        id:
+          type: string
+        project:
+          type: string
+        release:
+          type: string
+        state:
+          enum:
+          - DRAFT
+          - VALIDATING
+          - WAITING_APPROVAL
+          - WAITING_INPUT
+          - QUEUED
+          - MODELING
+          - PLANNING
+          - PROVISIONING
+          - REHEARSING
+          - RECOVERY_TESTING
+          - VERIFYING
+          - PACKAGING
+          - COMPLETED
+          - BUDGET_EXHAUSTED
+          - POLICY_DENIED
+          - FAILED
+          - CANCELLING
+          - CANCELLED
+          - RETRYING
+        verdict:
+          enum:
+          - PENDING
+          - TESTED_PASS
+          - MODEL_ONLY
+          - MODEL_UNSAFE
+          - OBSERVED_UNSAFE
+          - NO_TESTED_PLAN
+          - INCONCLUSIVE
+          - UNSUPPORTED
+          - INFRA_ERROR
+        mode:
+          enum:
+          - full
+          - model
+        attempt:
+          type: integer
+        bundleId:
+          type: string
+        resultDigest:
+          type: string
+        pendingApproval:
+          type: array
+          items:
+            type: object
+        waitingFor:
+          type: array
+          items:
+            type: object
