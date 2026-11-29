@@ -1,0 +1,1139 @@
+// Package cli implements the rolloutlab command line (§9). Exit codes (§17.1): 0 operation
+// completed as expected (not universal safety), 2 policy/validation/block, 3 known failed
+// condition / unsafe, 4 incomplete/inconclusive/unsupported, 5 infrastructure error,
+// 130 cancelled by signal.
+package cli
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"sort"
+	"strings"
+	"text/tabwriter"
+	"time"
+
+	"github.com/spf13/cobra"
+
+	"github.com/rolloutlab/rolloutlab/examples"
+	"github.com/rolloutlab/rolloutlab/internal/auth"
+	"github.com/rolloutlab/rolloutlab/internal/boot"
+	"github.com/rolloutlab/rolloutlab/internal/bundle"
+	"github.com/rolloutlab/rolloutlab/internal/campaign"
+	"github.com/rolloutlab/rolloutlab/internal/domain"
+	"github.com/rolloutlab/rolloutlab/internal/integrations"
+	"github.com/rolloutlab/rolloutlab/internal/inventory"
+	"github.com/rolloutlab/rolloutlab/internal/policy"
+	"github.com/rolloutlab/rolloutlab/internal/releases"
+	"github.com/rolloutlab/rolloutlab/internal/storage"
+)
+
+const (
+	ExitOK           = 0
+	ExitPolicy       = 2
+	ExitUnsafe       = 3
+	ExitInconclusive = 4
+	ExitInfra        = 5
+	ExitCancelled    = 130
+)
+
+// ExitError carries a documented exit code.
+type ExitError struct {
+	Code int
+	Err  error
+}
+
+func (e *ExitError) Error() string { return e.Err.Error() }
+
+func exitf(code int, format string, a ...any) error {
+	return &ExitError{Code: code, Err: fmt.Errorf(format, a...)}
+}
+
+// CodeFor maps an error to an exit code.
+func CodeFor(err error) int {
+	var ee *ExitError
+	if errors.As(err, &ee) {
+		return ee.Code
+	}
+	if errors.Is(err, context.Canceled) {
+		return ExitCancelled
+	}
+	switch domain.CodeOf(err) {
+	case domain.CodeInvalidInput, domain.CodePolicyDenied, domain.CodeApprovalRequired, domain.CodeConflict, domain.CodeNotFound, domain.CodeUnauthenticated:
+		return ExitPolicy
+	case domain.CodeInconclusive, domain.CodeUnsupported, domain.CodeResourceLimit:
+		return ExitInconclusive
+	}
+	return ExitInfra
+}
+
+type globals struct {
+	output  string
+	dataDir string
+	project string
+	server  string
+	token   string
+	noLab   bool
+	out     io.Writer
+}
+
+func (g *globals) json() bool { return g.output == "json" }
+
+func (g *globals) emit(v any, text func(w io.Writer)) {
+	if g.json() || text == nil {
+		enc := json.NewEncoder(g.out)
+		enc.SetIndent("", "  ")
+		_ = enc.Encode(v)
+		return
+	}
+	text(g.out)
+}
+
+func (g *globals) open(ctx context.Context) (*boot.Plane, context.Context, error) {
+	p, err := boot.Open(ctx, boot.Config{DataDir: g.dataDir, NoLab: g.noLab})
+	if p == nil {
+		return nil, ctx, err
+	}
+	if err != nil {
+		// The planner is required for everything that plans; surface it but keep read paths working.
+		fmt.Fprintln(os.Stderr, "warning:", err)
+	}
+	return p, auth.WithPrincipal(ctx, boot.LocalPrincipal()), nil
+}
+
+// NewRoot builds the command tree.
+func NewRoot(out io.Writer) *cobra.Command {
+	g := &globals{out: out}
+	root := &cobra.Command{
+		Use:           "rolloutlab",
+		Short:         "Rehearse release rollouts in an isolated lab and export evidence-qualified plans",
+		Long:          "RolloutLab models a release as a state machine, searches safe rollout orders, rehearses them in a disposable local lab and exports signed, replayable plan bundles.\nIt never deploys anything and never reports UNKNOWN or INCONCLUSIVE as a pass.",
+		SilenceUsage:  true,
+		SilenceErrors: true,
+		Version:       boot.Version,
+	}
+	pf := root.PersistentFlags()
+	pf.StringVarP(&g.output, "output", "o", "text", "output format: text|json")
+	pf.StringVar(&g.dataDir, "data-dir", "", "local data directory (default $ROLLOUTLAB_HOME or ~/.rolloutlab)")
+	pf.StringVarP(&g.project, "project", "p", "", "project id (defaults to the registry's project or a unique match)")
+	pf.StringVar(&g.server, "server", os.Getenv("ROLLOUTLAB_SERVER"), "API server URL for remote mode (status, gate, matrix, cancel, export)")
+	pf.StringVar(&g.token, "token", "", "API token for remote mode (default $ROLLOUTLAB_TOKEN)")
+	pf.BoolVar(&g.noLab, "no-lab", false, "never use a container runtime (model-only)")
+	root.AddCommand(initCmd(g), doctorCmd(g), releaseCmd(g), planCmd(g), rehearseCmd(g), approveCmd(g), statusCmd(g), matrixCmd(g),
+		recoverCheckCmd(g), cancelCmd(g), exportCmd(g), inspectCmd(g), replayCmd(g), gateCmd(g), serveCmd(g), workerCmd(g), mcpCmd(g), tokenCmd(g), reportCmd(g))
+	return root
+}
+
+// Main runs the CLI and returns the process exit code.
+func Main(args []string) int {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	root := NewRoot(os.Stdout)
+	root.SetArgs(args)
+	if err := root.ExecuteContext(ctx); err != nil {
+		code := CodeFor(err)
+		if ctx.Err() != nil {
+			code = ExitCancelled
+		}
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		return code
+	}
+	return ExitOK
+}
+
+// ---------- init / doctor ----------
+
+func initCmd(g *globals) *cobra.Command {
+	return &cobra.Command{
+		Use:   "init [dir]",
+		Short: "Create a project registry from the fictional warehouse example",
+		Args:  cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			dir := "rolloutlab-warehouse"
+			if len(args) == 1 {
+				dir = args[0]
+			}
+			if _, err := os.Stat(filepath.Join(dir, releases.ProjectFileNm)); err == nil {
+				return exitf(ExitPolicy, "%s already contains a registry", dir)
+			}
+			sub, _ := fs.Sub(examples.FS, "warehouse")
+			if err := os.CopyFS(dir, sub); err != nil {
+				return err
+			}
+			g.emit(map[string]string{"created": dir}, func(w io.Writer) {
+				fmt.Fprintf(w, "Created %s (fictional warehouse project).\nNext:\n  docker build -t rolloutlab-example/warehouse-api:v1 %s/app/v1\n  docker build -t rolloutlab-example/warehouse-api:v2 %s/app/v2\n  rolloutlab release pin --dir %s\n  rolloutlab release inspect --dir %s --spec release.yaml\n  rolloutlab rehearse --dir %s --spec release.yaml\n", dir, dir, dir, dir, dir, dir)
+			})
+			return nil
+		},
+	}
+}
+
+type check struct {
+	Name   string `json:"name"`
+	OK     bool   `json:"ok"`
+	Detail string `json:"detail"`
+	Fatal  bool   `json:"fatal"`
+}
+
+func doctorCmd(g *globals) *cobra.Command {
+	var dir string
+	c := &cobra.Command{
+		Use:   "doctor",
+		Short: "Check planner, container runtime, data dir, pinned digests and permissions",
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			ctx := cmd.Context()
+			var checks []check
+			p, _, err := g.open(ctx)
+			if p == nil {
+				return &ExitError{ExitInfra, err}
+			}
+			defer p.Close()
+			checks = append(checks, check{"data-dir", true, p.Cfg.DataDir, true})
+			if p.Engine.Planner.Binary == "" {
+				checks = append(checks, check{"planner", false, "rolloutlab-planner not found (ROLLOUTLAB_PLANNER)", true})
+			} else {
+				v, err := p.Engine.Planner.Version(ctx)
+				checks = append(checks, check{"planner", err == nil, strings.TrimSpace(v + errText(err)), true})
+			}
+			ok, detail := p.LabStatus()
+			checks = append(checks, check{"lab-runtime", ok, detail, false})
+			if dir != "" {
+				reg, err := releases.LoadDir(dir)
+				if err != nil {
+					checks = append(checks, check{"registry", false, err.Error(), true})
+				} else {
+					checks = append(checks, check{"registry", true, reg.Project.ID, true})
+					for _, im := range reg.Project.Images {
+						pin := reg.Images[im.Ref].Digest
+						if pin == "" {
+							checks = append(checks, check{"pin:" + im.Ref, false, "not pinned; run `rolloutlab release pin`", false})
+							continue
+						}
+						if p.Docker != nil {
+							if ii, err := p.Docker.C.ImageInspect(ctx, im.Image); err != nil || ii.ID != pin {
+								checks = append(checks, check{"pin:" + im.Ref, false, "local image does not match pinned digest " + pin, false})
+								continue
+							}
+						}
+						checks = append(checks, check{"pin:" + im.Ref, true, pin, false})
+					}
+				}
+			}
+			code := ExitOK
+			for _, c := range checks {
+				if !c.OK && c.Fatal {
+					code = ExitInfra
+				}
+			}
+			g.emit(map[string]any{"checks": checks, "version": boot.Version}, func(w io.Writer) {
+				for _, c := range checks {
+					mark := "ok  "
+					if !c.OK {
+						mark = "FAIL"
+						if !c.Fatal {
+							mark = "warn"
+						}
+					}
+					fmt.Fprintf(w, "[%s] %-22s %s\n", mark, c.Name, c.Detail)
+				}
+			})
+			if code != ExitOK {
+				return exitf(code, "doctor found blocking problems")
+			}
+			return nil
+		},
+	}
+	c.Flags().StringVar(&dir, "dir", "", "registry directory to check pins for")
+	return c
+}
+
+func errText(err error) string {
+	if err != nil {
+		return " " + err.Error()
+	}
+	return ""
+}
+
+// ---------- release ----------
+
+func releaseCmd(g *globals) *cobra.Command {
+	c := &cobra.Command{Use: "release", Short: "Inspect and pin release specs"}
+	var dir, spec string
+	inspect := &cobra.Command{
+		Use:   "inspect",
+		Short: "Resolve a release spec: inputs, digests, missing inputs, approvals, inventory gaps",
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			reg, err := releases.LoadDir(dir)
+			if err != nil {
+				return err
+			}
+			rs, ok := reg.Releases[spec]
+			if !ok {
+				return exitf(ExitPolicy, "%s is not listed in %s", spec, releases.ProjectFileNm)
+			}
+			res, missing, err := releases.Resolve(rs, reg)
+			if err != nil {
+				return err
+			}
+			inv, err := inventory.Build(reg, rs, inventory.Options{})
+			if err != nil {
+				return err
+			}
+			out := map[string]any{"project": reg.Project.ID, "release": spec, "digest": res.Digest, "inputs": res.Inputs,
+				"approvables": res.Approvables, "missing": missing, "excluded": res.Excluded, "inventoryGaps": inv.Unknowns}
+			g.emit(out, func(w io.Writer) {
+				fmt.Fprintf(w, "Release %s (project %s)\nDigest  %s\n\nApprovals required (%d):\n", spec, reg.Project.ID, res.Digest, len(res.Approvables))
+				for _, a := range res.Approvables {
+					fmt.Fprintf(w, "  %-34s %-12s %s\n", a.Resource, a.Class, a.Digest)
+				}
+				if len(missing) > 0 {
+					fmt.Fprintln(w, "\nMissing inputs (campaign will wait):")
+					for _, m := range missing {
+						fmt.Fprintf(w, "  %s %s: %s\n", m.Kind, m.Ref, m.Need)
+					}
+				}
+				if len(res.Excluded) > 0 {
+					fmt.Fprintln(w, "\nExcluded from verification:")
+					for _, m := range res.Excluded {
+						fmt.Fprintf(w, "  %s %s: %s\n", m.Kind, m.Ref, m.Need)
+					}
+				}
+				if len(inv.Unknowns) > 0 {
+					fmt.Fprintln(w, "\nInventory gaps (modeled as unknown):")
+					for _, gp := range inv.Unknowns {
+						b, _ := json.Marshal(gp)
+						fmt.Fprintf(w, "  %s\n", b)
+					}
+				}
+			})
+			if len(missing) > 0 {
+				return exitf(ExitPolicy, "%d missing inputs", len(missing))
+			}
+			return nil
+		},
+	}
+	inspect.Flags().StringVar(&dir, "dir", ".", "registry directory")
+	inspect.Flags().StringVar(&spec, "spec", "release.yaml", "release spec file listed in rolloutlab.yaml")
+	var pinDir string
+	pin := &cobra.Command{
+		Use:   "pin",
+		Short: "Pin every declared image to its local content digest (rolloutlab.lock.json)",
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			reg, err := releases.LoadDir(pinDir)
+			if err != nil {
+				return err
+			}
+			p, _, err := g.open(cmd.Context())
+			if p == nil {
+				return &ExitError{ExitInfra, err}
+			}
+			defer p.Close()
+			if p.Docker == nil {
+				return exitf(ExitInfra, "no reachable container runtime to read image digests")
+			}
+			lock := releases.Lock{Images: map[string]string{}}
+			for _, im := range reg.Project.Images {
+				ii, err := p.Docker.C.ImageInspect(cmd.Context(), im.Image)
+				if err != nil {
+					return exitf(ExitPolicy, "image %s (%s) is not available locally: build it first", im.Ref, im.Image)
+				}
+				lock.Images[im.Ref] = ii.ID
+			}
+			if err := releases.WriteLock(reg.Root, lock); err != nil {
+				return err
+			}
+			g.emit(lock, func(w io.Writer) {
+				for ref, d := range lock.Images {
+					fmt.Fprintf(w, "%s -> %s\n", ref, d)
+				}
+				fmt.Fprintf(w, "wrote %s\n", filepath.Join(reg.Root, releases.LockFileNm))
+			})
+			return nil
+		},
+	}
+	pin.Flags().StringVar(&pinDir, "dir", ".", "registry directory")
+	c.AddCommand(inspect, pin)
+	return c
+}
+
+// ---------- campaigns (local) ----------
+
+type runOpts struct {
+	dir, spec, release, key string
+	approve                 bool
+	wait                    bool
+	timeout                 time.Duration
+}
+
+func (o *runOpts) flags(c *cobra.Command) {
+	c.Flags().StringVar(&o.dir, "dir", ".", "registry directory")
+	c.Flags().StringVar(&o.spec, "spec", "", "release spec file (imports a new immutable release)")
+	c.Flags().StringVar(&o.release, "release", "", "existing release id")
+	c.Flags().StringVar(&o.key, "idempotency-key", "", "same key and inputs return the same campaign")
+	c.Flags().BoolVar(&o.approve, "approve", false, "record your approval of every digest-bound resource of this release (you are the reviewer)")
+	c.Flags().BoolVar(&o.wait, "wait", true, "run the campaign to completion in this process")
+	c.Flags().DurationVar(&o.timeout, "timeout", 2*time.Hour, "local wait limit")
+}
+
+func (g *globals) startLocal(cmd *cobra.Command, o *runOpts, mode string) error {
+	ctx := cmd.Context()
+	p, ctx, err := g.open(ctx)
+	if p == nil {
+		return &ExitError{ExitInfra, err}
+	}
+	defer p.Close()
+	project := g.project
+	if o.release == "" {
+		if o.spec == "" {
+			return exitf(ExitPolicy, "--spec or --release is required")
+		}
+		reg, err := releases.LoadDir(o.dir)
+		if err != nil {
+			return err
+		}
+		if project == "" {
+			project = reg.Project.ID
+		}
+		if err := p.EnsureLocalProject(ctx, project, reg.Root); err != nil {
+			return err
+		}
+		rel, err := p.App.CreateRelease(ctx, project, o.spec)
+		if err != nil {
+			return err
+		}
+		o.release = rel.ID
+	} else if project == "" {
+		if project, err = g.findProject(ctx, p, storage.KindRelease, o.release); err != nil {
+			return err
+		}
+	}
+	c, _, err := p.App.StartCampaign(ctx, project, o.release, campaign.Options{Mode: mode, IdempotencyKey: o.key})
+	if err != nil {
+		return err
+	}
+	if c.State == domain.StateWaitingApproval && o.approve {
+		for _, a := range c.PendingApproval {
+			if c, err = p.App.Approve(ctx, project, c.ID, a.Resource, a.Digest, "approved via CLI --approve"); err != nil {
+				return err
+			}
+		}
+	}
+	if c.State == domain.StateWaitingApproval || c.State == domain.StateWaitingInput {
+		g.emit(c, func(w io.Writer) { printCampaign(w, c) })
+		return exitf(ExitPolicy, "campaign %s is %s", c.ID, c.State)
+	}
+	if !o.wait {
+		g.emit(c, func(w io.Writer) { printCampaign(w, c) })
+		return nil
+	}
+	if !g.json() {
+		fmt.Fprintf(os.Stderr, "campaign %s queued; running locally (Ctrl-C cancels)\n", c.ID)
+	}
+	rctx, cancel := context.WithTimeout(ctx, o.timeout)
+	defer cancel()
+	stopWatch := watchEvents(rctx, p, project, c.ID, g.json())
+	c, err = p.Engine.RunToCompletion(rctx, project, c.ID)
+	stopWatch()
+	if err != nil {
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			_, _ = p.Engine.Cancel(context.WithoutCancel(ctx), project, c0(c, o), "local-cli")
+			return &ExitError{ExitCancelled, fmt.Errorf("cancelled; lab resources are reaped by the worker")}
+		}
+		return err
+	}
+	return g.report(ctx, p, c)
+}
+
+func c0(c *campaign.Campaign, _ *runOpts) string {
+	if c == nil {
+		return ""
+	}
+	return c.ID
+}
+
+func watchEvents(ctx context.Context, p *boot.Plane, project, id string, quiet bool) func() {
+	if quiet {
+		return func() {}
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		var after int64
+		for ctx.Err() == nil {
+			evs, _ := p.Store.Events(context.WithoutCancel(ctx), project, id, after, 200)
+			for _, ev := range evs {
+				after = ev.Seq
+				if ev.Type == "lab" {
+					continue
+				}
+				fmt.Fprintf(os.Stderr, "  [%s] %s %s\n", ev.At.Format("15:04:05"), ev.Type, compact(ev.Data))
+			}
+			select {
+			case <-ctx.Done():
+			case <-time.After(500 * time.Millisecond):
+			}
+		}
+	}()
+	return func() { cancel(); <-done }
+}
+
+func compact(b json.RawMessage) string {
+	s := string(b)
+	if len(s) > 160 {
+		s = s[:157] + "..."
+	}
+	return s
+}
+
+func (g *globals) report(ctx context.Context, p *boot.Plane, c *campaign.Campaign) error {
+	res, err := p.Engine.Result(ctx, c)
+	if err != nil {
+		g.emit(c, func(w io.Writer) { printCampaign(w, c) })
+		if c.State == domain.StateCancelled {
+			return &ExitError{ExitCancelled, fmt.Errorf("campaign cancelled")}
+		}
+		return exitf(ExitInfra, "campaign %s ended %s without a result", c.ID, c.State)
+	}
+	g.emit(res, func(w io.Writer) { printCampaign(w, c); printMatrix(w, res) })
+	return gateExit(res.Gate)
+}
+
+func gateExit(d policy.GateDecision) error {
+	if d.ExitCode != ExitOK {
+		return exitf(d.ExitCode, "gate %s: %s", d.Outcome, d.Reason)
+	}
+	return nil
+}
+
+func planCmd(g *globals) *cobra.Command {
+	o := &runOpts{}
+	c := &cobra.Command{
+		Use:   "plan",
+		Short: "Model-check a release and rank candidate rollout plans (no lab; verdict MODEL_ONLY at best)",
+		RunE:  func(cmd *cobra.Command, _ []string) error { return g.startLocal(cmd, o, "model") },
+	}
+	o.flags(c)
+	return c
+}
+
+func rehearseCmd(g *globals) *cobra.Command {
+	o := &runOpts{}
+	c := &cobra.Command{
+		Use:   "rehearse",
+		Short: "Plan, rehearse candidates in the isolated lab, test recovery and package evidence",
+		RunE:  func(cmd *cobra.Command, _ []string) error { return g.startLocal(cmd, o, "full") },
+	}
+	o.flags(c)
+	return c
+}
+
+func approveCmd(g *globals) *cobra.Command {
+	var all bool
+	var resource, digest, comment string
+	c := &cobra.Command{
+		Use:   "approve <campaign>",
+		Short: "Approve digest-bound resources of a waiting campaign (human reviewer)",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			p, ctx, err := g.open(cmd.Context())
+			if p == nil {
+				return &ExitError{ExitInfra, err}
+			}
+			defer p.Close()
+			project, c, err := g.campaign(ctx, p, args[0])
+			if err != nil {
+				return err
+			}
+			targets := []struct{ r, d string }{}
+			if all {
+				for _, a := range c.PendingApproval {
+					targets = append(targets, struct{ r, d string }{a.Resource, a.Digest})
+				}
+			} else if resource != "" && digest != "" {
+				targets = append(targets, struct{ r, d string }{resource, digest})
+			} else {
+				return exitf(ExitPolicy, "use --all or --resource with --digest")
+			}
+			for _, t := range targets {
+				if c, err = p.App.Approve(ctx, project, c.ID, t.r, t.d, comment); err != nil {
+					return err
+				}
+			}
+			g.emit(c, func(w io.Writer) { printCampaign(w, c) })
+			return nil
+		},
+	}
+	c.Flags().BoolVar(&all, "all", false, "approve every pending resource")
+	c.Flags().StringVar(&resource, "resource", "", "resource to approve")
+	c.Flags().StringVar(&digest, "digest", "", "digest the approval binds to")
+	c.Flags().StringVar(&comment, "comment", "", "review comment")
+	return c
+}
+
+func (g *globals) findProject(ctx context.Context, p *boot.Plane, kind storage.Kind, id string) (string, error) {
+	ids, err := p.Auth.ProjectsOf(ctx, auth.FromContext(ctx))
+	if err != nil {
+		return "", err
+	}
+	for _, pr := range ids {
+		if _, err := p.Store.Get(ctx, kind, pr, id); err == nil {
+			return pr, nil
+		}
+	}
+	return "", domain.E(domain.CodeNotFound, "%s not found in your projects", id)
+}
+
+func (g *globals) campaign(ctx context.Context, p *boot.Plane, id string) (string, *campaign.Campaign, error) {
+	project := g.project
+	if project == "" {
+		var err error
+		if project, err = g.findProject(ctx, p, storage.KindCampaign, id); err != nil {
+			return "", nil, err
+		}
+	}
+	c, err := p.App.GetCampaign(ctx, project, id)
+	return project, c, err
+}
+
+func statusCmd(g *globals) *cobra.Command {
+	return &cobra.Command{
+		Use:   "status <campaign>",
+		Short: "Show campaign job state, verdict and gate (job state is separate from verdict)",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if g.server != "" {
+				var c campaign.Campaign
+				if err := g.remote(cmd.Context()).get("/campaigns/"+args[0], &c); err != nil {
+					return err
+				}
+				g.emit(c, func(w io.Writer) { printCampaign(w, &c) })
+				return nil
+			}
+			p, ctx, err := g.open(cmd.Context())
+			if p == nil {
+				return &ExitError{ExitInfra, err}
+			}
+			defer p.Close()
+			_, c, err := g.campaign(ctx, p, args[0])
+			if err != nil {
+				return err
+			}
+			g.emit(c, func(w io.Writer) { printCampaign(w, c) })
+			return nil
+		},
+	}
+}
+
+func (g *globals) result(cmd *cobra.Command, id string) (*campaign.Result, func(), error) {
+	if g.server != "" {
+		var r campaign.Result
+		return &r, func() {}, g.remote(cmd.Context()).get("/campaigns/"+id+"/results", &r)
+	}
+	p, ctx, err := g.open(cmd.Context())
+	if p == nil {
+		return nil, func() {}, &ExitError{ExitInfra, err}
+	}
+	project, _, err := g.campaign(ctx, p, id)
+	if err != nil {
+		p.Close()
+		return nil, func() {}, err
+	}
+	r, err := p.App.Result(ctx, project, id)
+	return r, func() { p.Close() }, err
+}
+
+func matrixCmd(g *globals) *cobra.Command {
+	return &cobra.Command{
+		Use:   "matrix <campaign>",
+		Short: "Candidate × verdict × recovery matrix with coverage statement",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			res, done, err := g.result(cmd, args[0])
+			defer done()
+			if err != nil {
+				return err
+			}
+			g.emit(res, func(w io.Writer) { printMatrix(w, res) })
+			return nil
+		},
+	}
+}
+
+func recoverCheckCmd(g *globals) *cobra.Command {
+	var checkpoint int
+	var candidate string
+	c := &cobra.Command{
+		Use:   "recover-check <campaign>",
+		Short: "Show the tested recovery verdict after N steps of the selected (or given) candidate",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			res, done, err := g.result(cmd, args[0])
+			defer done()
+			if err != nil {
+				return err
+			}
+			if candidate == "" && res.SelectedCandidate != nil {
+				candidate = *res.SelectedCandidate
+			}
+			for _, cr := range res.Candidates {
+				if cr.ID != candidate {
+					continue
+				}
+				for _, rv := range cr.Recovery {
+					if rv.AfterSteps == checkpoint {
+						g.emit(rv, func(w io.Writer) {
+							fmt.Fprintf(w, "candidate %s after %d steps: %s", cr.ID, rv.AfterSteps, rv.Verdict)
+							if rv.Method != "" {
+								fmt.Fprintf(w, " (via %s)", rv.Method)
+							}
+							fmt.Fprintln(w)
+							for _, t := range rv.Trials {
+								b, _ := json.Marshal(t)
+								fmt.Fprintf(w, "  trial %s\n", b)
+							}
+							if len(rv.DeclaredLoss) > 0 {
+								fmt.Fprintf(w, "  declared loss: %s\n", strings.Join(rv.DeclaredLoss, ", "))
+							}
+						})
+						switch rv.Verdict {
+						case domain.RecoveryUnsafe:
+							return exitf(ExitUnsafe, "recovery UNSAFE at checkpoint %d", checkpoint)
+						case domain.RecoveryUnknown:
+							return exitf(ExitInconclusive, "recovery UNKNOWN at checkpoint %d", checkpoint)
+						}
+						return nil
+					}
+				}
+				g.emit(map[string]any{"candidate": cr.ID, "afterSteps": checkpoint, "verdict": domain.RecoveryUnknown, "reason": "checkpoint was not tested"}, func(w io.Writer) {
+					fmt.Fprintf(w, "candidate %s after %d steps: UNKNOWN (checkpoint not tested in this campaign)\n", cr.ID, checkpoint)
+				})
+				return exitf(ExitInconclusive, "checkpoint %d not tested", checkpoint)
+			}
+			return exitf(ExitInconclusive, "no candidate %q in this campaign", candidate)
+		},
+	}
+	c.Flags().IntVar(&checkpoint, "checkpoint", 0, "number of completed steps")
+	c.Flags().StringVar(&candidate, "candidate", "", "candidate id (default: selected)")
+	_ = c.MarkFlagRequired("checkpoint")
+	return c
+}
+
+func cancelCmd(g *globals) *cobra.Command {
+	return &cobra.Command{
+		Use:   "cancel <campaign>",
+		Short: "Cancel a campaign (idempotent; lab resources are reaped)",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if g.server != "" {
+				var c campaign.Campaign
+				if err := g.remote(cmd.Context()).post("/campaigns/"+args[0]+"/cancel", nil, &c); err != nil {
+					return err
+				}
+				g.emit(c, func(w io.Writer) { printCampaign(w, &c) })
+				return nil
+			}
+			p, ctx, err := g.open(cmd.Context())
+			if p == nil {
+				return &ExitError{ExitInfra, err}
+			}
+			defer p.Close()
+			project, c, err := g.campaign(ctx, p, args[0])
+			if err != nil {
+				return err
+			}
+			if c, err = p.App.Cancel(ctx, project, c.ID); err != nil {
+				return err
+			}
+			g.emit(c, func(w io.Writer) { printCampaign(w, c) })
+			return nil
+		},
+	}
+}
+
+func exportCmd(g *globals) *cobra.Command {
+	var out string
+	c := &cobra.Command{
+		Use:   "export <campaign>",
+		Short: "Write the signed plan bundle of a campaign to a zip file",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			var data []byte
+			var name string
+			if g.server != "" {
+				rc := g.remote(cmd.Context())
+				var c campaign.Campaign
+				if err := rc.get("/campaigns/"+args[0], &c); err != nil {
+					return err
+				}
+				if c.BundleID == "" {
+					return exitf(ExitInconclusive, "campaign %s has no bundle (state %s)", c.ID, c.State)
+				}
+				b, err := rc.raw("GET", "/bundles/"+c.BundleID+"/download", nil)
+				if err != nil {
+					return err
+				}
+				data, name = b, c.BundleID
+			} else {
+				p, ctx, err := g.open(cmd.Context())
+				if p == nil {
+					return &ExitError{ExitInfra, err}
+				}
+				defer p.Close()
+				project, c, err := g.campaign(ctx, p, args[0])
+				if err != nil {
+					return err
+				}
+				if c.BundleID == "" {
+					return exitf(ExitInconclusive, "campaign %s has no bundle (state %s)", c.ID, c.State)
+				}
+				_, b, err := p.App.GetBundle(ctx, project, c.BundleID, true)
+				if err != nil {
+					return err
+				}
+				data, name = b, c.BundleID
+			}
+			if out == "" {
+				out = name + ".zip"
+			}
+			if err := os.WriteFile(out, data, 0o644); err != nil {
+				return err
+			}
+			g.emit(map[string]any{"file": out, "bytes": len(data), "sha256": domain.SHA256(data)}, func(w io.Writer) {
+				fmt.Fprintf(w, "wrote %s (%d bytes, %s)\n", out, len(data), domain.SHA256(data))
+			})
+			return nil
+		},
+	}
+	c.Flags().StringVarP(&out, "file", "f", "", "output file (default <bundle-id>.zip)")
+	return c
+}
+
+func readBundle(path string) ([]byte, error) {
+	st, err := os.Stat(path)
+	if err != nil {
+		return nil, err
+	}
+	if st.Size() > bundle.MaxBundleBytes {
+		return nil, exitf(ExitPolicy, "bundle larger than %d bytes", bundle.MaxBundleBytes)
+	}
+	return os.ReadFile(path)
+}
+
+func (g *globals) trusted(ctx context.Context) []string {
+	p, _, _ := g.open(ctx)
+	if p == nil {
+		return nil
+	}
+	defer p.Close()
+	keys := append([]string{}, p.Cfg.TrustedKeys...)
+	return append(keys, bundle.KeyID(p.Engine.Signer.Pub))
+}
+
+func inspectCmd(g *globals) *cobra.Command {
+	return &cobra.Command{
+		Use:   "inspect <bundle.zip>",
+		Short: "Verify a bundle's checksums, signature, expiry and safety without executing anything",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			b, err := readBundle(args[0])
+			if err != nil {
+				return err
+			}
+			rep := bundle.Inspect(b, g.trusted(cmd.Context()), domain.Now())
+			g.emit(rep, func(w io.Writer) {
+				fmt.Fprintf(w, "valid: %v  trusted: %v  key: %s\n", rep.Valid, rep.Trusted, rep.KeyID)
+				if rep.Manifest != nil {
+					fmt.Fprintf(w, "project %s  spec %s  verdict %s  candidate %s\n", rep.Manifest.Project, rep.Manifest.ReleaseSpecDigest, rep.Manifest.Verdict, rep.Manifest.CandidateID)
+				}
+				for _, pr := range rep.Problems {
+					fmt.Fprintf(w, "  problem: %s\n", pr)
+				}
+			})
+			if !rep.Valid {
+				return exitf(ExitPolicy, "bundle is not valid")
+			}
+			if !rep.Trusted {
+				return exitf(ExitPolicy, "bundle signing key is not trusted")
+			}
+			return nil
+		},
+	}
+}
+
+func replayCmd(g *globals) *cobra.Command {
+	var approve bool
+	c := &cobra.Command{
+		Use:   "replay <bundle.zip>",
+		Short: "Freshly re-run a trusted bundle from its own inputs (no model) and compare",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			b, err := readBundle(args[0])
+			if err != nil {
+				return err
+			}
+			p, ctx, err := g.open(cmd.Context())
+			if p == nil {
+				return &ExitError{ExitInfra, err}
+			}
+			defer p.Close()
+			rep := bundle.Inspect(b, nil, domain.Now())
+			if rep.Manifest == nil {
+				return exitf(ExitPolicy, "not a RolloutLab bundle: %v", rep.Problems)
+			}
+			project := g.project
+			if project == "" {
+				project = rep.Manifest.Project
+			}
+			if err := p.EnsureLocalProject(ctx, project, filepath.Join(p.Cfg.DataDir, "replay-registries", project)); err != nil && domain.CodeOf(err) != domain.CodeConflict {
+				_ = os.MkdirAll(filepath.Join(p.Cfg.DataDir, "replay-registries", project), 0o700)
+				if err := p.EnsureLocalProject(ctx, project, filepath.Join(p.Cfg.DataDir, "replay-registries", project)); err != nil {
+					return err
+				}
+			}
+			c, _, err := p.App.Replay(ctx, project, b)
+			if err != nil {
+				return err
+			}
+			if c.State == domain.StateWaitingApproval && approve {
+				for _, a := range c.PendingApproval {
+					if c, err = p.App.Approve(ctx, project, c.ID, a.Resource, a.Digest, "replay approved via CLI"); err != nil {
+						return err
+					}
+				}
+			}
+			if c.State == domain.StateWaitingApproval || c.State == domain.StateWaitingInput {
+				g.emit(c, func(w io.Writer) { printCampaign(w, c) })
+				return exitf(ExitPolicy, "replay campaign %s is %s", c.ID, c.State)
+			}
+			stop := watchEvents(ctx, p, project, c.ID, g.json())
+			c, err = p.Engine.RunToCompletion(ctx, project, c.ID)
+			stop()
+			if err != nil {
+				return err
+			}
+			res, err := p.Engine.Result(ctx, c)
+			if err != nil {
+				return exitf(ExitInfra, "replay ended %s without result", c.State)
+			}
+			g.emit(res, func(w io.Writer) {
+				printCampaign(w, c)
+				if res.Replay != nil {
+					fmt.Fprintf(w, "replay matches: %v (ir %v, plan %v, verdict %v)\n", res.Replay.Matches, res.Replay.IRDigestMatch, res.Replay.PlanMatch, res.Replay.VerdictMatch)
+					for _, d := range res.Replay.Differences {
+						fmt.Fprintf(w, "  difference: %s\n", d)
+					}
+				}
+			})
+			if res.Replay == nil || !res.Replay.Matches {
+				return exitf(ExitInconclusive, "replay does not match the bundle")
+			}
+			return gateExit(res.Gate)
+		},
+	}
+	c.Flags().BoolVar(&approve, "approve", false, "approve the bundle's digest-bound inputs as reviewer")
+	return c
+}
+
+func gateCmd(g *globals) *cobra.Command {
+	var mode, bundlePath, expectDigest string
+	var forwardOnly bool
+	c := &cobra.Command{
+		Use:   "gate [campaign]",
+		Short: "Deterministic CI gate: exit 0 only for a tested pass that satisfies the policy",
+		Long: "Decides from a campaign result or a signed bundle. UNKNOWN, INCONCLUSIVE, MODEL_ONLY and NO_TESTED_PLAN never pass.\n" +
+			"Exit codes: 0 pass, 2 invalid evidence/policy, 3 unsafe, 4 inconclusive/untested, 5 infrastructure error.",
+		Args: cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			pol := policy.Builtin()
+			pol.Gate.Mode = mode
+			in := policy.GateInput{SignatureValid: true, ScopeMatches: true, ForwardOnlyOK: forwardOnly}
+			var subject string
+			if bundlePath != "" {
+				b, err := readBundle(bundlePath)
+				if err != nil {
+					return err
+				}
+				rep := bundle.Inspect(b, g.trusted(cmd.Context()), domain.Now())
+				in.SignatureValid = rep.Valid && rep.Trusted
+				if rep.Manifest == nil {
+					in.SignatureValid = false
+				} else {
+					in.Verdict = domain.Verdict(rep.Manifest.Verdict)
+					in.ScopeMatches = expectDigest == "" || expectDigest == rep.Manifest.ReleaseSpecDigest
+					for _, r := range rep.Manifest.Recovery {
+						in.Recovery = append(in.Recovery, domain.RecoveryVerdict(r.Verdict))
+					}
+					subject = rep.Manifest.BundleID
+				}
+			} else {
+				if len(args) != 1 {
+					return exitf(ExitPolicy, "give a campaign id or --bundle")
+				}
+				res, done, err := g.result(cmd, args[0])
+				defer done()
+				if err != nil {
+					return err
+				}
+				in.Verdict = res.Verdict
+				in.ScopeMatches = expectDigest == "" || expectDigest == res.Digests["releaseSpec"]
+				if res.SelectedCandidate != nil {
+					for _, cr := range res.Candidates {
+						if cr.ID == *res.SelectedCandidate {
+							for _, rv := range cr.Recovery {
+								in.Recovery = append(in.Recovery, rv.Verdict)
+							}
+						}
+					}
+				}
+				subject = res.CampaignID
+			}
+			d := pol.Decide(in)
+			g.emit(map[string]any{"subject": subject, "verdict": in.Verdict, "decision": d}, func(w io.Writer) {
+				state := "BLOCK"
+				if d.Passed {
+					state = "PASS"
+				}
+				fmt.Fprintf(w, "gate %s (%s): %s — verdict %s, outcome %s\n%s\n", state, d.Mode, subject, in.Verdict, d.Outcome, d.Reason)
+			})
+			return gateExit(d)
+		},
+	}
+	c.Flags().StringVar(&mode, "policy", "strict", "strict|advisory (advisory never blocks and never reports pass)")
+	c.Flags().StringVar(&bundlePath, "bundle", "", "decide from a signed bundle instead of a campaign")
+	c.Flags().StringVar(&expectDigest, "expect-spec-digest", "", "require evidence for exactly this release spec digest")
+	c.Flags().BoolVar(&forwardOnly, "forward-only-approved", false, "an approved forward-only risk exception exists")
+	return c
+}
+
+func tokenCmd(g *globals) *cobra.Command {
+	var name string
+	var scopes []string
+	var ttl time.Duration
+	c := &cobra.Command{
+		Use:   "token create",
+		Short: "Create a project-bound service token for CI (local data dir; shown once)",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if args[0] != "create" {
+				return exitf(ExitPolicy, "usage: rolloutlab token create --project p --name ci")
+			}
+			if g.project == "" {
+				return exitf(ExitPolicy, "--project is required")
+			}
+			p, ctx, err := g.open(cmd.Context())
+			if p == nil {
+				return &ExitError{ExitInfra, err}
+			}
+			defer p.Close()
+			tok, sp, err := p.App.CreateServiceToken(ctx, g.project, name, scopes, ttl)
+			if err != nil {
+				return err
+			}
+			g.emit(map[string]any{"token": tok, "principal": sp}, func(w io.Writer) {
+				fmt.Fprintf(w, "%s\n(store it in your CI secret manager; it is not shown again)\n", tok)
+			})
+			return nil
+		},
+	}
+	c.Flags().StringVar(&name, "name", "ci", "token name")
+	c.Flags().StringSliceVar(&scopes, "scope", []string{"read", "start"}, "scopes: read,start,webhook")
+	c.Flags().DurationVar(&ttl, "ttl", 30*24*time.Hour, "lifetime")
+	return c
+}
+
+// ---------- printing ----------
+
+func printCampaign(w io.Writer, c *campaign.Campaign) {
+	fmt.Fprintf(w, "Campaign %s  project %s  release %s\n", c.ID, c.Project, c.Release)
+	fmt.Fprintf(w, "  state   %s (attempt %d, mode %s)\n  verdict %s\n", c.State, c.Attempt, c.Mode, c.Verdict)
+	if c.Summary != nil {
+		fmt.Fprintf(w, "  gate    %s exit=%d %s\n", c.Summary.Gate.Outcome, c.Summary.Gate.ExitCode, c.Summary.Gate.Reason)
+		if c.Summary.SelectedCandidate != "" {
+			fmt.Fprintf(w, "  selected candidate %s\n", c.Summary.SelectedCandidate)
+		}
+	}
+	if c.Error != nil {
+		fmt.Fprintf(w, "  error   %s: %s\n", c.Error.Code, c.Error.Message)
+	}
+	if len(c.PendingApproval) > 0 {
+		fmt.Fprintf(w, "  waiting for approval of %d resources (rolloutlab approve %s --all):\n", len(c.PendingApproval), c.ID)
+		for _, a := range c.PendingApproval {
+			fmt.Fprintf(w, "    %-34s %s\n", a.Resource, a.Digest)
+		}
+	}
+	for _, m := range c.WaitingFor {
+		fmt.Fprintf(w, "  waiting for %s %s: %s\n", m.Kind, m.Ref, m.Need)
+	}
+	if c.BundleID != "" {
+		fmt.Fprintf(w, "  bundle  %s (rolloutlab export %s)\n", c.BundleID, c.ID)
+	}
+}
+
+func printMatrix(w io.Writer, r *campaign.Result) {
+	fmt.Fprintf(w, "\nVerdict %s   negative control %s\n", r.Verdict, r.NegativeControl)
+	tw := tabwriter.NewWriter(w, 0, 2, 2, ' ', 0)
+	fmt.Fprintln(tw, "CANDIDATE\tORIGIN\tMODEL\tLAB\tRECOVERY\tACTIONS")
+	cands := append([]campaign.CandidateResult{}, r.Candidates...)
+	sort.SliceStable(cands, func(i, j int) bool {
+		if cands[i].Origin != cands[j].Origin {
+			return cands[i].Origin == "model"
+		}
+		return cands[i].Rank < cands[j].Rank
+	})
+	for _, c := range cands {
+		var rec []string
+		for _, rv := range c.Recovery {
+			rec = append(rec, fmt.Sprintf("@%d:%s", rv.AfterSteps, rv.Verdict))
+		}
+		mark := ""
+		if r.SelectedCandidate != nil && *r.SelectedCandidate == c.ID {
+			mark = " *"
+		}
+		fmt.Fprintf(tw, "%s%s\t%s\t%s\t%s\t%s\t%s\n", c.ID, mark, c.Origin, c.ModelVerdict, orDash(c.LabVerdict), orDash(strings.Join(rec, " ")), strings.Join(c.Actions, " → "))
+	}
+	tw.Flush()
+	for _, c := range r.Candidates {
+		for _, n := range c.Notes {
+			fmt.Fprintf(w, "  %s: %s\n", c.ID, n)
+		}
+	}
+	fmt.Fprintf(w, "\nCoverage: %s\n", r.Coverage.Statement)
+	for _, u := range r.Coverage.Untested {
+		fmt.Fprintf(w, "  untested: %s\n", u)
+	}
+	for _, x := range r.Coverage.Excluded {
+		fmt.Fprintf(w, "  excluded: %s %s (%s)\n", x.Kind, x.Ref, x.Need)
+	}
+	fmt.Fprintf(w, "Gate (%s): %s exit=%d\n", r.Gate.Mode, r.Gate.Outcome, r.Gate.ExitCode)
+}
+
+func orDash(s string) string {
+	if s == "" {
+		return "-"
+	}
+	return s
+}
+
+func reportCmd(g *globals) *cobra.Command {
+	return &cobra.Command{
+		Use:   "report <campaign>",
+		Short: "Render the CI review comment (Markdown) with exact digests; posting it is up to your CI job",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			res, done, err := g.result(cmd, args[0])
+			defer done()
+			if err != nil {
+				return err
+			}
+			fmt.Fprint(g.out, integrations.MarkdownReport(res))
+			return nil
+		},
+	}
+}

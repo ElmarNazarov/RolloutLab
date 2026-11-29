@@ -238,3 +238,17 @@ func (p *Planner) Plan(ctx context.Context, ir *IR, withGraph bool) (*PlanResult
 	}
 	return &res, out.Bytes(), nil
 }
+
+// Version runs `rolloutlab-planner version`.
+func (p *Planner) Version(ctx context.Context) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, p.Binary, "version")
+	cmd.Env = []string{}
+	out := &limitedBuffer{limit: 1 << 16}
+	cmd.Stdout = out
+	if err := cmd.Run(); err != nil {
+		return "", domain.Wrap(domain.CodeInternal, err, "planner version")
+	}
+	return string(bytes.TrimSpace(out.Bytes())), nil
+}

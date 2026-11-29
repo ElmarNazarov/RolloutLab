@@ -1,0 +1,240 @@
+// Package boot wires configuration into a running control plane (store, CAS, planner, lab
+// runtime, signer, service layer). It is shared by the CLI, API server, worker and MCP server.
+package boot
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/user"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/rolloutlab/rolloutlab/internal/app"
+	"github.com/rolloutlab/rolloutlab/internal/auth"
+	"github.com/rolloutlab/rolloutlab/internal/bundle"
+	"github.com/rolloutlab/rolloutlab/internal/campaign"
+	"github.com/rolloutlab/rolloutlab/internal/compiler"
+	"github.com/rolloutlab/rolloutlab/internal/domain"
+	"github.com/rolloutlab/rolloutlab/internal/lab"
+	"github.com/rolloutlab/rolloutlab/internal/storage"
+)
+
+// Version is set at build time with -ldflags "-X .../boot.Version=...".
+var Version = "0.1.0-dev"
+
+// Config is read from flags and ROLLOUTLAB_* environment variables (never from imported inputs).
+type Config struct {
+	DataDir       string   // metadata (personal mode), CAS, signing key
+	DatabaseURL   string   // team mode PostgreSQL; empty = file-backed store in DataDir
+	RegistryRoots []string // directories projects may import registries from
+	TrustedKeys   []string // extra bundle signing keys trusted for replay/gate
+	PlannerPath   string
+	NoLab         bool // model-only: never touch a container runtime
+	Worker        string
+	OIDCIssuer    string
+	OIDCClientID  string
+}
+
+// FromEnv fills unset fields from the environment.
+func (c *Config) FromEnv() {
+	if c.DataDir == "" {
+		c.DataDir = os.Getenv("ROLLOUTLAB_HOME")
+	}
+	if c.DataDir == "" {
+		if h, err := os.UserHomeDir(); err == nil {
+			c.DataDir = filepath.Join(h, ".rolloutlab")
+		} else {
+			c.DataDir = ".rolloutlab"
+		}
+	}
+	if c.DatabaseURL == "" {
+		c.DatabaseURL = os.Getenv("ROLLOUTLAB_DATABASE_URL")
+	}
+	if len(c.RegistryRoots) == 0 {
+		for _, r := range filepath.SplitList(os.Getenv("ROLLOUTLAB_REGISTRY_ROOTS")) {
+			if r != "" {
+				c.RegistryRoots = append(c.RegistryRoots, r)
+			}
+		}
+	}
+	if len(c.TrustedKeys) == 0 {
+		c.TrustedKeys = bundle.TrustedKeys(os.Getenv("ROLLOUTLAB_TRUSTED_KEYS"))
+	}
+	if c.PlannerPath == "" {
+		c.PlannerPath = os.Getenv("ROLLOUTLAB_PLANNER")
+	}
+	if os.Getenv("ROLLOUTLAB_NO_LAB") == "1" {
+		c.NoLab = true
+	}
+	if c.Worker == "" {
+		h, _ := os.Hostname()
+		c.Worker = fmt.Sprintf("%s-%d", h, os.Getpid())
+	}
+	if c.OIDCIssuer == "" {
+		c.OIDCIssuer = os.Getenv("ROLLOUTLAB_OIDC_ISSUER")
+		c.OIDCClientID = os.Getenv("ROLLOUTLAB_OIDC_CLIENT_ID")
+	}
+}
+
+// Plane is a wired control plane.
+type Plane struct {
+	Cfg    Config
+	Store  storage.Store
+	CAS    storage.CAS
+	Engine *campaign.Engine
+	App    *app.App
+	Auth   *auth.Service
+	Docker *lab.DockerRuntime // nil when unavailable
+}
+
+// Open wires everything. Lab runtime problems never fail Open: they surface as coverage gaps.
+func Open(ctx context.Context, cfg Config) (*Plane, error) {
+	cfg.FromEnv()
+	if err := os.MkdirAll(filepath.Join(cfg.DataDir, "work"), 0o700); err != nil {
+		return nil, domain.Wrap(domain.CodeInternal, err, "data dir")
+	}
+	var st storage.Store
+	var err error
+	if cfg.DatabaseURL != "" {
+		if err := storage.Migrate(ctx, cfg.DatabaseURL); err != nil {
+			return nil, domain.Wrap(domain.CodeInternal, err, "metadata migration")
+		}
+		st, err = storage.NewPGStore(ctx, cfg.DatabaseURL)
+	} else {
+		st, err = storage.NewMemStore(filepath.Join(cfg.DataDir, "state.json"))
+	}
+	if err != nil {
+		return nil, err
+	}
+	cas, err := storage.NewFSCAS(filepath.Join(cfg.DataDir, "cas"))
+	if err != nil {
+		return nil, err
+	}
+	signer, err := bundle.LoadOrCreateSigner(filepath.Join(cfg.DataDir, "signing.key"))
+	if err != nil {
+		return nil, err
+	}
+	bin := cfg.PlannerPath
+	if bin == "" {
+		bin, _ = compiler.FindPlanner()
+	}
+	p := &Plane{Cfg: cfg, Store: st, CAS: cas}
+	p.Auth = &auth.Service{Store: st}
+	if cfg.OIDCIssuer != "" {
+		v, err := auth.NewOIDC(ctx, cfg.OIDCIssuer, cfg.OIDCClientID)
+		if err != nil {
+			return nil, domain.Wrap(domain.CodeInternal, err, "OIDC discovery")
+		}
+		p.Auth.OIDC = v
+	}
+	if !cfg.NoLab {
+		if rt, err := lab.NewDockerRuntime(); err == nil {
+			pctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+			if rt.C.Ping(pctx) == nil {
+				p.Docker = rt
+			}
+			cancel()
+		}
+	}
+	p.Engine = &campaign.Engine{Store: st, CAS: cas, Planner: &compiler.Planner{Binary: bin, Timeout: 5 * time.Minute}, Signer: signer,
+		Worker: cfg.Worker, LeaseTTL: time.Minute, WorkDir: filepath.Join(cfg.DataDir, "work"), Version: Version}
+	p.Engine.Runtime = p.labRuntime
+	p.App = &app.App{Auth: p.Auth, Engine: p.Engine, Store: st, RegistryRoots: cfg.RegistryRoots, TrustedKeys: cfg.TrustedKeys,
+		Version: Version, LabAvailable: func() bool { _, err := p.labRuntime(); return err == nil }}
+	p.App.ImageID = func(ctx context.Context, name string) (string, bool) {
+		if p.Docker == nil {
+			return "", false
+		}
+		ii, err := p.Docker.C.ImageInspect(ctx, name)
+		if err != nil {
+			return "", false
+		}
+		return ii.ID, true
+	}
+	if bin == "" {
+		return p, domain.E(domain.CodeInternal, "rolloutlab-planner binary not found (set ROLLOUTLAB_PLANNER or install it next to rolloutlab)")
+	}
+	return p, nil
+}
+
+// ErrLabOutsideContainer explains why a host-run worker cannot drive a lab: lab networks are
+// internal (no published ports), so traffic and oracle queries must come from a container
+// attached to the lab network.
+var ErrLabOutsideContainer = errors.New("the lab worker must run inside a container attached to the lab network; use the compose profile (deploy/compose) or `scripts/rolloutlab-docker.sh`")
+
+func (p *Plane) labRuntime() (lab.Runtime, error) {
+	if p.Cfg.NoLab {
+		return nil, errors.New("lab disabled (--no-lab)")
+	}
+	if p.Docker == nil {
+		return nil, errors.New("no reachable container runtime (DOCKER_HOST)")
+	}
+	if p.Docker.Self == "" {
+		return nil, ErrLabOutsideContainer
+	}
+	return p.Docker, nil
+}
+
+// LabStatus reports lab readiness for doctor/capabilities.
+func (p *Plane) LabStatus() (bool, string) {
+	if _, err := p.labRuntime(); err != nil {
+		return false, err.Error()
+	}
+	return true, "docker runtime reachable; worker attached as " + p.Docker.Self
+}
+
+func (p *Plane) Close() error { return p.Store.Close() }
+
+// LocalPrincipal is the OS user acting through the local CLI (personal mode, trusted machine).
+func LocalPrincipal() *auth.Principal {
+	name := "local"
+	if u, err := user.Current(); err == nil && u.Username != "" {
+		name = u.Username
+		if i := strings.LastIndexAny(name, `\/`); i >= 0 {
+			name = name[i+1:]
+		}
+	}
+	return &auth.Principal{ID: "local:" + name, Kind: "user", Subject: "local:" + name, Name: name, Bootstrap: true}
+}
+
+// EnsureLocalProject registers the project of a registry for the local user (owner), allowing
+// the registry's directory as an import root. Only used by the local CLI.
+func (p *Plane) EnsureLocalProject(ctx context.Context, id, dir string) error {
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return err
+	}
+	pr := LocalPrincipal()
+	p.App.RegistryRoots = append(p.App.RegistryRoots, abs)
+	ctx = auth.WithPrincipal(ctx, pr)
+	if cur, err := p.App.GetProject(ctx, id); err == nil {
+		if filepath.Clean(cur.RegistryPath) == abs {
+			return nil
+		}
+		return domain.E(domain.CodeConflict, "project %s is registered from %s, not %s", id, cur.RegistryPath, abs)
+	}
+	if _, err := p.App.CreateProject(ctx, id, id, abs); err != nil && domain.CodeOf(err) != domain.CodeConflict {
+		return err
+	}
+	return nil
+}
+
+// BootstrapToken creates the first admin token for a fresh server and stores it 0600 in the
+// data dir. It is created once; later starts reuse the existing principals.
+func (p *Plane) BootstrapToken(ctx context.Context, subject string) (string, bool, error) {
+	path := filepath.Join(p.Cfg.DataDir, "bootstrap-token")
+	if b, err := os.ReadFile(path); err == nil {
+		return strings.TrimSpace(string(b)), false, nil
+	}
+	tok, _, err := p.Auth.CreatePrincipal(ctx, auth.Principal{Kind: "user", Subject: subject, Name: subject, Bootstrap: true}, 365*24*time.Hour)
+	if err != nil {
+		return "", false, err
+	}
+	if err := os.WriteFile(path, []byte(tok+"\n"), 0o600); err != nil {
+		return "", false, err
+	}
+	return tok, true, nil
+}
