@@ -23,6 +23,7 @@ import (
 	"github.com/rolloutlab/rolloutlab/internal/bundle"
 	"github.com/rolloutlab/rolloutlab/internal/campaign"
 	"github.com/rolloutlab/rolloutlab/internal/domain"
+	"github.com/rolloutlab/rolloutlab/internal/integrations"
 )
 
 //go:embed openapi.yaml
@@ -144,6 +145,7 @@ func (s *Server) Handler() http.Handler {
 			r.Put("/members/{subject}", s.setMember)
 			r.Delete("/members/{subject}", s.removeMember)
 			r.Post("/tokens", s.createToken)
+			r.Post("/integrations", s.createIntegration)
 			r.Get("/audit", s.audit)
 			r.Get("/releases", s.listReleases)
 			r.Post("/releases", s.createRelease)
@@ -708,4 +710,19 @@ func (s *Server) replayStored(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 201, c)
+}
+
+func (s *Server) createIntegration(w http.ResponseWriter, r *http.Request) {
+	var in integrations.Integration
+	if err := decode(r, &in); err != nil {
+		s.problem(w, r, err)
+		return
+	}
+	in.Project = pid(r)
+	out, err := integrations.Register(r.Context(), s.App, in)
+	if err != nil {
+		s.problem(w, r, err)
+		return
+	}
+	writeJSON(w, 201, map[string]any{"integration": out, "webhookPath": "/v1/webhooks/" + out.Project + "/" + out.ID})
 }

@@ -209,6 +209,32 @@ paths:
                     - webhook
                 ttlSeconds:
                   type: integer
+  /projects/{project}/integrations:
+    post:
+      summary: Register a signed GitHub/GitLab webhook integration (secret referenced by env name, never stored)
+      tags:
+      - integrations
+      x-rolloutlab-effect: write
+      parameters:
+      - $ref: '#/components/parameters/project'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [provider, secretEnv, spec, repo]
+              properties:
+                provider: {enum: [github, gitlab]}
+                secretEnv: {type: string, pattern: '^ROLLOUTLAB_WEBHOOK_SECRET_[A-Z0-9_]{1,64}$'}
+                spec: {type: string}
+                mode: {enum: [full, model]}
+                repo: {type: string}
+      responses:
+        '201':
+          description: created
+        default:
+          $ref: '#/components/responses/Problem'
   /projects/{project}/audit:
     get:
       summary: Audit events
@@ -761,13 +787,18 @@ paths:
           description: campaign
         default:
           $ref: '#/components/responses/Problem'
-  /webhooks/{integration}:
+  /webhooks/{project}/{integration}:
     post:
       summary: Signed webhook receiver (GitHub/GitLab); HMAC verified, deduplicated
       tags:
       - integrations
       security: []
       parameters:
+      - name: project
+        in: path
+        required: true
+        schema:
+          type: string
       - name: integration
         in: path
         required: true
