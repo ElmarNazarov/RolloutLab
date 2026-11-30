@@ -24,7 +24,7 @@ func sign(secret, body string) string {
 	return "sha256=" + hex.EncodeToString(m.Sum(nil))
 }
 
-// RL-FR-31, RL-T-29: HMAC verification, delivery dedup, repo binding; no approval capability.
+// RL-FR-28, RL-T-25: HMAC verification, delivery dedup, repo binding; no approval capability.
 func TestWebhook(t *testing.T) {
 	st, _ := storage.NewMemStore("")
 	a := &app.App{Auth: &auth.Service{Store: st}, Store: st, Engine: &campaign.Engine{Store: st}}

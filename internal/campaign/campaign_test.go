@@ -56,7 +56,7 @@ func approveAll(t *testing.T, e *Engine, c *Campaign) *Campaign {
 	return c
 }
 
-// RL-FR-17..21, RL-T-17: approvals gate the queue; idempotent creation; model-only campaigns
+// RL-FR-25, RL-FR-27, RL-NFR-09, RL-T-09, RL-T-24: approvals gate the queue; idempotent creation; model-only campaigns
 // never claim a lab pass; result and signed bundle are produced.
 func TestModelOnlyCampaign(t *testing.T) {
 	e := engine(t)

@@ -25,7 +25,7 @@ func run(t *testing.T, data string, args ...string) (int, string) {
 	return code, out.String()
 }
 
-// RL-FR-30, RL-T-28: documented exit codes; MODEL_ONLY never passes the strict gate.
+// RL-FR-29, RL-T-25, RL-T-26: documented exit codes; MODEL_ONLY never passes the strict gate.
 func TestCLIModelOnlyFlow(t *testing.T) {
 	if _, err := compiler.FindPlanner(); err != nil {
 		t.Skip("planner binary not built")
