@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-// RL-FR-33, RL-T-31: CR → campaign with idempotency by UID, digest binding, status mirroring;
+// RL-FR-35, RL-T-29: CR → campaign with idempotency by UID, digest binding, status mirroring;
 // only the namespaced rehearsalruns resource is touched.
 func TestReconcile(t *testing.T) {
 	var mu sync.Mutex

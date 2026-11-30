@@ -28,7 +28,7 @@ func TestParseURI(t *testing.T) {
 	}
 }
 
-// RL-FR-32, RL-T-30: tools are scoped, bounded, return handles and cannot approve.
+// RL-FR-30, RL-T-01, RL-T-26: tools are scoped, bounded, return handles and cannot approve.
 func TestMCPTools(t *testing.T) {
 	bin, err := compiler.FindPlanner()
 	if err != nil {

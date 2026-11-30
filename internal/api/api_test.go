@@ -90,7 +90,7 @@ func expect(t *testing.T, resp *http.Response, m map[string]any, code int) {
 	}
 }
 
-// RL-FR-28, RL-T-25..27: problem+json, authz per entity, idempotency, approvals, SSE, bundles.
+// RL-FR-01, RL-FR-29, RL-T-01, RL-T-26: problem+json, authz per entity, idempotency, approvals, SSE, bundles.
 func TestAPIFlow(t *testing.T) {
 	e := setup(t)
 	resp, m := e.do(t, "", "GET", "/v1/projects", nil)
