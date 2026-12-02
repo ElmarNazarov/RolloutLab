@@ -31,6 +31,4 @@ test-results/
 *.pem
 *.key
 !**/testdata/**/*.pem
-.next/
-*.tsbuildinfo
 dist/
