@@ -1,0 +1,72 @@
+# RolloutLab local reference install (personal profile, trusted local material only).
+#
+#   docker compose -f deploy/compose/compose.yaml up -d --build
+#   docker compose -f deploy/compose/compose.yaml exec rolloutlab rolloutlab doctor
+#
+# The worker drives the local Docker engine to create *internal* lab networks (no egress, no
+# published ports) and attaches itself to them. Mounting the Docker socket is root-equivalent:
+# use this profile only on your own workstation with your own repositories. Team profiles use
+# dedicated, isolated lab runners instead (docs/guides/deployment.md).
+name: rolloutlab
+
+services:
+  metadata:
+    image: postgres:17.6-bookworm
+    environment:
+      POSTGRES_DB: rolloutlab
+      POSTGRES_USER: rolloutlab
+      POSTGRES_PASSWORD_FILE: /run/secrets/metadata_password
+    secrets: [metadata_password]
+    volumes: [metadata:/var/lib/postgresql/data]
+    networks: [control]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U rolloutlab -d rolloutlab"]
+      interval: 5s
+      retries: 20
+
+  rolloutlab:
+    build: {context: ../.., dockerfile: deploy/docker/Dockerfile}
+    image: rolloutlab/rolloutlab:dev
+    command: ["serve", "--listen", "0.0.0.0:8480", "--plaintext-behind-proxy", "--worker"]
+    environment:
+      ROLLOUTLAB_DATABASE_URL_FILE: /run/secrets/metadata_dsn
+      ROLLOUTLAB_REGISTRY_ROOTS: /registries:/opt/rolloutlab/examples
+    secrets: [metadata_dsn]
+    group_add: ["${DOCKER_GID:-0}"]
+    volumes:
+      - state:/var/lib/rolloutlab
+      - ./registries:/registries
+      - /var/run/docker.sock:/var/run/docker.sock
+    ports: ["127.0.0.1:8480:8480"]
+    networks: [control]
+    depends_on: {metadata: {condition: service_healthy}}
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+
+  web:
+    build: {context: ../../apps/web}
+    image: rolloutlab/web:dev
+    environment:
+      ROLLOUTLAB_API_URL: http://rolloutlab:8480
+    ports: ["127.0.0.1:3000:3000"]
+    networks: [control]
+    depends_on: [rolloutlab]
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+
+networks:
+  control: {}
+
+volumes:
+  metadata: {}
+  state: {}
+
+secrets:
+  metadata_password:
+    file: ./secrets/metadata_password
+  metadata_dsn:
+    file: ./secrets/metadata_dsn

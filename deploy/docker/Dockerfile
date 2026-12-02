@@ -1,0 +1,32 @@
+# RolloutLab control plane image: single `rolloutlab` binary (API, worker, MCP, CLI) + planner.
+# Build: docker build -f deploy/docker/Dockerfile -t rolloutlab/rolloutlab:dev .
+FROM rust:1.100.1-bookworm AS planner
+WORKDIR /src
+COPY Cargo.toml Cargo.lock ./
+COPY crates ./crates
+RUN cargo build --release --locked -p rolloutlab-planner
+
+FROM golang:1.27.5-bookworm AS control
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY cmd ./cmd
+COPY internal ./internal
+COPY schemas ./schemas
+COPY examples ./examples
+ARG VERSION=0.1.0-dev
+RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X github.com/rolloutlab/rolloutlab/internal/boot.Version=${VERSION}" -o /out/rolloutlab ./cmd/rolloutlab \
+ && CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o /out/rolloutlab-operator ./cmd/operator
+
+FROM debian:bookworm-slim
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates && rm -rf /var/lib/apt/lists/* \
+ && useradd --system --uid 10001 --home /var/lib/rolloutlab rolloutlab && mkdir -p /var/lib/rolloutlab && chown rolloutlab /var/lib/rolloutlab
+COPY --from=planner /src/target/release/rolloutlab-planner /usr/local/bin/rolloutlab-planner
+COPY --from=control /out/rolloutlab /out/rolloutlab-operator /usr/local/bin/
+COPY examples /opt/rolloutlab/examples
+ENV ROLLOUTLAB_HOME=/var/lib/rolloutlab ROLLOUTLAB_PLANNER=/usr/local/bin/rolloutlab-planner
+USER 10001
+VOLUME /var/lib/rolloutlab
+EXPOSE 8480
+ENTRYPOINT ["/usr/local/bin/rolloutlab"]
+CMD ["serve", "--listen", "0.0.0.0:8480", "--plaintext-behind-proxy"]

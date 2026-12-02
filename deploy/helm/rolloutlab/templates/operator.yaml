@@ -1,0 +1,47 @@
+{{- if .Values.operator.enabled }}
+# Namespaced, minimal rights: read RehearsalRuns and patch their status. No cluster-admin, no
+# workloads, no secrets other than its own mounted token.
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: rolloutlab-operator}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: rolloutlab-operator}
+rules:
+  - apiGroups: [rolloutlab.io]
+    resources: [rehearsalruns]
+    verbs: [get, list, watch]
+  - apiGroups: [rolloutlab.io]
+    resources: [rehearsalruns/status]
+    verbs: [get, patch, update]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: rolloutlab-operator}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: rolloutlab-operator}
+subjects: [{kind: ServiceAccount, name: rolloutlab-operator, namespace: {{ .Release.Namespace }}}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: rolloutlab-operator
+  labels: {{- include "rl.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app.kubernetes.io/name: rolloutlab-operator}}
+  template:
+    metadata: {labels: {app.kubernetes.io/name: rolloutlab-operator, app.kubernetes.io/part-of: rolloutlab}}
+    spec:
+      serviceAccountName: rolloutlab-operator
+      containers:
+        - name: operator
+          image: {{ include "rl.image" . }}
+          command: ["/usr/local/bin/rolloutlab-operator"]
+          env:
+            - {name: ROLLOUTLAB_SERVER, value: {{ .Values.operator.serverURL | quote }}}
+            - {name: ROLLOUTLAB_TOKEN_FILE, value: /secrets/token/token}
+          securityContext: {{- include "rl.securityContext" . | nindent 12 }}
+          volumeMounts: [{name: token, mountPath: /secrets/token, readOnly: true}]
+      volumes: [{name: token, secret: {secretName: {{ .Values.operator.tokenSecret }}}}]
+{{- end }}

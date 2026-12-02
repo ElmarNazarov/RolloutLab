@@ -53,6 +53,14 @@ func (c *Config) FromEnv() {
 	if c.DatabaseURL == "" {
 		c.DatabaseURL = os.Getenv("ROLLOUTLAB_DATABASE_URL")
 	}
+	if c.DatabaseURL == "" {
+		// Secret-manager style: the DSN is read from a mounted file, not an environment dump.
+		if f := os.Getenv("ROLLOUTLAB_DATABASE_URL_FILE"); f != "" {
+			if b, err := os.ReadFile(f); err == nil {
+				c.DatabaseURL = strings.TrimSpace(string(b))
+			}
+		}
+	}
 	if len(c.RegistryRoots) == 0 {
 		for _, r := range filepath.SplitList(os.Getenv("ROLLOUTLAB_REGISTRY_ROOTS")) {
 			if r != "" {
