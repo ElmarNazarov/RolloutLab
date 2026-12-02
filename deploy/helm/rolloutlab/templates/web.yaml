@@ -1,0 +1,34 @@
+{{- if .Values.web.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: rolloutlab-web
+  labels: {{- include "rl.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app.kubernetes.io/name: rolloutlab-web}}
+  template:
+    metadata: {labels: {app.kubernetes.io/name: rolloutlab-web, app.kubernetes.io/part-of: rolloutlab}}
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: web
+          image: {{ .Values.web.image.repository }}:{{ .Values.web.image.tag }}
+          env: [{name: ROLLOUTLAB_API_URL, value: "http://rolloutlab-api:8480"}]
+          ports: [{name: http, containerPort: 3000}]
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts: [{name: tmp, mountPath: /tmp}]
+      volumes: [{name: tmp, emptyDir: {}}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: rolloutlab-web}
+spec:
+  selector: {app.kubernetes.io/name: rolloutlab-web}
+  ports: [{name: http, port: 3000, targetPort: http}]
+{{- end }}

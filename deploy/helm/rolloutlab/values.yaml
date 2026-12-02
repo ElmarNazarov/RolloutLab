@@ -1,0 +1,31 @@
+image:
+  repository: rolloutlab/rolloutlab
+  tag: dev            # pin a digest in production: tag@sha256:...
+  pullPolicy: IfNotPresent
+web:
+  enabled: true
+  image: {repository: rolloutlab/web, tag: dev}
+api:
+  replicas: 1   # >1 needs a ReadWriteMany volume (persistence.accessMode) for the shared CAS
+  # Existing Secret with key DATABASE_URL (team profile uses PostgreSQL metadata).
+  databaseSecret: rolloutlab-metadata
+  oidc: {issuer: "", clientId: ""}
+  registryRoots: /registries
+  tls: {secretName: ""}   # terminate TLS here or at the ingress; plaintext only behind a TLS proxy
+worker:
+  # Cluster workers run model-only unless a dedicated, isolated lab runner is configured.
+  # Labs never run on control-plane nodes and never with cluster credentials.
+  replicas: 1
+  labMode: model-only   # model-only | dedicated-runner
+  nodeSelector: {}
+  tolerations: []
+operator:
+  enabled: false
+  serverURL: http://rolloutlab-api:8480
+  tokenSecret: rolloutlab-operator-token   # key: token (project service token with read,start scopes)
+resources:
+  api: {requests: {cpu: 200m, memory: 256Mi}, limits: {cpu: "2", memory: 1Gi}}
+  worker: {requests: {cpu: 500m, memory: 512Mi}, limits: {cpu: "4", memory: 4Gi}}
+persistence:
+  size: 20Gi   # CAS + signing key, shared by API and workers
+  accessMode: ReadWriteOnce   # ReadWriteMany for multiple API/worker pods on different nodes

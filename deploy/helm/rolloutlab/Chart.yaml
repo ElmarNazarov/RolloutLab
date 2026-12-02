@@ -1,0 +1,6 @@
+apiVersion: v2
+name: rolloutlab
+description: RolloutLab control plane (API, workers, web, optional RehearsalRun operator). Lab-only; no production apply.
+type: application
+version: 0.1.0
+appVersion: 0.1.0

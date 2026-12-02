@@ -1,0 +1,11 @@
+# Local cluster for the RolloutLab Kubernetes profile. Only contexts named kind-rolloutlab(-*)
+# are accepted as lab contexts by the control plane.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: rolloutlab
+nodes:
+  - role: control-plane
+    image: kindest/node:v1.34.0
+  - role: worker
+    image: kindest/node:v1.34.0
+    labels: {rolloutlab.io/lab: "true"}

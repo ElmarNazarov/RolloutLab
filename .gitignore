@@ -32,3 +32,7 @@ test-results/
 *.key
 !**/testdata/**/*.pem
 dist/
+deploy/compose/secrets/*
+!deploy/compose/secrets/README.md
+deploy/compose/registries/*
+!deploy/compose/registries/.gitkeep
