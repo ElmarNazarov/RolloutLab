@@ -1,0 +1,25 @@
+# Reference third-party-style plugin (RL-FR-33): Liquibase "formatted SQL" changelogs.
+# Pure data: changeset/comment directives are dropped, --rollback lines become the reverse
+# migration, runInTransaction:false marks the step non-transactional. Nothing is executed here.
+apiVersion: rolloutlab.io/plugin/v1
+kind: Plugin
+name: liquibase-formatted-sql
+version: 1.0.0
+license: Apache-2.0
+publisher: Example Extensions (fictional)
+description: Liquibase formatted-SQL changelogs as RolloutLab migration recipes (kind liquibase).
+compatibility: {rolloutlab: "0.1", contract: migration-adapter/v1}
+capabilities: [migration-adapter]
+migrationAdapters:
+  - kind: liquibase
+    dialect: postgres
+    header: "--liquibase formatted sql"
+    dropLines:
+      - '^--\s*changeset\s+\S+'
+      - '^--\s*comment:'
+      - '^--\s*preconditions\s'
+      - '^--\s*precondition-'
+    rollbackPrefix: "--rollback "
+    nonTransactionalMarker: "runInTransaction:false"
+    placeholders: {schema: public}
+    maxBytes: 262144

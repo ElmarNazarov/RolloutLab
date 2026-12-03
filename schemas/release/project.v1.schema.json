@@ -262,13 +262,9 @@
             "$ref": "#/$defs/id"
           },
           "kind": {
-            "enum": [
-              "sql",
-              "backfill",
-              "alembic",
-              "flyway",
-              "liquibase"
-            ]
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{1,31}$",
+            "description": "sql and backfill are built in; any other kind is statically unknown unless an activated plugin adapter handles it (RL-FR-33)."
           },
           "file": {
             "$ref": "#/$defs/relpath"
@@ -362,6 +358,34 @@
       "maxItems": 64,
       "items": {
         "$ref": "#/$defs/relpath"
+      }
+    },
+    "plugins": {
+      "type": "array",
+      "maxItems": 16,
+      "description": "Administrator-installed plugins activated for this project, pinned by digest.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "version",
+          "digest"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{1,63}$"
+          },
+          "version": {
+            "type": "string",
+            "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+          },
+          "digest": {
+            "type": "string",
+            "pattern": "^sha256:[0-9a-f]{64}$"
+          }
+        }
       }
     }
   },

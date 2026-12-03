@@ -159,8 +159,12 @@ var (
 	reDML         = regexp.MustCompile(`^(update|insert into|delete from) ` + ident)
 )
 
+// rePublic strips the default-schema qualifier ("public.orders" is "orders"). Any other schema
+// stays qualified, does not match the DDL patterns and is reported as unparsed (UNKNOWN).
+var rePublic = regexp.MustCompile(`(^| )"?public"?\.`)
+
 func normalize(stmt string) string {
-	return strings.TrimSpace(ws.ReplaceAllString(strings.ToLower(stmt), " "))
+	return rePublic.ReplaceAllString(strings.TrimSpace(ws.ReplaceAllString(strings.ToLower(stmt), " ")), "$1")
 }
 
 // splitTopLevel splits a column list on commas outside parentheses.

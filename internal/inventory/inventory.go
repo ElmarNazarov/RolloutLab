@@ -314,8 +314,25 @@ func Build(reg *releases.Registry, spec releases.ReleaseSpec, opt Options) (*Inv
 			me.Source = "recipe:" + rc.ID
 			me.Transactional = false
 		default:
+			if ad, ok := reg.Adapted[rc.ID]; ok {
+				// Activated plugin adapter (RL-FR-33): its SQL view is analyzed by the same trusted parser.
+				eff := ApplyDDL(schema, ad.SQL)
+				me.Adds, me.Removes, me.Unparsed = eff.Adds, eff.Removes, eff.Unparsed
+				me.Source = rc.File + " via " + ad.Plugin
+				me.Transactional = me.Transactional && eff.Transactional && !ad.NonTransactional
+				me.Reversible = me.Reversible || ad.Rollback != ""
+				for _, u := range eff.Unparsed {
+					unknown("migration:"+m.ID, "unparsed statement: "+u)
+				}
+				for _, a := range eff.Adds {
+					if strings.HasPrefix(a, "notnull:") {
+						notnulls[a] = true
+					}
+				}
+				break
+			}
 			// Command adapters (alembic/flyway/liquibase) have no static DDL view.
-			unknown("migration:"+m.ID, rc.Kind+" adapter: structural effect not statically known; supply an approved db contract")
+			unknown("migration:"+m.ID, rc.Kind+" adapter: structural effect not statically known; activate a plugin adapter or supply an approved db contract")
 			me.Source = "recipe:" + rc.ID
 		}
 		for tn, t := range schema.Tables {

@@ -22,4 +22,5 @@ const (
 	Result      = "result/campaign-result.v1.schema.json"
 	Bundle      = "bundle/manifest.v1.schema.json"
 	Fixture     = "fixture/fixture-profile.v1.schema.json"
+	Plugin      = "plugin/plugin.v1.schema.json"
 )

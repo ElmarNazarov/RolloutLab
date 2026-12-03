@@ -9,6 +9,17 @@ import (
 	"github.com/rolloutlab/rolloutlab/internal/releases"
 )
 
+func TestDDLEffectsSchemaQualified(t *testing.T) {
+	sc := &Schema{Tables: map[string]*Table{"orders": {Name: "orders", Columns: map[string]*Column{"status": {Name: "status"}}}}}
+	eff := ApplyDDL(sc, "ALTER TABLE public.orders ADD COLUMN shipping_status text;\nALTER TABLE billing.orders ADD COLUMN x int;")
+	if len(eff.Adds) == 0 || eff.Adds[0] != "col:orders.shipping_status" {
+		t.Fatalf("public-qualified table not understood: %+v", eff)
+	}
+	if len(eff.Unparsed) != 1 {
+		t.Fatalf("non-default schema must stay unparsed (UNKNOWN): %+v", eff.Unparsed)
+	}
+}
+
 func TestDDLEffects(t *testing.T) {
 	s := NewSchema()
 	ApplyDDL(s, "CREATE TABLE orders (id bigserial PRIMARY KEY, sku text NOT NULL, status text);")
