@@ -1,0 +1,2 @@
+ALTER TABLE orders DROP COLUMN status;
+ALTER TABLE orders ALTER COLUMN shipping_status SET NOT NULL;

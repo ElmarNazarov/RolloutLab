@@ -415,19 +415,38 @@ func (s *session) migrate(ctx context.Context, id string, failAfter int) error {
 		}
 		return nil
 	}
+	if ad, ok := s.env.Registry.Adapted[r.ID]; ok {
+		sql := ad.SQL
+		if !ad.NonTransactional && (r.Transactional == nil || *r.Transactional) {
+			sql = "BEGIN;\n" + sql + "\nCOMMIT;"
+		}
+		if err := s.db.Exec(ctx, sql); err != nil {
+			return &stepFailure{fmt.Sprintf("migration %s (%s) failed: %v", id, ad.Plugin, err)}
+		}
+		return nil
+	}
 	return domain.E(domain.CodeUnsupported, "recipe kind %s", r.Kind)
 }
 
 func (s *session) reverse(ctx context.Context, id string) (bool, error) {
 	r, err := s.recipe(id)
-	if err != nil || r.Reversible == "" {
-		return false, err
-	}
-	f, err := s.env.Registry.ReadFile(r.Reversible)
 	if err != nil {
 		return false, err
 	}
-	if err := s.db.Exec(ctx, "BEGIN;\n"+string(f.Data)+"\nCOMMIT;"); err != nil {
+	var down string
+	switch ad, ok := s.env.Registry.Adapted[r.ID]; {
+	case r.Reversible != "":
+		f, err := s.env.Registry.ReadFile(r.Reversible)
+		if err != nil {
+			return false, err
+		}
+		down = string(f.Data)
+	case ok && ad.Rollback != "":
+		down = ad.Rollback
+	default:
+		return false, nil
+	}
+	if err := s.db.Exec(ctx, "BEGIN;\n"+down+"\nCOMMIT;"); err != nil {
 		return true, &stepFailure{fmt.Sprintf("reverse %s failed: %v", id, err)}
 	}
 	return true, nil

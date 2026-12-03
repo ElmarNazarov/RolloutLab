@@ -1,0 +1,58 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rolloutlab.io/schemas/plugin/plugin.v1.schema.json",
+  "title": "RolloutLab plugin manifest v1 (plugin.yaml)",
+  "description": "Declarative extension (RL-FR-33). Plugins carry data, never code: a migration adapter maps a tool-specific migration file to plain SQL that the trusted engine analyzes and executes. Installation is an explicit administrator action; activation is a per-project digest pin.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["apiVersion", "kind", "name", "version", "license", "capabilities", "compatibility"],
+  "properties": {
+    "apiVersion": {"const": "rolloutlab.io/plugin/v1"},
+    "kind": {"const": "Plugin"},
+    "name": {"type": "string", "pattern": "^[a-z][a-z0-9-]{1,63}$"},
+    "version": {"type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"},
+    "license": {"enum": ["Apache-2.0", "MIT", "BSD-2-Clause", "BSD-3-Clause", "MPL-2.0", "ISC"]},
+    "publisher": {"type": "string", "maxLength": 128},
+    "description": {"type": "string", "maxLength": 1024},
+    "compatibility": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["rolloutlab", "contract"],
+      "properties": {
+        "rolloutlab": {"type": "string", "pattern": "^[0-9]+\\.[0-9]+$", "description": "major.minor of RolloutLab the plugin was certified against"},
+        "contract": {"const": "migration-adapter/v1"}
+      }
+    },
+    "capabilities": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {"enum": ["migration-adapter"]}
+    },
+    "migrationAdapters": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 4,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["kind", "dialect"],
+        "properties": {
+          "kind": {"type": "string", "pattern": "^[a-z][a-z0-9-]{1,31}$", "not": {"enum": ["sql", "backfill"]}},
+          "dialect": {"const": "postgres"},
+          "header": {"type": "string", "maxLength": 128},
+          "dropLines": {"type": "array", "maxItems": 16, "items": {"type": "string", "maxLength": 256}},
+          "rollbackPrefix": {"type": "string", "maxLength": 64},
+          "nonTransactionalMarker": {"type": "string", "maxLength": 64},
+          "placeholders": {
+            "type": "object",
+            "maxProperties": 32,
+            "propertyNames": {"pattern": "^[A-Za-z_][A-Za-z0-9_.]{0,63}$"},
+            "additionalProperties": {"type": "string", "pattern": "^[A-Za-z0-9_.-]{0,128}$"}
+          },
+          "maxBytes": {"type": "integer", "minimum": 1024, "maximum": 1048576}
+        }
+      }
+    }
+  }
+}

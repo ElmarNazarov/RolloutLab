@@ -189,6 +189,10 @@ func Resolve(spec ReleaseSpec, reg *Registry) (*Resolved, []MissingInput, error)
 				d, _ = domain.Digest([]string{d, reg.Files[f].Digest})
 			}
 		}
+		if ad, ok := reg.Adapted[rc.ID]; ok {
+			// The recipe's meaning depends on the adapter: approval binds to the plugin digest too.
+			d, _ = domain.Digest([]string{d, ad.PluginDigest})
+		}
 		in.Recipes[rc.ID] = d
 		apv = append(apv, Approvable{Resource: "recipe:" + rc.ID, Class: "recipes", Digest: d})
 	}

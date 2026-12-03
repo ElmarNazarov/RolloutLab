@@ -102,3 +102,23 @@ func TestWarehouseNegativeNulls(t *testing.T) {
 	}
 	t.Logf("failure at %d (%s): %s", cp.AfterSteps, cp.Phase, r.Detail)
 }
+
+// RL-FR-33: a migration recipe served by an activated plugin adapter runs in the lab exactly like
+// an approved SQL recipe, and its --rollback lines become a tested reverse migration.
+func TestPluginAdaptedMigrationRuns(t *testing.T) {
+	env := warehouseEnv(t, "release.yaml")
+	rc := env.Registry.Recipes["migration-01"]
+	rc.Kind, rc.File = "liquibase", "db/changelog/001-expand.sql"
+	env.Registry.Recipes["migration-01"] = rc
+	env.Registry.Adapted["migration-01"] = releases.AdapterOutput{
+		SQL:      "ALTER TABLE public.orders ADD COLUMN shipping_status text;\nALTER TABLE orders ALTER COLUMN status SET DEFAULT 'new';\n",
+		Rollback: "ALTER TABLE orders DROP COLUMN shipping_status;\n",
+		Plugin:   "liquibase-formatted-sql@1.0.0",
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	defer cancel()
+	tr := env.Run(ctx, best, RunOptions{LabID: labID("t-plg-")})
+	if st := tr.Status(); st != oracle.Pass {
+		t.Fatalf("plugin-adapted plan: %s infra=%s failure=%s", st, tr.InfraError, tr.Failure)
+	}
+}

@@ -29,6 +29,7 @@ import (
 	"github.com/rolloutlab/rolloutlab/internal/domain"
 	"github.com/rolloutlab/rolloutlab/internal/integrations"
 	"github.com/rolloutlab/rolloutlab/internal/inventory"
+	"github.com/rolloutlab/rolloutlab/internal/plugins"
 	"github.com/rolloutlab/rolloutlab/internal/policy"
 	"github.com/rolloutlab/rolloutlab/internal/releases"
 	"github.com/rolloutlab/rolloutlab/internal/storage"
@@ -117,6 +118,11 @@ func NewRoot(out io.Writer) *cobra.Command {
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		Version:       boot.Version,
+		PersistentPreRun: func(*cobra.Command, []string) {
+			cfg := boot.Config{DataDir: g.dataDir}
+			cfg.FromEnv()
+			releases.SetPluginResolver(plugins.Open(cfg.DataDir))
+		},
 	}
 	pf := root.PersistentFlags()
 	pf.StringVarP(&g.output, "output", "o", "text", "output format: text|json")
@@ -126,7 +132,7 @@ func NewRoot(out io.Writer) *cobra.Command {
 	pf.StringVar(&g.token, "token", "", "API token for remote mode (default $ROLLOUTLAB_TOKEN)")
 	pf.BoolVar(&g.noLab, "no-lab", false, "never use a container runtime (model-only)")
 	root.AddCommand(initCmd(g), doctorCmd(g), releaseCmd(g), planCmd(g), rehearseCmd(g), approveCmd(g), statusCmd(g), matrixCmd(g),
-		recoverCheckCmd(g), cancelCmd(g), exportCmd(g), inspectCmd(g), replayCmd(g), gateCmd(g), serveCmd(g), workerCmd(g), mcpCmd(g), tokenCmd(g), reportCmd(g))
+		recoverCheckCmd(g), cancelCmd(g), exportCmd(g), inspectCmd(g), replayCmd(g), gateCmd(g), serveCmd(g), workerCmd(g), mcpCmd(g), tokenCmd(g), reportCmd(g), pluginCmd(g))
 	return root
 }
 
@@ -1045,6 +1051,78 @@ func tokenCmd(g *globals) *cobra.Command {
 	c.Flags().StringVar(&name, "name", "ci", "token name")
 	c.Flags().StringSliceVar(&scopes, "scope", []string{"read", "start"}, "scopes: read,start,webhook")
 	c.Flags().DurationVar(&ttl, "ttl", 30*24*time.Hour, "lifetime")
+	return c
+}
+
+// pluginCmd manages administrator-installed extensions (RL-FR-33). There is no remote install,
+// no download and no issue- or message-triggered installation: the operator points at a local
+// directory they reviewed.
+func pluginCmd(g *globals) *cobra.Command {
+	c := &cobra.Command{Use: "plugin", Short: "Verify, install and list declarative plugins (local administrator only)"}
+	printCases := func(w io.Writer, res []plugins.CaseResult) {
+		for _, r := range res {
+			mark := "ok  "
+			if !r.Pass {
+				mark = "FAIL"
+			}
+			fmt.Fprintf(w, "[%s] %-10s %-9s %-26s %s\n", mark, r.Adapter, r.Kind, r.Case, r.Detail)
+		}
+	}
+	verify := &cobra.Command{
+		Use: "verify <dir>", Short: "Run the plugin contract suite without installing", Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			p, err := plugins.Load(args[0])
+			if err != nil {
+				return err
+			}
+			res, ok := plugins.Conformance(p)
+			g.emit(map[string]any{"name": p.Manifest.Name, "version": p.Manifest.Version, "digest": p.Digest, "pass": ok, "cases": res}, func(w io.Writer) {
+				fmt.Fprintf(w, "%s@%s %s\n", p.Manifest.Name, p.Manifest.Version, p.Digest)
+				printCases(w, res)
+			})
+			if !ok {
+				return exitf(ExitPolicy, "contract suite failed")
+			}
+			return nil
+		},
+	}
+	var allowCap bool
+	install := &cobra.Command{
+		Use: "install <dir>", Short: "Install a reviewed plugin directory into the local data dir", Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			cfg := boot.Config{DataDir: g.dataDir}
+			cfg.FromEnv()
+			e, res, err := plugins.Open(cfg.DataDir).Install(args[0], plugins.InstallOptions{By: boot.LocalPrincipal().ID, AllowCapabilityChange: allowCap})
+			if err != nil {
+				printCases(os.Stderr, res)
+				return err
+			}
+			g.emit(e, func(w io.Writer) {
+				fmt.Fprintf(w, "installed %s@%s\n  digest %s\n  kinds  %s\nActivate per project in rolloutlab.yaml:\n  plugins:\n    - {name: %s, version: %s, digest: \"%s\"}\n",
+					e.Name, e.Version, e.Digest, strings.Join(e.Kinds, ", "), e.Name, e.Version, e.Digest)
+			})
+			return nil
+		},
+	}
+	install.Flags().BoolVar(&allowCap, "allow-capability-change", false, "accept an update that changes capabilities or recipe kinds")
+	list := &cobra.Command{
+		Use: "list", Short: "List installed plugins", Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			cfg := boot.Config{DataDir: g.dataDir}
+			cfg.FromEnv()
+			es, err := plugins.Open(cfg.DataDir).List()
+			if err != nil {
+				return err
+			}
+			g.emit(map[string]any{"items": es}, func(w io.Writer) {
+				for _, e := range es {
+					fmt.Fprintf(w, "%s@%s  %s  kinds=%s  license=%s\n", e.Name, e.Version, e.Digest, strings.Join(e.Kinds, ","), e.License)
+				}
+			})
+			return nil
+		},
+	}
+	c.AddCommand(verify, install, list)
 	return c
 }
 

@@ -146,7 +146,7 @@ func (e *Env) TestRecovery(ctx context.Context, in RecoveryInput) Recovery {
 	if len(applied) > 0 && lossless {
 		hasReverse := false
 		for _, id := range applied {
-			if r, err := (&session{env: e}).recipe(id); err == nil && r.Reversible != "" {
+			if r, err := (&session{env: e}).recipe(id); err == nil && (r.Reversible != "" || e.Registry.Adapted[r.ID].Rollback != "") {
 				hasReverse = true
 			}
 		}

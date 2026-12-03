@@ -19,6 +19,8 @@ import (
 	"github.com/rolloutlab/rolloutlab/internal/compiler"
 	"github.com/rolloutlab/rolloutlab/internal/domain"
 	"github.com/rolloutlab/rolloutlab/internal/lab"
+	"github.com/rolloutlab/rolloutlab/internal/plugins"
+	"github.com/rolloutlab/rolloutlab/internal/releases"
 	"github.com/rolloutlab/rolloutlab/internal/storage"
 )
 
@@ -104,6 +106,8 @@ func Open(ctx context.Context, cfg Config) (*Plane, error) {
 	if err := os.MkdirAll(filepath.Join(cfg.DataDir, "work"), 0o700); err != nil {
 		return nil, domain.Wrap(domain.CodeInternal, err, "data dir")
 	}
+	// Administrator-installed plugins (RL-FR-33) become resolvable; projects still pin by digest.
+	releases.SetPluginResolver(plugins.Open(cfg.DataDir))
 	var st storage.Store
 	var err error
 	if cfg.DatabaseURL != "" {

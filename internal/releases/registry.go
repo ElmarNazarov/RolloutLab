@@ -48,6 +48,8 @@ type Registry struct {
 	Policies      map[string]policy.Policy `json:"policies"`
 	PolicyPath    map[string]string        `json:"policyPath"`
 	Releases      map[string]ReleaseSpec   `json:"releases"`
+	// Adapted holds the SQL view of recipes handled by pinned plugins (RL-FR-33), by recipe id.
+	Adapted map[string]AdapterOutput `json:"adapted,omitempty"`
 }
 
 // SafeRel validates a repository-relative path (no absolute, no traversal, forward slashes).
@@ -240,6 +242,7 @@ func LoadDir(dir string) (*Registry, error) {
 		Contracts: map[string]Contract{}, ContractPath: map[string]string{}, Workloads: map[string]Workload{},
 		WorkloadPath: map[string]string{}, Invariants: map[string]Invariant{}, InvariantPath: map[string]string{},
 		Policies: map[string]policy.Policy{}, PolicyPath: map[string]string{}, Releases: map[string]ReleaseSpec{},
+		Adapted: map[string]AdapterOutput{},
 	}
 	pf, err := r.ReadFile(ProjectFileNm)
 	if err != nil {
@@ -296,6 +299,9 @@ func LoadDir(dir string) (*Registry, error) {
 			}
 		}
 		r.Recipes[rc.ID] = rc
+	}
+	if err := r.activatePlugins(); err != nil {
+		return nil, err
 	}
 	load := func(patterns []string, schema string, each func(path string, f File) error) error {
 		paths, err := r.expand(patterns)

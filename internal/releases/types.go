@@ -153,6 +153,7 @@ type ProjectFile struct {
 	Invariants  []string      `json:"invariants,omitempty"`
 	Policies    []string      `json:"policies,omitempty"`
 	Releases    []string      `json:"releases,omitempty"`
+	Plugins     []PluginPin   `json:"plugins,omitempty"`
 }
 
 type DBContract struct {
