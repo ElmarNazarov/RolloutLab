@@ -104,7 +104,7 @@ func (e *Env) rollbackAll(ctx context.Context, s *session) error {
 }
 
 // TestRecovery runs the recovery ladder at one checkpoint: rollback, reverse migrations + rollback,
-// forward completion, restore with declared loss (RL-FR-16). The first tested method wins.
+// forward completion, restore with declared loss (RL-FR-22, RL-FR-23). The first tested method wins.
 func (e *Env) TestRecovery(ctx context.Context, in RecoveryInput) Recovery {
 	k := in.AfterSteps
 	prefix := in.Actions[:k]

@@ -1,4 +1,4 @@
-// Package fixtures generates deterministic synthetic data from a FixtureProfile (RL-FR-12).
+// Package fixtures generates deterministic synthetic data from a FixtureProfile (RL-FR-06).
 // The same profile and seed always produce byte-identical SQL; no production data is involved.
 // Every generated identifier comes from the schema-validated profile and is quoted.
 package fixtures
@@ -184,7 +184,7 @@ func value(c Column, r *rng, row int) string {
 	}
 }
 
-// EnsureEdgeClasses guarantees each declared edge class appears at least once (coverage, RL-FR-12)
+// EnsureEdgeClasses guarantees each declared edge class appears at least once (coverage, RL-FR-06)
 // by forcing the first row of the table to NULL for that column when sampling produced none.
 func EnsureEdgeClasses(p *Profile, g *Generated) []string {
 	var missing []string

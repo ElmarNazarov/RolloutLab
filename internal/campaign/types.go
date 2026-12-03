@@ -1,4 +1,4 @@
-// Package campaign is the durable rehearsal workflow (RL-FR-17..26): a persisted state machine
+// Package campaign is the durable rehearsal workflow (RL-FR-12..RL-FR-27, RL-NFR-09, RL-NFR-10): a persisted state machine
 // with idempotent creation, worker leases, heartbeats, cancellation, retries, ordered events and an
 // outbox. Job state and verdict are separate; there is no global "safe" result.
 package campaign

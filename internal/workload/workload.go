@@ -1,5 +1,5 @@
 // Package workload compiles an approved Workload into a deterministic per-step schedule and runs
-// it against version-directed lab targets (RL-FR-13). Acknowledged writes are recorded in a ledger
+// it against version-directed lab targets (RL-FR-18). Acknowledged writes are recorded in a ledger
 // that the oracle later checks against the database.
 package workload
 
@@ -173,7 +173,7 @@ func generate(v string, r *rng, ledger []Ack) (any, string, bool) {
 }
 
 // Plan materialises the requests of one step. versions are the versions currently serving the
-// actor target; perVersion actors get traffic for each version (RL-FR-13: version-directed).
+// actor target; perVersion actors get traffic for each version (RL-FR-12: version-directed).
 func Plan(w *releases.Workload, seed int64, step int, phase string, versions map[string][]string, ledger []Ack, count int) []Request {
 	if count <= 0 {
 		count = w.Schedule.PerStep

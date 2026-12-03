@@ -56,7 +56,7 @@ func warehouseEnv(t *testing.T, release string) *Env {
 
 func labID(p string) string { return p + time.Now().Format("150405") }
 
-// RL-T-07/RL-T-13 (S1): the model-best plan passes in the lab; the PR order is observed unsafe.
+// RL-T-11, RL-T-12 (S1): the model-best plan passes in the lab; the PR order is observed unsafe.
 func TestWarehouseRehearsal(t *testing.T) {
 	env := warehouseEnv(t, "release.yaml")
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
@@ -90,7 +90,7 @@ func TestWarehouseRehearsal(t *testing.T) {
 	t.Logf("declared loss at 5: %d writes", len(rec.DeclaredLoss))
 }
 
-// S1-neg: without the NULL fallback the legacy edge class leaves shipping_status incomplete.
+// RL-T-05, RL-NFR-06 (S1-neg): without the NULL fallback the legacy edge class leaves shipping_status incomplete.
 func TestWarehouseNegativeNulls(t *testing.T) {
 	env := warehouseEnv(t, "release-negative-nulls.yaml")
 	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Minute)

@@ -1,4 +1,4 @@
-// Package oracle evaluates approved invariants against lab observations (RL-FR-14). Predicates are
+// Package oracle evaluates approved invariants against lab observations (RL-FR-20, RL-FR-21). Predicates are
 // typed; SQL is generated from validated identifiers and runs read-only. Anything that cannot be
 // evaluated is INCONCLUSIVE, never PASS.
 package oracle

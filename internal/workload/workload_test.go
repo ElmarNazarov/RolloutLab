@@ -66,7 +66,7 @@ func fakeAPI(version string, lose bool) *httptest.Server {
 	}))
 }
 
-// RL-FR-13: identical seed => identical schedule; each version receives traffic.
+// RL-FR-18, RL-T-17: identical seed => identical schedule; each version receives traffic.
 func TestPlanDeterministic(t *testing.T) {
 	w := load(t)
 	vers := map[string][]string{"api": {"new", "old"}}
