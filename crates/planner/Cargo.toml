@@ -10,6 +10,10 @@ rust-version.workspace = true
 name = "rolloutlab-planner"
 path = "src/bin/rolloutlab-planner.rs"
 
+[[bin]]
+name = "rolloutbench"
+path = "src/bin/rolloutbench.rs"
+
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true
