@@ -19,7 +19,7 @@ func profile(t *testing.T) *Profile {
 	return p
 }
 
-// RL-FR-12: identical profile + seed => identical fixture; edge classes are reported.
+// RL-FR-06: identical profile + seed => identical fixture; edge classes are reported.
 func TestDeterministic(t *testing.T) {
 	p := profile(t)
 	a, err := Generate(p, 10482, 0)

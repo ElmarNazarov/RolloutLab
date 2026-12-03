@@ -49,7 +49,7 @@ func outs(classes ...string) []workload.Outcome {
 	return o
 }
 
-// RL-FR-14: errors fail, too few actions are INCONCLUSIVE (never PASS).
+// RL-FR-20, RL-FR-21: errors fail, too few actions are INCONCLUSIVE (never PASS).
 func TestErrorRate(t *testing.T) {
 	i := inv(t, "no-server-errors-v1")
 	r := Evaluate(context.Background(), i, Observations{Phase: "mixed", Outcomes: outs("ok", "ok", "server-error", "ok")})

@@ -36,7 +36,7 @@ func TestValidateRejectsExpressions(t *testing.T) {
 	}
 }
 
-// RL-FR-15, RL-T-15: interrupted backfill resumes from its checkpoint and converges.
+// RL-FR-14, RL-FR-19, RL-T-13: interrupted backfill resumes from its checkpoint and converges.
 func TestInterruptResume(t *testing.T) {
 	dsn := os.Getenv("ROLLOUTLAB_TEST_PG_DSN")
 	if dsn == "" {

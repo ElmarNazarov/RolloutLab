@@ -1,5 +1,5 @@
 // Package rehearsal executes a candidate plan step by step in an isolated lab with traffic, faults
-// and oracle checkpoints (RL-FR-13..15), and runs recovery trials at checkpoints (RL-FR-16).
+// and oracle checkpoints (RL-FR-12, RL-FR-13, RL-FR-14, RL-FR-20), and runs recovery trials at checkpoints (RL-FR-22, RL-FR-23).
 // Only approved actions from the IR action catalog are executed; there is no path that runs text
 // produced by a model or found in an imported bundle.
 package rehearsal

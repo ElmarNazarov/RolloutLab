@@ -1,5 +1,5 @@
 // Package backfill executes approved, typed backfill recipes in key-ordered batches with durable
-// checkpoints (RL-FR-15). A run can be interrupted (fault injection) and resumed; re-runs only touch
+// checkpoints (RL-FR-14). A run can be interrupted (fault injection) and resumed; re-runs only touch
 // rows that still need the backfill, so the recipe is idempotent.
 package backfill
 
