@@ -1,0 +1,1135 @@
+{
+  "benchmark": "rolloutbench-model-v0",
+  "cases": 70,
+  "distinct_orders_all_variants": 180,
+  "elapsed_ms": 6,
+  "engine": "0.1.0",
+  "families": {
+    "A_supplied_orders": 60,
+    "C_controls": 10
+  },
+  "holdout": [
+    "A-002",
+    "A-007",
+    "A-012",
+    "A-017",
+    "A-022",
+    "A-027",
+    "A-032",
+    "A-037",
+    "A-042",
+    "A-047",
+    "A-052",
+    "A-057",
+    "C-states-3",
+    "C-states-5",
+    "C-depth-1",
+    "C-depth-3",
+    "C-rename-users"
+  ],
+  "labels": {
+    "eligible_alternatives": 59,
+    "safe": 1,
+    "unsafe": 59
+  },
+  "metrics": {
+    "alternative_found_rate": 1.0,
+    "baseline_declared_order_false_pass": 9,
+    "controls_correct": "10/10",
+    "false_model_pass_on_unsafe": 0,
+    "missed_safe": 0
+  },
+  "results": [
+    {
+      "family": "A",
+      "id": "A-000",
+      "label": "safe",
+      "ms": 0,
+      "order": [
+        "migrate:expand_orders",
+        "deploy:api",
+        "deploy:api",
+        "migrate:backfill_contact_email",
+        "migrate:drop_email"
+      ],
+      "planner": "ModelCandidates",
+      "states": 9,
+      "supplied": "Some(ModelPass)",
+      "variant": "orders"
+    },
+    {
+      "family": "A",
+      "id": "A-001",
+      "label": "unsafe",
+      "ms": 0,
+      "order": [
+        "migrate:expand_users",
+        "deploy:api",
+        "deploy:api",
+        "migrate:drop_phone",
+        "migrate:backfill_phone_e164"
+      ],
+      "planner": "ModelCandidates",
+      "states": 9,
+      "supplied": "Some(InvalidSequence)",
+      "variant": "users"
+    },
+    {
+      "family": "A",
+      "id": "A-002",
+      "label": "unsafe",
+      "ms": 0,
+      "order": [
+        "migrate:expand_invoices",
+        "deploy:api",
+        "migrate:backfill_billing_address",
+        "deploy:api",
+        "migrate:drop_addr"
+      ],
+      "planner": "ModelCandidates",
+      "states": 9,
+      "supplied": "Some(ModelUnsafe)",
+      "variant": "invoices"
+    },
+    {
+      "family": "A",
+      "id": "A-003",
+      "label": "unsafe",
+      "ms": 0,
+      "order": [
+        "migrate:expand_orders",
+        "deploy:api",
+        "migrate:backfill_contact_email",
+        "migrate:drop_email",
+        "deploy:api"
+      ],
+      "planner": "ModelCandidates",
+      "states": 9,
+      "supplied": "Some(ModelUnsafe)",
+      "variant": "orders"
+    },
+    {
+      "family": "A",
+      "id": "A-004",
+      "label": "unsafe",
+      "ms": 0,
+      "order": [
+        "migrate:expand_users",
+        "deploy:api",
+        "migrate:drop_phone",
+        "deploy:api",
+        "migrate:backfill_phone_e164"
+      ],
+      "planner": "ModelCandidates",
+      "states": 9,
+      "supplied": "Some(InvalidSequence)",
+      "variant": "users"
+    },
+    {
+      "family": "A",
+      "id": "A-005",
+      "label": "unsafe",
+      "ms": 0,
+      "order": [
+        "migrate:expand_invoices",
+        "deploy:api",
+        "migrate:drop_addr",
+        "migrate:backfill_billing_address",
+        "deploy:api"
+      ],
+      "planner": "ModelCandidates",
+      "states": 9,
+      "supplied": "Some(InvalidSequence)",
+      "variant": "invoices"
+    },
+    {
+      "family": "A",
+      "id": "A-006",
+      "label": "unsafe",
+      "ms": 0,
+      "order": [
+        "migrate:expand_orders",
+        "migrate:backfill_contact_email",
+        "deploy:api",
+        "deploy:api",
+        "migrate:drop_email"
+      ],
+      "planner": "ModelCandidates",
+      "states": 9,
+      "supplied": "Some(ModelUnsafe)",
+      "variant": "orders"
+    },
+    {
+      "family": "A",
+      "id": "A-007",
+      "label": "unsafe",
+      "ms": 0,
+      "order": [
+        "migrate:expand_users",
+        "migrate:backfill_phone_e164",
+        "deploy:api",
+        "migrate:drop_phone",
+        "deploy:api"
+      ],
+      "planner": "ModelCandidates",
+      "states": 9,
+      "supplied": "Some(ModelUnsafe)",
+      "variant": "users"
+    },
+    {
+      "family": "A",
+      "id": "A-008",
+      "label": "unsafe",
+      "ms": 0,
+      "order": [
+        "migrate:expand_invoices",
+        "migrate:backfill_billing_address",
+        "migrate:drop_addr",
+        "deploy:api",
+        "deploy:api"
+      ],
+      "planner": "ModelCandidates",
+      "states": 9,
+      "supplied": "Some(ModelUnsafe)",
+      "variant": "invoices"
+    },
+    {
+      "family": "A",
+      "id": "A-009",
+      "label": "unsafe",
+      "ms": 0,
+      "order": [
+        "migrate:expand_orders",
+        "migrate:drop_email",
+        "deploy:api",
+        "deploy:api",
+        "migrate:backfill_contact_email"
+      ],
+      "planner": "ModelCandidates",
+      "states": 9,
+      "supplied": "Some(InvalidSequence)",
+      "variant": "orders"
+    },
+    {
+      "family": "A",
+      "id": "A-010",
+      "label": "unsafe",
+      "ms": 0,
+      "order": [
+        "migrate:expand_users",
+        "migrate:drop_phone",
+        "deploy:api",
+        "migrate:backfill_phone_e164",
+        "deploy:api"
+      ],
+      "planner": "ModelCandidates",
+      "states": 9,
+      "supplied": "Some(InvalidSequence)",
+      "variant": "users"
+    },
+    {
+      "family": "A",
+      "id": "A-011",
+      "label": "unsafe",
+      "ms": 0,
+      "order": [
+        "migrate:expand_invoices",
+        "migrate:drop_addr",
+        "migrate:backfill_billing_address",
+        "deploy:api",
+        "deploy:api"
+      ],
+      "planner": "ModelCandidates",
+      "states": 9,
+      "supplied": "Some(InvalidSequence)",
+      "variant": "invoices"
+    },
+    {
+      "family": "A",
+      "id": "A-012",
+      "label": "unsafe",
+      "ms": 0,
+      "order": [
+        "deploy:api",
+        "migrate:expand_orders",
+        "deploy:api",
+        "migrate:backfill_contact_email",
+        "migrate:drop_email"
+      ],
+      "planner": "ModelCandidates",
+      "states": 9,
+      "supplied": "Some(ModelUnsafe)",
+      "variant": "orders"
+    },
+    {
+      "family": "A",
+      "id": "A-013",
+      "label": "unsafe",
+      "ms": 0,
+      "order": [
+        "deploy:api",
+        "migrate:expand_users",
+        "deploy:api",
+        "migrate:drop_phone",
+        "migrate:backfill_phone_e164"
+      ],
+      "planner": "ModelCandidates",
+      "states": 9,
+      "supplied": "Some(ModelUnsafe)",
+      "variant": "users"
+    },
+    {
+      "family": "A",
+      "id": "A-014",
+      "label": "unsafe",
+      "ms": 0,
+      "order": [
+        "deploy:api",
+        "migrate:expand_invoices",
+        "migrate:backfill_billing_address",
+        "deploy:api",
+        "migrate:drop_addr"
+      ],
+      "planner": "ModelCandidates",
+      "states": 9,
+      "supplied": "Some(ModelUnsafe)",
+      "variant": "invoices"
+    },
+    {
+      "family": "A",
+      "id": "A-015",
+      "label": "unsafe",
+      "ms": 0,
+      "order": [
+        "deploy:api",
+        "migrate:expand_orders",
+        "migrate:backfill_contact_email",
+        "migrate:drop_email",
+        "deploy:api"
+      ],
+      "planner": "ModelCandidates",
+      "states": 9,
+      "supplied": "Some(ModelUnsafe)",
+      "variant": "orders"
+    },
+    {
+      "family": "A",
+      "id": "A-016",
+      "label": "unsafe",
+      "ms": 0,
+      "order": [
+        "deploy:api",
+        "migrate:expand_users",
+        "migrate:drop_phone",
+        "deploy:api",
+        "migrate:backfill_phone_e164"
+      ],
+      "planner": "ModelCandidates",
+      "states": 9,
+      "supplied": "Some(ModelUnsafe)",
+      "variant": "users"
+    },
+    {
+      "family": "A",
+      "id": "A-017",
+      "label": "unsafe",
+      "ms": 0,
+      "order": [
+        "deploy:api",
+        "migrate:expand_invoices",
+        "migrate:drop_addr",
+        "migrate:backfill_billing_address",
+        "deploy:api"
+      ],
+      "planner": "ModelCandidates",
+      "states": 9,
+      "supplied": "Some(ModelUnsafe)",
+      "variant": "invoices"
+    },
+    {
+      "family": "A",
+      "id": "A-018",
+      "label": "unsafe",
+      "ms": 0,
+      "order": [
+        "deploy:api",
+        "deploy:api",
+        "migrate:expand_orders",
+        "migrate:backfill_contact_email",
+        "migrate:drop_email"
+      ],
+      "planner": "ModelCandidates",
+      "states": 9,
+      "supplied": "Some(ModelUnsafe)",
+      "variant": "orders"
+    },
+    {
+      "family": "A",
+      "id": "A-019",
+      "label": "unsafe",
+      "ms": 0,
+      "order": [
+        "deploy:api",
+        "deploy:api",
+        "migrate:expand_users",
+        "migrate:drop_phone",
+        "migrate:backfill_phone_e164"
+      ],
+      "planner": "ModelCandidates",
+      "states": 9,
+      "supplied": "Some(ModelUnsafe)",
+      "variant": "users"
+    },
+    {
+      "family": "A",
+      "id": "A-020",
+      "label": "unsafe",
+      "ms": 0,
+      "order": [
+        "deploy:api",
+        "deploy:api",
+        "migrate:backfill_billing_address",
+        "migrate:expand_invoices",
+        "migrate:drop_addr"
+      ],
+      "planner": "ModelCandidates",
+      "states": 9,
+      "supplied": "Some(ModelUnsafe)",
+      "variant": "invoices"
+    },
+    {
+      "family": "A",
+      "id": "A-021",
+      "label": "unsafe",
+      "ms": 0,
+      "order": [
+        "deploy:api",
+        "deploy:api",
+        "migrate:backfill_contact_email",
+        "migrate:drop_email",
+        "migrate:expand_orders"
+      ],
+      "planner": "ModelCandidates",
+      "states": 9,
+      "supplied": "Some(ModelUnsafe)",
+      "variant": "orders"
+    },
+    {
+      "family": "A",
+      "id": "A-022",
+      "label": "unsafe",
+      "ms": 0,
+      "order": [
+        "deploy:api",
+        "deploy:api",
+        "migrate:drop_phone",
+        "migrate:expand_users",
+        "migrate:backfill_phone_e164"
+      ],
+      "planner": "ModelCandidates",
+      "states": 9,
+      "supplied": "Some(ModelUnsafe)",
+      "variant": "users"
+    },
+    {
+      "family": "A",
+      "id": "A-023",
+      "label": "unsafe",
+      "ms": 0,
+      "order": [
+        "deploy:api",
+        "deploy:api",
+        "migrate:drop_addr",
+        "migrate:backfill_billing_address",
+        "migrate:expand_invoices"
+      ],
+      "planner": "ModelCandidates",
+      "states": 9,
+      "supplied": "Some(ModelUnsafe)",
+      "variant": "invoices"
+    },
+    {
+      "family": "A",
+      "id": "A-024",
+      "label": "unsafe",
+      "ms": 0,
+      "order": [
+        "deploy:api",
+        "migrate:backfill_contact_email",
+        "migrate:expand_orders",
+        "deploy:api",
+        "migrate:drop_email"
+      ],
+      "planner": "ModelCandidates",
+      "states": 9,
+      "supplied": "Some(ModelUnsafe)",
+      "variant": "orders"
+    },
+    {
+      "family": "A",
+      "id": "A-025",
+      "label": "unsafe",
+      "ms": 0,
+      "order": [
+        "deploy:api",
+        "migrate:backfill_phone_e164",
+        "migrate:expand_users",
+        "migrate:drop_phone",
+        "deploy:api"
+      ],
+      "planner": "ModelCandidates",
+      "states": 9,
+      "supplied": "Some(ModelUnsafe)",
+      "variant": "users"
+    },
+    {
+      "family": "A",
+      "id": "A-026",
+      "label": "unsafe",
+      "ms": 0,
+      "order": [
+        "deploy:api",
+        "migrate:backfill_billing_address",
+        "deploy:api",
+        "migrate:expand_invoices",
+        "migrate:drop_addr"
+      ],
+      "planner": "ModelCandidates",
+      "states": 9,
+      "supplied": "Some(ModelUnsafe)",
+      "variant": "invoices"
+    },
+    {
+      "family": "A",
+      "id": "A-027",
+      "label": "unsafe",
+      "ms": 0,
+      "order": [
+        "deploy:api",
+        "migrate:backfill_contact_email",
+        "deploy:api",
+        "migrate:drop_email",
+        "migrate:expand_orders"
+      ],
+      "planner": "ModelCandidates",
+      "states": 9,
+      "supplied": "Some(ModelUnsafe)",
+      "variant": "orders"
+    },
+    {
+      "family": "A",
+      "id": "A-028",
+      "label": "unsafe",
+      "ms": 0,
+      "order": [
+        "deploy:api",
+        "migrate:backfill_phone_e164",
+        "migrate:drop_phone",
+        "migrate:expand_users",
+        "deploy:api"
+      ],
+      "planner": "ModelCandidates",
+      "states": 9,
+      "supplied": "Some(ModelUnsafe)",
+      "variant": "users"
+    },
+    {
+      "family": "A",
+      "id": "A-029",
+      "label": "unsafe",
+      "ms": 0,
+      "order": [
+        "deploy:api",
+        "migrate:backfill_billing_address",
+        "migrate:drop_addr",
+        "deploy:api",
+        "migrate:expand_invoices"
+      ],
+      "planner": "ModelCandidates",
+      "states": 9,
+      "supplied": "Some(ModelUnsafe)",
+      "variant": "invoices"
+    },
+    {
+      "family": "A",
+      "id": "A-030",
+      "label": "unsafe",
+      "ms": 0,
+      "order": [
+        "deploy:api",
+        "migrate:drop_email",
+        "migrate:expand_orders",
+        "deploy:api",
+        "migrate:backfill_contact_email"
+      ],
+      "planner": "ModelCandidates",
+      "states": 9,
+      "supplied": "Some(ModelUnsafe)",
+      "variant": "orders"
+    },
+    {
+      "family": "A",
+      "id": "A-031",
+      "label": "unsafe",
+      "ms": 0,
+      "order": [
+        "deploy:api",
+        "migrate:drop_phone",
+        "migrate:expand_users",
+        "migrate:backfill_phone_e164",
+        "deploy:api"
+      ],
+      "planner": "ModelCandidates",
+      "states": 9,
+      "supplied": "Some(ModelUnsafe)",
+      "variant": "users"
+    },
+    {
+      "family": "A",
+      "id": "A-032",
+      "label": "unsafe",
+      "ms": 0,
+      "order": [
+        "deploy:api",
+        "migrate:drop_addr",
+        "deploy:api",
+        "migrate:expand_invoices",
+        "migrate:backfill_billing_address"
+      ],
+      "planner": "ModelCandidates",
+      "states": 9,
+      "supplied": "Some(ModelUnsafe)",
+      "variant": "invoices"
+    },
+    {
+      "family": "A",
+      "id": "A-033",
+      "label": "unsafe",
+      "ms": 0,
+      "order": [
+        "deploy:api",
+        "migrate:drop_email",
+        "deploy:api",
+        "migrate:backfill_contact_email",
+        "migrate:expand_orders"
+      ],
+      "planner": "ModelCandidates",
+      "states": 9,
+      "supplied": "Some(ModelUnsafe)",
+      "variant": "orders"
+    },
+    {
+      "family": "A",
+      "id": "A-034",
+      "label": "unsafe",
+      "ms": 0,
+      "order": [
+        "deploy:api",
+        "migrate:drop_phone",
+        "migrate:backfill_phone_e164",
+        "migrate:expand_users",
+        "deploy:api"
+      ],
+      "planner": "ModelCandidates",
+      "states": 9,
+      "supplied": "Some(ModelUnsafe)",
+      "variant": "users"
+    },
+    {
+      "family": "A",
+      "id": "A-035",
+      "label": "unsafe",
+      "ms": 0,
+      "order": [
+        "deploy:api",
+        "migrate:drop_addr",
+        "migrate:backfill_billing_address",
+        "deploy:api",
+        "migrate:expand_invoices"
+      ],
+      "planner": "ModelCandidates",
+      "states": 9,
+      "supplied": "Some(ModelUnsafe)",
+      "variant": "invoices"
+    },
+    {
+      "family": "A",
+      "id": "A-036",
+      "label": "unsafe",
+      "ms": 0,
+      "order": [
+        "migrate:backfill_contact_email",
+        "migrate:expand_orders",
+        "deploy:api",
+        "deploy:api",
+        "migrate:drop_email"
+      ],
+      "planner": "ModelCandidates",
+      "states": 9,
+      "supplied": "Some(InvalidSequence)",
+      "variant": "orders"
+    },
+    {
+      "family": "A",
+      "id": "A-037",
+      "label": "unsafe",
+      "ms": 0,
+      "order": [
+        "migrate:backfill_phone_e164",
+        "migrate:expand_users",
+        "deploy:api",
+        "migrate:drop_phone",
+        "deploy:api"
+      ],
+      "planner": "ModelCandidates",
+      "states": 9,
+      "supplied": "Some(InvalidSequence)",
+      "variant": "users"
+    },
+    {
+      "family": "A",
+      "id": "A-038",
+      "label": "unsafe",
+      "ms": 0,
+      "order": [
+        "migrate:backfill_billing_address",
+        "migrate:expand_invoices",
+        "migrate:drop_addr",
+        "deploy:api",
+        "deploy:api"
+      ],
+      "planner": "ModelCandidates",
+      "states": 9,
+      "supplied": "Some(InvalidSequence)",
+      "variant": "invoices"
+    },
+    {
+      "family": "A",
+      "id": "A-039",
+      "label": "unsafe",
+      "ms": 0,
+      "order": [
+        "migrate:backfill_contact_email",
+        "deploy:api",
+        "migrate:expand_orders",
+        "deploy:api",
+        "migrate:drop_email"
+      ],
+      "planner": "ModelCandidates",
+      "states": 9,
+      "supplied": "Some(InvalidSequence)",
+      "variant": "orders"
+    },
+    {
+      "family": "A",
+      "id": "A-040",
+      "label": "unsafe",
+      "ms": 0,
+      "order": [
+        "migrate:backfill_phone_e164",
+        "deploy:api",
+        "migrate:expand_users",
+        "migrate:drop_phone",
+        "deploy:api"
+      ],
+      "planner": "ModelCandidates",
+      "states": 9,
+      "supplied": "Some(InvalidSequence)",
+      "variant": "users"
+    },
+    {
+      "family": "A",
+      "id": "A-041",
+      "label": "unsafe",
+      "ms": 0,
+      "order": [
+        "migrate:backfill_billing_address",
+        "deploy:api",
+        "deploy:api",
+        "migrate:expand_invoices",
+        "migrate:drop_addr"
+      ],
+      "planner": "ModelCandidates",
+      "states": 9,
+      "supplied": "Some(InvalidSequence)",
+      "variant": "invoices"
+    },
+    {
+      "family": "A",
+      "id": "A-042",
+      "label": "unsafe",
+      "ms": 0,
+      "order": [
+        "migrate:backfill_contact_email",
+        "deploy:api",
+        "deploy:api",
+        "migrate:drop_email",
+        "migrate:expand_orders"
+      ],
+      "planner": "ModelCandidates",
+      "states": 9,
+      "supplied": "Some(InvalidSequence)",
+      "variant": "orders"
+    },
+    {
+      "family": "A",
+      "id": "A-043",
+      "label": "unsafe",
+      "ms": 0,
+      "order": [
+        "migrate:backfill_phone_e164",
+        "deploy:api",
+        "migrate:drop_phone",
+        "migrate:expand_users",
+        "deploy:api"
+      ],
+      "planner": "ModelCandidates",
+      "states": 9,
+      "supplied": "Some(InvalidSequence)",
+      "variant": "users"
+    },
+    {
+      "family": "A",
+      "id": "A-044",
+      "label": "unsafe",
+      "ms": 0,
+      "order": [
+        "migrate:backfill_billing_address",
+        "deploy:api",
+        "migrate:drop_addr",
+        "deploy:api",
+        "migrate:expand_invoices"
+      ],
+      "planner": "ModelCandidates",
+      "states": 9,
+      "supplied": "Some(InvalidSequence)",
+      "variant": "invoices"
+    },
+    {
+      "family": "A",
+      "id": "A-045",
+      "label": "unsafe",
+      "ms": 0,
+      "order": [
+        "migrate:backfill_contact_email",
+        "migrate:drop_email",
+        "migrate:expand_orders",
+        "deploy:api",
+        "deploy:api"
+      ],
+      "planner": "ModelCandidates",
+      "states": 9,
+      "supplied": "Some(InvalidSequence)",
+      "variant": "orders"
+    },
+    {
+      "family": "A",
+      "id": "A-046",
+      "label": "unsafe",
+      "ms": 0,
+      "order": [
+        "migrate:backfill_phone_e164",
+        "migrate:drop_phone",
+        "deploy:api",
+        "migrate:expand_users",
+        "deploy:api"
+      ],
+      "planner": "ModelCandidates",
+      "states": 9,
+      "supplied": "Some(InvalidSequence)",
+      "variant": "users"
+    },
+    {
+      "family": "A",
+      "id": "A-047",
+      "label": "unsafe",
+      "ms": 0,
+      "order": [
+        "migrate:backfill_billing_address",
+        "migrate:drop_addr",
+        "deploy:api",
+        "deploy:api",
+        "migrate:expand_invoices"
+      ],
+      "planner": "ModelCandidates",
+      "states": 9,
+      "supplied": "Some(InvalidSequence)",
+      "variant": "invoices"
+    },
+    {
+      "family": "A",
+      "id": "A-048",
+      "label": "unsafe",
+      "ms": 0,
+      "order": [
+        "migrate:drop_email",
+        "migrate:expand_orders",
+        "deploy:api",
+        "deploy:api",
+        "migrate:backfill_contact_email"
+      ],
+      "planner": "ModelCandidates",
+      "states": 9,
+      "supplied": "Some(InvalidSequence)",
+      "variant": "orders"
+    },
+    {
+      "family": "A",
+      "id": "A-049",
+      "label": "unsafe",
+      "ms": 0,
+      "order": [
+        "migrate:drop_phone",
+        "migrate:expand_users",
+        "deploy:api",
+        "migrate:backfill_phone_e164",
+        "deploy:api"
+      ],
+      "planner": "ModelCandidates",
+      "states": 9,
+      "supplied": "Some(InvalidSequence)",
+      "variant": "users"
+    },
+    {
+      "family": "A",
+      "id": "A-050",
+      "label": "unsafe",
+      "ms": 0,
+      "order": [
+        "migrate:drop_addr",
+        "migrate:expand_invoices",
+        "migrate:backfill_billing_address",
+        "deploy:api",
+        "deploy:api"
+      ],
+      "planner": "ModelCandidates",
+      "states": 9,
+      "supplied": "Some(InvalidSequence)",
+      "variant": "invoices"
+    },
+    {
+      "family": "A",
+      "id": "A-051",
+      "label": "unsafe",
+      "ms": 0,
+      "order": [
+        "migrate:drop_email",
+        "deploy:api",
+        "migrate:expand_orders",
+        "deploy:api",
+        "migrate:backfill_contact_email"
+      ],
+      "planner": "ModelCandidates",
+      "states": 9,
+      "supplied": "Some(InvalidSequence)",
+      "variant": "orders"
+    },
+    {
+      "family": "A",
+      "id": "A-052",
+      "label": "unsafe",
+      "ms": 0,
+      "order": [
+        "migrate:drop_phone",
+        "deploy:api",
+        "migrate:expand_users",
+        "migrate:backfill_phone_e164",
+        "deploy:api"
+      ],
+      "planner": "ModelCandidates",
+      "states": 9,
+      "supplied": "Some(InvalidSequence)",
+      "variant": "users"
+    },
+    {
+      "family": "A",
+      "id": "A-053",
+      "label": "unsafe",
+      "ms": 0,
+      "order": [
+        "migrate:drop_addr",
+        "deploy:api",
+        "deploy:api",
+        "migrate:expand_invoices",
+        "migrate:backfill_billing_address"
+      ],
+      "planner": "ModelCandidates",
+      "states": 9,
+      "supplied": "Some(InvalidSequence)",
+      "variant": "invoices"
+    },
+    {
+      "family": "A",
+      "id": "A-054",
+      "label": "unsafe",
+      "ms": 0,
+      "order": [
+        "migrate:drop_email",
+        "deploy:api",
+        "deploy:api",
+        "migrate:backfill_contact_email",
+        "migrate:expand_orders"
+      ],
+      "planner": "ModelCandidates",
+      "states": 9,
+      "supplied": "Some(InvalidSequence)",
+      "variant": "orders"
+    },
+    {
+      "family": "A",
+      "id": "A-055",
+      "label": "unsafe",
+      "ms": 0,
+      "order": [
+        "migrate:drop_phone",
+        "deploy:api",
+        "migrate:backfill_phone_e164",
+        "migrate:expand_users",
+        "deploy:api"
+      ],
+      "planner": "ModelCandidates",
+      "states": 9,
+      "supplied": "Some(InvalidSequence)",
+      "variant": "users"
+    },
+    {
+      "family": "A",
+      "id": "A-056",
+      "label": "unsafe",
+      "ms": 0,
+      "order": [
+        "migrate:drop_addr",
+        "deploy:api",
+        "migrate:backfill_billing_address",
+        "deploy:api",
+        "migrate:expand_invoices"
+      ],
+      "planner": "ModelCandidates",
+      "states": 9,
+      "supplied": "Some(InvalidSequence)",
+      "variant": "invoices"
+    },
+    {
+      "family": "A",
+      "id": "A-057",
+      "label": "unsafe",
+      "ms": 0,
+      "order": [
+        "migrate:drop_email",
+        "migrate:backfill_contact_email",
+        "migrate:expand_orders",
+        "deploy:api",
+        "deploy:api"
+      ],
+      "planner": "ModelCandidates",
+      "states": 9,
+      "supplied": "Some(InvalidSequence)",
+      "variant": "orders"
+    },
+    {
+      "family": "A",
+      "id": "A-058",
+      "label": "unsafe",
+      "ms": 0,
+      "order": [
+        "migrate:drop_phone",
+        "migrate:backfill_phone_e164",
+        "deploy:api",
+        "migrate:expand_users",
+        "deploy:api"
+      ],
+      "planner": "ModelCandidates",
+      "states": 9,
+      "supplied": "Some(InvalidSequence)",
+      "variant": "users"
+    },
+    {
+      "family": "A",
+      "id": "A-059",
+      "label": "unsafe",
+      "ms": 0,
+      "order": [
+        "migrate:drop_addr",
+        "migrate:backfill_billing_address",
+        "deploy:api",
+        "deploy:api",
+        "migrate:expand_invoices"
+      ],
+      "planner": "ModelCandidates",
+      "states": 9,
+      "supplied": "Some(InvalidSequence)",
+      "variant": "invoices"
+    },
+    {
+      "expect": "Inconclusive",
+      "family": "C",
+      "id": "C-states-3",
+      "ok": true,
+      "planner": "Inconclusive"
+    },
+    {
+      "expect": "Inconclusive",
+      "family": "C",
+      "id": "C-states-4",
+      "ok": true,
+      "planner": "Inconclusive"
+    },
+    {
+      "expect": "Inconclusive",
+      "family": "C",
+      "id": "C-states-5",
+      "ok": true,
+      "planner": "Inconclusive"
+    },
+    {
+      "expect": "Inconclusive",
+      "family": "C",
+      "id": "C-states-6",
+      "ok": true,
+      "planner": "Inconclusive"
+    },
+    {
+      "expect": "Inconclusive",
+      "family": "C",
+      "id": "C-depth-1",
+      "ok": true,
+      "planner": "Inconclusive"
+    },
+    {
+      "expect": "Inconclusive",
+      "family": "C",
+      "id": "C-depth-2",
+      "ok": true,
+      "planner": "Inconclusive"
+    },
+    {
+      "expect": "Inconclusive",
+      "family": "C",
+      "id": "C-depth-3",
+      "ok": true,
+      "planner": "Inconclusive"
+    },
+    {
+      "expect": "NoModelPlan",
+      "family": "C",
+      "id": "C-rename-orders",
+      "ok": true,
+      "planner": "NoModelPlan"
+    },
+    {
+      "expect": "NoModelPlan",
+      "family": "C",
+      "id": "C-rename-users",
+      "ok": true,
+      "planner": "NoModelPlan"
+    },
+    {
+      "expect": "NoModelPlan",
+      "family": "C",
+      "id": "C-rename-invoices",
+      "ok": true,
+      "planner": "NoModelPlan"
+    }
+  ],
+  "scope": "model level only; lab-level cases are reported by the Go rehearsal suite"
+}

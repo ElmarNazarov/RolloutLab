@@ -62,7 +62,11 @@ pub fn generated(services: usize, replicas: u32, migrations: usize) -> Ir {
             invariants: default_invariants(),
         },
         constraints: Constraints::default(),
-        budget: Budget { max_states: 20_000, max_path_expansions: 200_000, ..Budget::default() },
+        budget: Budget {
+            max_states: 20_000,
+            max_path_expansions: 200_000,
+            ..Budget::default()
+        },
         seed: 1,
         candidates: vec![],
     }
@@ -92,6 +96,9 @@ fn nfr02_planner_p95() {
         times[times.len() / 2],
         p95
     );
-    assert!(r.stats.states_explored >= 1_000, "benchmark model too small");
+    assert!(
+        r.stats.states_explored >= 1_000,
+        "benchmark model too small"
+    );
     assert!(r.stats.edges >= 5_000, "benchmark model too small");
 }
