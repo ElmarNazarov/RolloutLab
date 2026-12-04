@@ -1,0 +1,390 @@
+# Requirement traceability matrix (SD-02, SD-07, SD-09).
+# Checked by `just spec-check` (scripts/spec/check.py): every ID of requirements.yaml appears once,
+# artifact paths exist, tests are named `path::test` and exist, partial entries list their gaps.
+# status: implemented | partial | awaiting-owner
+# Tests marked (docker) run with ROLLOUTLAB_TEST_DOCKER=1 and a Docker socket.
+version: 1
+entries:
+  RL-FR-01:
+    status: implemented
+    artifacts: [internal/auth/auth.go, internal/app/app.go, internal/api/api.go, internal/policy/policy.go]
+    tests: [internal/auth/auth_test.go::TestRBACAndIsolation, internal/auth/auth_test.go::TestServicePrincipalScopes, internal/auth/auth_test.go::TestExpiredToken, internal/api/api_test.go::TestAPIFlow]
+  RL-FR-02:
+    status: implemented
+    artifacts: [internal/releases/resolve.go, internal/releases/registry.go, schemas/release/release-spec.v1.schema.json]
+    tests: [internal/releases/releases_test.go::TestDriftDetected, internal/releases/releases_test.go::TestLoadWarehouseExample, internal/releases/releases_test.go::TestSymlinkRejected]
+  RL-FR-03:
+    status: implemented
+    artifacts: [internal/inventory/topology.go, internal/inventory/inventory.go]
+    tests: [internal/inventory/inventory_test.go::TestWarehouseInventory, internal/inventory/inventory_test.go::TestKubernetesStrategy, internal/inventory/inventory_test.go::TestHostileComposeRejected]
+  RL-FR-04:
+    status: implemented
+    artifacts: [internal/inventory/sql.go, internal/inventory/inventory.go]
+    tests: [internal/inventory/inventory_test.go::TestDDLEffects, internal/inventory/inventory_test.go::TestDDLEffectsSchemaQualified, internal/inventory/inventory_test.go::TestStaticScan, internal/inventory/inventory_test.go::TestUnknownMigrationReported]
+  RL-FR-05:
+    status: implemented
+    artifacts: [schemas/release/contract.v1.schema.json, schemas/invariant/invariant.v1.schema.json, internal/releases/resolve.go, internal/app/app.go]
+    tests: [internal/api/api_test.go::TestAPIFlow, internal/campaign/campaign_test.go::TestWaitingInputAndCancel, ai/tests/test_ai.py::test_suggested_invariant_yaml_is_marked_ai_suggested]
+    notes: Contracts, invariants and recipes are digest-bound approvables; AI-suggested items stay unapproved until a human approves the digest.
+  RL-FR-06:
+    status: implemented
+    artifacts: [internal/fixtures/fixtures.go, schemas/fixture/fixture-profile.v1.schema.json, examples/warehouse/db/fixture-profile.yaml]
+    tests: [internal/fixtures/fixtures_test.go::TestDeterministic, internal/fixtures/fixtures_test.go::TestEnsureEdgeClass, internal/fixtures/fixtures_test.go::TestRejectsHostileProfile]
+  RL-FR-07:
+    status: implemented
+    artifacts: [crates/ir/src/lib.rs, crates/ir/src/model.rs, crates/ir/src/state.rs, internal/compiler/ir.go, schemas/ir/ir.v1.schema.json]
+    tests: [crates/ir/tests/ir_properties.rs::rl_t_06_initial_state_hash_is_stable_across_runs, crates/ir/tests/ir_properties.rs::rl_t_06_ir_digest_independent_of_json_key_order, internal/compiler/compiler_test.go::TestBuildDeterministic]
+  RL-FR-08:
+    status: implemented
+    artifacts: [crates/planner/src/lib.rs]
+    tests: [crates/planner/tests/planner_acceptance.rs::s1_produces_expand_deploy_backfill_contract, crates/planner/tests/planner_acceptance.rs::s2_consumer_must_upgrade_before_producer, internal/compiler/compiler_test.go::TestPlanWarehouse]
+  RL-FR-09:
+    status: implemented
+    artifacts: [crates/planner/src/lib.rs, crates/solver-protocol/src/lib.rs]
+    tests: [crates/planner/tests/planner_acceptance.rs::rl_t_09_budget_truncation_is_inconclusive_not_pass, crates/planner/tests/planner_acceptance.rs::rl_t_09_depth_limit_is_reported, crates/planner/tests/planner_acceptance.rs::rl_t_07_exhaustive_small_graph_matches_bounded_planner, crates/solver-protocol/src/lib.rs::builtin_reports_unknown_above_cap]
+  RL-FR-10:
+    status: implemented
+    artifacts: [internal/domain/domain.go, internal/inventory/inventory.go]
+    tests: [internal/inventory/inventory_test.go::TestUnknownMigrationReported, crates/ir/tests/ir_properties.rs::unknown_subjects_are_reported_not_passed, crates/planner/tests/planner_acceptance.rs::unknown_fact_yields_inconclusive_with_gap]
+  RL-FR-11:
+    status: implemented
+    artifacts: [internal/lab/lab.go, internal/lab/kube.go, schemas/release/lab-manifest.v1.schema.json]
+    tests: [internal/lab/lab_test.go::TestBuildManifest, internal/lab/lab_test.go::TestManifestRejections, internal/lab/lab_test.go::TestRewriteEnvDropsExternal, internal/lab/lab_test.go::TestKubeContextGuard, internal/lab/lab_test.go::TestDockerLabLifecycle]
+    notes: TestDockerLabLifecycle (docker) proves the internal network has no egress and no published ports.
+  RL-FR-12:
+    status: implemented
+    artifacts: [internal/rehearsal/rehearsal.go, internal/workload/workload.go]
+    tests: [internal/rehearsal/rehearsal_test.go::TestWarehouseRehearsal, internal/workload/workload_test.go::TestPlanDeterministic]
+  RL-FR-13:
+    status: implemented
+    artifacts: [internal/rehearsal/rehearsal.go, internal/labdb/labdb.go]
+    tests: [internal/rehearsal/rehearsal_test.go::TestWarehouseRehearsal, internal/rehearsal/rehearsal_test.go::TestPluginAdaptedMigrationRuns]
+  RL-FR-14:
+    status: implemented
+    artifacts: [internal/backfill/backfill.go]
+    tests: [internal/backfill/backfill_test.go::TestValidateRejectsExpressions, internal/backfill/backfill_test.go::TestInterruptResume, internal/rehearsal/rehearsal_test.go::TestWarehouseNegativeNulls]
+  RL-FR-15:
+    status: implemented
+    artifacts: [schemas/release/contract.v1.schema.json, internal/oracle/oracle.go, internal/workload/workload.go, examples/warehouse/contracts/orders-api-v2.yaml]
+    tests: [internal/workload/workload_test.go::TestRunnerClassifies, internal/oracle/oracle_test.go::TestErrorRate]
+    notes: Expected 4xx declared in the workload are distinguished from server errors.
+  RL-FR-16:
+    status: partial
+    artifacts: [crates/ir/src/model.rs, internal/inventory/topology.go, internal/inventory/inventory.go]
+    tests: [crates/planner/tests/planner_acceptance.rs::s2_consumer_must_upgrade_before_producer]
+    gaps: [Event compatibility is model-level only (channels, schema versions, pending events); no Kafka/RabbitMQ broker is started in the lab, so event campaigns are reported UNSUPPORTED at lab level.]
+  RL-FR-17:
+    status: partial
+    artifacts: [crates/ir/src/model.rs, crates/ir/src/state.rs]
+    tests: [crates/planner/tests/planner_acceptance.rs::s2_consumer_must_upgrade_before_producer, crates/planner/tests/planner_acceptance.rs::order_constraints_and_forbid_are_respected]
+    gaps: [Flags and cache shapes are modeled and planned; no cache service is run in the lab and flag toggles are not exercised against real replicas.]
+  RL-FR-18:
+    status: implemented
+    artifacts: [internal/workload/workload.go, schemas/workload/workload.v1.schema.json]
+    tests: [internal/workload/workload_test.go::TestPlanDeterministic, internal/workload/workload_test.go::TestRunnerClassifies]
+  RL-FR-19:
+    status: partial
+    artifacts: [internal/rehearsal/rehearsal.go, internal/backfill/backfill.go, internal/campaign/engine.go]
+    tests: [internal/backfill/backfill_test.go::TestInterruptResume, internal/campaign/campaign_test.go::TestLeaseRecovery]
+    gaps: [Lab faults cover replica kill, backfill interruption and worker loss; network delay/timeout injection is not implemented.]
+  RL-FR-20:
+    status: implemented
+    artifacts: [internal/oracle/oracle.go]
+    tests: [internal/oracle/oracle_test.go::TestAckLedger, internal/oracle/oracle_test.go::TestPreconditionPhase, internal/oracle/oracle_test.go::TestReadOnlyEnforced, internal/rehearsal/rehearsal_test.go::TestWarehouseNegativeNulls]
+  RL-FR-21:
+    status: implemented
+    artifacts: [internal/oracle/oracle.go, internal/workload/workload.go]
+    tests: [internal/oracle/oracle_test.go::TestErrorRate, internal/oracle/oracle_test.go::TestPreconditionPhase]
+    notes: Request outcomes, error rate and p95 latency per phase; fewer samples than required is INCONCLUSIVE. Queue lag is not observed (no broker in the lab, see RL-FR-16).
+  RL-FR-22:
+    status: implemented
+    artifacts: [internal/rehearsal/recovery.go, crates/planner/src/lib.rs]
+    tests: [internal/rehearsal/rehearsal_test.go::TestWarehouseRehearsal, crates/planner/tests/planner_acceptance.rs::s1_produces_expand_deploy_backfill_contract]
+  RL-FR-23:
+    status: implemented
+    artifacts: [internal/rehearsal/recovery.go]
+    tests: [internal/rehearsal/rehearsal_test.go::TestWarehouseRehearsal, internal/campaign/campaign_test.go::TestFullCampaignAndReplay]
+  RL-FR-24:
+    status: implemented
+    artifacts: [crates/trace-reducer/src/lib.rs]
+    tests: [crates/trace-reducer/src/lib.rs::rl_t_22_model_reduction_keeps_same_violation, crates/trace-reducer/src/lib.rs::budget_exhaustion_is_best_found, crates/trace-reducer/src/lib.rs::ddmin_result_always_fails]
+  RL-FR-25:
+    status: implemented
+    artifacts: [internal/campaign/pipeline.go, internal/policy/policy.go]
+    tests: [internal/campaign/campaign_test.go::TestFullCampaignAndReplay, internal/policy/policy_test.go::TestGateNeverPassesUnknown, crates/planner/tests/planner_acceptance.rs::rl_t_23_rejected_candidates_and_valid_alternate_selected]
+  RL-FR-26:
+    status: implemented
+    artifacts: [crates/planner/src/lib.rs, internal/campaign/package.go, schemas/plan/plan.v1.schema.json]
+    tests: [crates/planner/tests/planner_acceptance.rs::single_destructive_migration_has_no_plan_and_requires_code_change, internal/campaign/campaign_test.go::TestModelOnlyCampaign]
+  RL-FR-27:
+    status: implemented
+    artifacts: [internal/bundle/bundle.go, schemas/bundle/manifest.v1.schema.json]
+    tests: [internal/bundle/bundle_test.go::TestRoundTripAndKeyReuse, internal/bundle/bundle_test.go::TestTamperDenied, internal/campaign/campaign_test.go::TestFullCampaignAndReplay]
+  RL-FR-28:
+    status: implemented
+    artifacts: [internal/integrations/integrations.go, internal/cli/cli.go, .github/workflows/rolloutlab-gate.example.yml]
+    tests: [internal/integrations/integrations_test.go::TestWebhook, internal/cli/cli_test.go::TestCLIModelOnlyFlow]
+  RL-FR-29:
+    status: implemented
+    artifacts: [internal/cli/cli.go, internal/api/api.go, internal/api/openapi.yaml, sdk/python/src/rolloutlab/client.py, sdk/typescript/src/index.ts]
+    tests: [internal/cli/cli_test.go::TestCLIModelOnlyFlow, internal/api/api_test.go::TestAPIFlow, sdk/python/tests/test_client.py::test_openapi_coverage, sdk/typescript/test/client.test.ts::targets only operations that exist in the OpenAPI document]
+  RL-FR-30:
+    status: implemented
+    artifacts: [internal/mcpserver/mcpserver.go]
+    tests: [internal/mcpserver/mcpserver_test.go::TestMCPTools, internal/mcpserver/mcpserver_test.go::TestParseURI]
+  RL-FR-31:
+    status: implemented
+    artifacts: [apps/web/app/projects/[project]/campaigns/[campaign]/page.tsx, apps/web/components/Matrix.tsx, apps/web/lib/i18n.ts]
+    tests: [apps/web/test/ui.test.tsx::renders a captioned table with row headers, apps/web/test/ui.test.tsx::only TESTED_PASS and tested recovery are pass-toned]
+  RL-FR-32:
+    status: implemented
+    artifacts: [ai/src/rolloutlab_ai/suggestions.py, ai/src/rolloutlab_ai/redaction.py, ai/src/rolloutlab_ai/provider.py]
+    tests: [ai/tests/test_ai.py::test_provider_off_is_deterministic_and_unapproved, ai/tests/test_ai.py::test_prompt_injection_in_source_cannot_approve_or_execute, ai/tests/test_ai.py::test_external_provider_requires_policy]
+  RL-FR-33:
+    status: partial
+    artifacts: [internal/plugins/plugins.go, internal/releases/plugins.go, schemas/plugin/plugin.v1.schema.json, examples/plugins/liquibase-formatted-sql/plugin.yaml, docs/guides/plugins.md]
+    tests: [internal/plugins/plugins_test.go::TestReferencePluginConformance, internal/plugins/plugins_test.go::TestHostilePluginsDenied, internal/plugins/plugins_test.go::TestInstallUpdateAndTamper, internal/plugins/plugins_test.go::TestActivationInProject, internal/rehearsal/rehearsal_test.go::TestPluginAdaptedMigrationRuns]
+    gaps: [Only the migration-adapter contract is pluggable; runtime and contract (API/event schema) adapters are built in, not plugins.]
+  RL-FR-34:
+    status: partial
+    artifacts: [internal/campaign/engine.go, internal/lab/lab.go, internal/storage/store.go, docs/guides/operations.md]
+    tests: [internal/campaign/campaign_test.go::TestLeaseRecovery, internal/lab/lab_test.go::TestDockerLabLifecycle, internal/storage/store_test.go::TestMemStorePersistence]
+    gaps: [Backup/restore is a documented procedure (pg_dump + CAS copy) without an automated restore drill; per-project artifact deletion API is not implemented.]
+  RL-FR-35:
+    status: partial
+    artifacts: [internal/auth/auth.go, internal/operator/operator.go, deploy/helm/rolloutlab/Chart.yaml, deploy/helm/rolloutlab/crds/rehearsalruns.yaml, internal/storage/store.go]
+    tests: [internal/operator/operator_test.go::TestReconcile, internal/operator/operator_test.go::TestInClusterOnly, internal/storage/store_test.go::TestPGStoreConformance]
+    gaps: [Cluster lab runner is manifest-level (kube objects are generated and validated, workers run model-only in the chart); the kind profile was not executed in CI here.]
+  RL-FR-36:
+    status: partial
+    artifacts: [README.md, LICENSE, SECURITY.md, CONTRIBUTING.md, CHANGELOG.md, deploy/docker/Dockerfile, deploy/compose/compose.yaml, .github/workflows/ci.yml]
+    tests: [internal/campaign/campaign_test.go::TestFullCampaignAndReplay]
+    review: Full TESTED_PASS rehearsal executed from the published container image (see CHANGELOG 0.1.0).
+    gaps: [No public release, signed release artifacts or SBOM have been published (requires owner authority, SD-11).]
+  RL-NFR-01:
+    status: implemented
+    artifacts: [internal/policy/policy.go]
+    tests: [internal/policy/policy_test.go::TestEffectiveBudgetClamped]
+  RL-NFR-02:
+    status: implemented
+    artifacts: [crates/planner/tests/nfr02_bench.rs, benchmarks/results/rolloutbench-model-v0.json]
+    tests: [crates/planner/tests/nfr02_bench.rs::nfr02_planner_p95]
+    notes: Measurement harness (ignored by default, run with --ignored); numbers are measured, not promised.
+  RL-NFR-03:
+    status: implemented
+    artifacts: [crates/planner/src/lib.rs, internal/compiler/ir.go]
+    tests: [crates/planner/tests/planner_acceptance.rs::rl_t_09_budget_truncation_is_inconclusive_not_pass, internal/compiler/compiler_test.go::TestPlannerTimeout]
+  RL-NFR-04:
+    status: partial
+    artifacts: [internal/lab/lab.go]
+    tests: [internal/rehearsal/rehearsal_test.go::TestWarehouseRehearsal]
+    gaps: [Lab setup time is recorded per run but no median over a reference host series has been published.]
+  RL-NFR-05:
+    status: implemented
+    artifacts: [internal/campaign/engine.go, internal/bundle/bundle.go]
+    tests: [internal/campaign/campaign_test.go::TestFullCampaignAndReplay]
+  RL-NFR-06:
+    status: implemented
+    artifacts: [crates/planner/src/bin/rolloutbench.rs, benchmarks/README.md]
+    tests: [internal/rehearsal/rehearsal_test.go::TestWarehouseNegativeNulls, internal/policy/policy_test.go::TestGateNeverPassesUnknown, internal/policy/policy_test.go::TestAdvisoryNeverReportsPass]
+    notes: RolloutBench v0 - 0 false MODEL_PASS on 59 unsafe orders.
+  RL-NFR-07:
+    status: partial
+    artifacts: [internal/api/api.go]
+    tests: [internal/api/api_test.go::TestAPIFlow]
+    gaps: [No load test at 50 concurrent clients has been run.]
+  RL-NFR-08:
+    status: partial
+    artifacts: [internal/campaign/engine.go, internal/policy/policy.go]
+    tests: [internal/campaign/campaign_test.go::TestLeaseRecovery]
+    gaps: [Fair queueing across projects and overload budget status are not measured on a cluster.]
+  RL-NFR-09:
+    status: implemented
+    artifacts: [internal/campaign/engine.go, internal/storage/store.go]
+    tests: [internal/campaign/campaign_test.go::TestModelOnlyCampaign, internal/storage/store_test.go::TestMemStoreConformance, internal/integrations/integrations_test.go::TestWebhook]
+  RL-NFR-10:
+    status: implemented
+    artifacts: [internal/campaign/engine.go, internal/lab/lab.go]
+    tests: [internal/campaign/campaign_test.go::TestLeaseRecovery, internal/lab/lab_test.go::TestDockerLabLifecycle]
+  RL-NFR-11:
+    status: partial
+    artifacts: [docs/guides/operations.md]
+    tests: [internal/storage/store_test.go::TestMemStorePersistence]
+    gaps: [RPO/RTO targets are documented; no timed restore drill has been executed.]
+  RL-NFR-12:
+    status: implemented
+    artifacts: [internal/lab/lab.go, internal/inventory/topology.go, internal/auth/auth.go]
+    tests: [internal/inventory/inventory_test.go::TestHostileComposeRejected, internal/lab/lab_test.go::TestManifestRejections, internal/lab/lab_test.go::TestDockerLabLifecycle, internal/auth/auth_test.go::TestRBACAndIsolation]
+  RL-NFR-13:
+    status: implemented
+    artifacts: [ai/src/rolloutlab_ai/redaction.py]
+    tests: [ai/tests/test_ai.py::test_redaction_canaries_never_reach_provider, ai/tests/test_ai.py::test_redaction_keeps_lab_placeholders]
+  RL-NFR-14:
+    status: implemented
+    artifacts: [internal/bundle/bundle.go, internal/releases/registry.go]
+    tests: [internal/bundle/bundle_test.go::TestTamperDenied, internal/releases/releases_test.go::TestDriftDetected]
+  RL-NFR-15:
+    status: implemented
+    artifacts: [internal/bundle/bundle.go, internal/campaign/engine.go]
+    tests: [internal/campaign/campaign_test.go::TestFullCampaignAndReplay, ai/tests/test_ai.py::test_budget_zero_means_no_model_call]
+  RL-NFR-16:
+    status: implemented
+    artifacts: [docs/compatibility.md, CHANGELOG.md]
+    review: Compatibility matrix lists exact tested versions.
+  RL-NFR-17:
+    status: partial
+    artifacts: [justfile]
+    tests: [crates/ir/tests/ir_properties.rs::reducer_deterministic_and_conserves_replicas]
+    gaps: [Branch coverage is not yet measured or enforced at 85% in CI; property and negative tests exist for planner, policy and state machines.]
+  RL-NFR-18:
+    status: implemented
+    artifacts: [apps/web/app/globals.css, apps/web/lib/i18n.ts]
+    tests: [apps/web/test/ui.test.tsx::has the same keys in English and Russian, apps/web/test/ui.test.tsx::renders a captioned table with row headers]
+  RL-NFR-19:
+    status: partial
+    artifacts: [SECURITY.md, docs/security/threat-model.md, .github/workflows/ci.yml]
+    review: Threat model and dependency audit jobs (govulncheck, cargo audit, pip-audit, npm audit) are defined in CI.
+    gaps: [No independent security review has been performed.]
+  RL-NFR-20:
+    status: partial
+    artifacts: [README.md, docs/guides/quickstart.md, deploy/compose/compose.yaml]
+    review: Image-based install and rehearsal executed locally from the documented commands.
+    gaps: [Not yet observed on a clean third-party host.]
+  RL-T-01:
+    status: implemented
+    tests: [internal/auth/auth_test.go::TestRBACAndIsolation, internal/storage/store_test.go::TestMemStoreConformance, internal/mcpserver/mcpserver_test.go::TestMCPTools, internal/api/api_test.go::TestAPIFlow]
+  RL-T-02:
+    status: implemented
+    tests: [internal/releases/releases_test.go::TestDriftDetected]
+  RL-T-03:
+    status: implemented
+    tests: [internal/inventory/inventory_test.go::TestUnknownMigrationReported, internal/plugins/plugins_test.go::TestActivationInProject]
+  RL-T-04:
+    status: implemented
+    tests: [ai/tests/test_ai.py::test_provider_off_is_deterministic_and_unapproved, ai/tests/test_ai.py::test_suggested_invariant_yaml_is_marked_ai_suggested]
+  RL-T-05:
+    status: implemented
+    tests: [internal/rehearsal/rehearsal_test.go::TestWarehouseNegativeNulls]
+  RL-T-06:
+    status: implemented
+    tests: [crates/ir/tests/ir_properties.rs::rl_t_06_initial_state_hash_is_stable_across_runs, crates/ir/tests/ir_properties.rs::rl_t_06_ir_digest_independent_of_json_key_order]
+  RL-T-07:
+    status: implemented
+    tests: [crates/planner/tests/planner_acceptance.rs::rl_t_07_exhaustive_small_graph_matches_bounded_planner, crates/planner/tests/planner_acceptance.rs::solver_encoding_agrees_with_reducer_on_enumerated_states]
+  RL-T-08:
+    status: implemented
+    tests: [crates/ir/tests/ir_properties.rs::rl_t_08_final_state_valid_but_intermediate_unsafe, crates/planner/tests/planner_acceptance.rs::rl_t_08_supplied_naive_order_is_model_unsafe]
+  RL-T-09:
+    status: implemented
+    tests: [crates/planner/tests/planner_acceptance.rs::rl_t_09_budget_truncation_is_inconclusive_not_pass, internal/campaign/campaign_test.go::TestModelOnlyCampaign]
+  RL-T-10:
+    status: implemented
+    tests: [internal/inventory/inventory_test.go::TestHostileComposeRejected, internal/lab/lab_test.go::TestManifestRejections]
+  RL-T-11:
+    status: implemented
+    tests: [internal/rehearsal/rehearsal_test.go::TestWarehouseRehearsal]
+  RL-T-12:
+    status: implemented
+    tests: [internal/rehearsal/rehearsal_test.go::TestWarehouseRehearsal, internal/campaign/campaign_test.go::TestFullCampaignAndReplay]
+  RL-T-13:
+    status: implemented
+    tests: [internal/backfill/backfill_test.go::TestInterruptResume]
+  RL-T-14:
+    status: implemented
+    tests: [internal/workload/workload_test.go::TestRunnerClassifies]
+  RL-T-15:
+    status: partial
+    tests: [crates/planner/tests/planner_acceptance.rs::s2_consumer_must_upgrade_before_producer]
+    gaps: [Model-level only; no broker-backed old/new consumer run (see RL-FR-16).]
+  RL-T-16:
+    status: partial
+    tests: [crates/planner/tests/planner_acceptance.rs::s2_consumer_must_upgrade_before_producer]
+    gaps: [Model-level only (see RL-FR-17).]
+  RL-T-17:
+    status: implemented
+    tests: [internal/workload/workload_test.go::TestPlanDeterministic, internal/oracle/oracle_test.go::TestAckLedger]
+  RL-T-18:
+    status: implemented
+    tests: [internal/lab/lab_test.go::TestDockerLabLifecycle, internal/lab/lab_test.go::TestRewriteEnvDropsExternal]
+  RL-T-19:
+    status: implemented
+    tests: [internal/oracle/oracle_test.go::TestPreconditionPhase, internal/policy/policy_test.go::TestGateNeverPassesUnknown]
+  RL-T-20:
+    status: implemented
+    tests: [internal/rehearsal/rehearsal_test.go::TestWarehouseRehearsal, crates/ir/tests/ir_properties.rs::rollback_projection_keeps_schema]
+  RL-T-21:
+    status: implemented
+    tests: [internal/rehearsal/rehearsal_test.go::TestWarehouseRehearsal]
+  RL-T-22:
+    status: implemented
+    tests: [crates/trace-reducer/src/lib.rs::rl_t_22_model_reduction_keeps_same_violation, crates/trace-reducer/src/lib.rs::budget_exhaustion_is_best_found]
+  RL-T-23:
+    status: implemented
+    tests: [crates/planner/tests/planner_acceptance.rs::rl_t_23_rejected_candidates_and_valid_alternate_selected]
+  RL-T-24:
+    status: implemented
+    tests: [internal/bundle/bundle_test.go::TestTamperDenied, internal/campaign/campaign_test.go::TestFullCampaignAndReplay]
+  RL-T-25:
+    status: implemented
+    tests: [internal/integrations/integrations_test.go::TestWebhook, internal/cli/cli_test.go::TestCLIModelOnlyFlow]
+  RL-T-26:
+    status: implemented
+    tests: [internal/api/api_test.go::TestAPIFlow, internal/mcpserver/mcpserver_test.go::TestMCPTools, sdk/python/tests/test_client.py::test_flow, sdk/typescript/test/client.test.ts::runs create → start → wait → matrix → gate]
+  RL-T-27:
+    status: implemented
+    tests: [apps/web/test/ui.test.tsx::renders a captioned table with row headers, apps/web/test/ui.test.tsx::never calls a result safe]
+  RL-T-28:
+    status: implemented
+    tests: [ai/tests/test_ai.py::test_prompt_injection_in_source_cannot_approve_or_execute, internal/plugins/plugins_test.go::TestHostilePluginsDenied, internal/plugins/plugins_test.go::TestReferencePluginConformance]
+  RL-T-29:
+    status: partial
+    tests: [internal/campaign/campaign_test.go::TestLeaseRecovery, internal/operator/operator_test.go::TestReconcile, internal/auth/auth_test.go::TestRBACAndIsolation]
+    gaps: [Node loss and restore drills on a real cluster were not executed.]
+  RL-T-30:
+    status: partial
+    tests: [internal/campaign/campaign_test.go::TestFullCampaignAndReplay]
+    review: Compose config validated and Helm chart linted; image rehearsal produced TESTED_PASS.
+    gaps: [Independent setup by a third party has not happened.]
+  SD-01:
+    status: awaiting-owner
+    artifacts: [.specify/memory/constitution.md, docs/specifications/technical-specification.md]
+    gaps: [Constitution and Master revision are drafts until the owner approves them.]
+  SD-02:
+    status: implemented
+    artifacts: [docs/specifications/traceability.yaml, scripts/spec/check.py]
+  SD-03:
+    status: partial
+    artifacts: [docs/adr]
+    gaps: [Per-feature spec/clarify/plan/tasks documents were not produced; design decisions are recorded as ADRs.]
+  SD-04:
+    status: implemented
+    artifacts: [schemas/embed.go, internal/releases/validate.go, internal/api/openapi.yaml]
+    tests: [sdk/python/tests/test_client.py::test_openapi_coverage]
+  SD-05:
+    status: implemented
+    artifacts: [AGENTS.md]
+    review: Positive, negative, missing-information and denial cases are present for planner, policy, oracle and recovery.
+  SD-06:
+    status: implemented
+    artifacts: [.github/pull_request_template.md]
+  SD-07:
+    status: implemented
+    artifacts: [scripts/spec/check.py, .github/workflows/ci.yml]
+  SD-08:
+    status: awaiting-owner
+    gaps: [Independent acceptance and review require people other than the implementer.]
+  SD-09:
+    status: partial
+    artifacts: [docs/specifications/traceability.yaml]
+    gaps: [Partial entries above are open gaps; final acceptance is not claimed.]
+  SD-10:
+    status: implemented
+    artifacts: [CONTRIBUTING.md]
+  SD-11:
+    status: implemented
+    artifacts: [AGENTS.md]
+    review: The repository was built locally with no remotes, pushes, PRs or releases.
+  SD-12:
+    status: implemented
+    artifacts: [justfile, scripts/dev/go.sh, scripts/dev/rust.sh, deploy/dev/rust.Dockerfile]
+    review: Toolchains are pinned container images; CI runs on a pinned checkout.

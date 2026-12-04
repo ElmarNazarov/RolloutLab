@@ -1,0 +1,13 @@
+# Architecture decision records
+
+Format: context, decision, consequences, alternatives considered. Status `accepted` means accepted
+by the implementer; the owner's approval is tracked under SD-01.
+
+| ADR | Title |
+|---|---|
+| [0001](0001-planner-as-isolated-rust-process.md) | Planner as an isolated Rust process with a JSON contract |
+| [0002](0002-docker-engine-lab-with-internal-networks.md) | Lab on the Docker Engine API with internal networks |
+| [0003](0003-durable-campaigns-without-workflow-engine.md) | Durable campaigns on the metadata store, no workflow engine |
+| [0004](0004-builtin-finite-solver-with-smtlib-export.md) | Built-in finite solver, SMT-LIB export, optional external solver |
+| [0005](0005-declarative-plugins.md) | Declarative plugins, no plugin code execution |
+| [0006](0006-minimal-web-stack.md) | Minimal web stack |

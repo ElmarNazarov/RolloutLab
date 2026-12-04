@@ -1,0 +1,43 @@
+# Threat model
+
+Scope: RolloutLab control plane, lab runtime, interfaces (REST, CLI, MCP, webhooks, UI), bundles,
+AI package and plugins. Out of scope: the security of the user's own applications (they run only in
+the lab) and of the container engine itself.
+
+## Assets
+
+Project registries and release inputs; approvals; campaign evidence and bundles; the bundle
+signing key; service tokens and OIDC sessions; webhook secrets; lab credentials; the host running
+the lab.
+
+## Attacker assumptions
+
+A1 an external party controlling a webhook payload or a pull request's files; A2 a member of
+another project; A3 a malicious or compromised model provider / prompt-injected text; A4 a guest
+workload inside the lab trying to escape or reach the network; A5 a malicious plugin or bundle
+author; A6 a network attacker between client and server.
+
+## Threat matrix
+
+| # | Threat | Entry | Mitigation | Verification | Residual risk |
+|---|---|---|---|---|---|
+| T1 | Cross-project read/write (IDOR) | REST, MCP, artifacts | per-entity authorization, not-found for non-members, project-bound tokens | RL-T-01: `TestRBACAndIsolation`, `TestMCPTools`, `TestAPIFlow`, store conformance | bugs in new endpoints; covered by the route-level authz test |
+| T2 | Guest escape / host access | lab manifests, compose files | manifests built only by the control plane; privileged, host mounts, capabilities, host network, published ports rejected | RL-T-10: `TestHostileComposeRejected`, `TestManifestRejections` | container-engine vulnerabilities; Docker socket on the personal profile is root-equivalent |
+| T3 | Egress / external side effects from the lab | guest workloads, env values | internal networks without gateway; env values pointing outside are dropped | RL-T-18: `TestDockerLabLifecycle`, `TestRewriteEnvDropsExternal` | DNS-free covert channels through the shared engine are not modeled |
+| T4 | Executing attacker-supplied shell | registry files, bundles, model output, plugins | no execution path for shell text; backfills and workloads are typed; plugins are data | `TestValidateRejectsExpressions`, `test_schema_rejects_unknown_fields_and_shell`, `TestHostilePluginsDenied`, `rejects_shell_like_targets` | — |
+| T5 | Prompt injection makes AI approve or run things | source snippets | AI output is untrusted typed data; suggestions are never approved; no tool to approve | RL-T-04, RL-T-28: `test_prompt_injection_in_source_cannot_approve_or_execute` | misleading suggestions still need human review |
+| T6 | Secret leakage to model, telemetry, bundles | AI redaction, exports | redaction with canaries, secrets referenced by name, lab-generated credentials | RL-NFR-13: `test_redaction_canaries_never_reach_provider` | secrets embedded in unusual encodings |
+| T7 | Tampered or forged bundle | import, replay | Ed25519 signatures over manifest and file digests, trusted signer list, path validation | RL-T-24: `TestTamperDenied` | compromise of the signing key on the host |
+| T8 | Replay or duplicate webhook triggering double work | webhooks | HMAC/token verification, delivery de-duplication, idempotency keys | RL-T-25: `TestWebhook` | — |
+| T9 | Input drift after approval (confused deputy) | release inputs | digests of every input; approvals bound to digests; drift invalidates results | RL-T-02: `TestDriftDetected` | — |
+| T10 | Supply chain: plugin update silently changes behaviour | plugins | explicit local install, digest pins, re-hash on load, capability-change refusal | `TestInstallUpdateAndTamper` | reviewers must read the plugin's data rules |
+| T11 | Denial of service | large inputs, planner, labs | size limits, bounded planner (states, depth, timeout), budgets clamped by server caps, lab leases and reaper | RL-T-09, `TestEffectiveBudgetClamped`, `TestPlannerTimeout`, `TestLeaseRecovery` | resource exhaustion on the shared Docker host |
+| T12 | Credential theft in the browser | web UI | token only in an HTTP-only cookie behind a same-origin proxy with Origin checks; CSP | UI code review; `apps/web/app/api/rl/[...path]/route.ts` | XSS in dependencies |
+| T13 | Plaintext token interception | API | loopback by default; TLS or explicit behind-proxy flag required otherwise; SDKs refuse plain HTTP to non-loopback hosts | `test_plain_http_only_on_loopback`, TS SDK test | misconfigured proxies |
+| T14 | Production impact | any | no deploy endpoint; Kubernetes contexts limited to `kind-rolloutlab*`; operator only creates campaigns | `TestKubeContextGuard`, `TestInClusterOnly` | — |
+
+## Verdict integrity
+
+A security-relevant property in its own right: `UNKNOWN`, `INCONCLUSIVE`, `NO_TESTED_PLAN`,
+`MODEL_ONLY` and infrastructure errors never map to a passing gate (`TestGateNeverPassesUnknown`,
+`TestAdvisoryNeverReportsPass`, web `never calls a result safe`).
