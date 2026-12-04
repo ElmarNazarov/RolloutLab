@@ -4,6 +4,7 @@ Typed, dependency-free client for the RolloutLab `/v1` API.
 
 ```python
 from rolloutlab import Client
+
 c = Client("https://rolloutlab.internal", token, "demo-order")
 rel = c.create_release("release.yaml")
 job = c.wait(c.start_campaign(rel["id"])["id"])
