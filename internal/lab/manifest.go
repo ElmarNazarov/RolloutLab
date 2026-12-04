@@ -18,9 +18,24 @@ const (
 	DBHost = "postgres"
 )
 
-// DSN is the database URL valid inside the lab network.
-func DSN() string {
-	return (&url.URL{Scheme: "postgresql", User: url.UserPassword(DBUser, LabSecretValue), Host: DBHost + ":5432", Path: DBName}).String() + "?sslmode=disable"
+// DSN is the database URL valid for services inside the lab network.
+func DSN() string { return dsnFor(DBHost) }
+
+func dsnFor(host string) string {
+	return (&url.URL{Scheme: "postgresql", User: url.UserPassword(DBUser, LabSecretValue), Host: host + ":5432", Path: DBName}).String() + "?sslmode=disable"
+}
+
+// WorkerDSN is the database URL the worker uses for this lab. It names the lab's own database
+// container, so a worker attached to several lab networks never reaches another lab's database.
+func (l *Lab) WorkerDSN() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for _, in := range l.Instances {
+		if in.Role == "database" {
+			return dsnFor(in.Host)
+		}
+	}
+	return DSN()
 }
 
 var urlEnv = regexp.MustCompile(`^[a-z][a-z0-9+.-]*://`)

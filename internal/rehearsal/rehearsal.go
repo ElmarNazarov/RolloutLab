@@ -38,7 +38,7 @@ type Env struct {
 	Seed       int64
 	// Emit receives progress events (persisted by the campaign engine).
 	Emit func(Event)
-	// DSN overrides the lab database address (tests); default lab.DSN().
+	// DSN overrides the lab database address (tests); default is the lab's own database container.
 	DSN string
 }
 
@@ -162,7 +162,7 @@ func (e *Env) service(name string) *inventory.Service {
 func (s *session) targets(svc, ver string) []workload.Target {
 	var out []workload.Target
 	for _, in := range s.l.Replicas(svc, ver) {
-		out = append(out, workload.Target{Service: svc, Version: in.Version, Replica: in.Host, BaseURL: fmt.Sprintf("http://%s:%d", in.Host, in.Port)})
+		out = append(out, workload.Target{Service: svc, Version: in.Version, Replica: in.Alias, BaseURL: fmt.Sprintf("http://%s:%d", in.Host, in.Port)})
 	}
 	return out
 }
@@ -182,7 +182,7 @@ func (e *Env) open(ctx context.Context, labID string) (*session, error) {
 	e.emit(t, Event{Kind: "lab.up", Detail: fmt.Sprintf("%d infrastructure containers", len(l.Instances)), DurationMs: time.Since(start).Milliseconds()})
 	dsn := e.DSN
 	if dsn == "" {
-		dsn = lab.DSN()
+		dsn = l.WorkerDSN()
 	}
 	if s.db, err = labdb.Connect(ctx, dsn); err != nil {
 		s.close(ctx)

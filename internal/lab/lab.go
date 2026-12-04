@@ -99,7 +99,8 @@ type Instance struct {
 	Service string `json:"service,omitempty"`
 	Version string `json:"version,omitempty"`
 	Index   int    `json:"index"`
-	Host    string `json:"host"` // network alias reachable from the worker
+	Host    string `json:"host"`  // unique container name the worker dials (see start)
+	Alias   string `json:"alias"` // stable in-lab alias (e.g. api-v1-0), identical across labs
 	Port    int    `json:"port,omitempty"`
 }
 
@@ -278,7 +279,10 @@ func (d *DockerRuntime) start(ctx context.Context, l *Lab, c ContainerDecl, inde
 	if err != nil {
 		return nil, domain.Wrap(domain.CodeInternal, err, "create %s", name)
 	}
-	in := &Instance{Name: name, ID: id, Role: c.Role, Service: c.Service, Version: c.Version, Index: index, Host: aliases[0], Port: c.Port}
+	// The worker joins several lab networks at once (parallel labs), where shared aliases such as
+	// "postgres" are ambiguous. It therefore addresses instances by their globally unique container
+	// name; the aliases stay for traffic inside the lab network.
+	in := &Instance{Name: name, ID: id, Role: c.Role, Service: c.Service, Version: c.Version, Index: index, Host: name, Alias: aliases[0], Port: c.Port}
 	l.mu.Lock()
 	l.Instances[name] = in
 	l.mu.Unlock()
