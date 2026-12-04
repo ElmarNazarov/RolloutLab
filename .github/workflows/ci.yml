@@ -1,0 +1,120 @@
+# RolloutLab CI. Pinned toolchains; no secrets are needed; nothing is deployed or published.
+name: ci
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  spec:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with: {python-version: "3.13"}
+      - run: python3 scripts/spec/check.py
+
+  rust:
+    runs-on: ubuntu-24.04
+    container: rust:1.100.1-bookworm
+    steps:
+      - uses: actions/checkout@v5
+      - run: rustup component add clippy rustfmt
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: cargo test --workspace --locked
+      - run: cargo run -q --release --locked -p rolloutlab-planner --bin rolloutbench > rolloutbench.json
+      - run: cargo build --release --locked -p rolloutlab-planner
+      - uses: actions/upload-artifact@v4
+        with:
+          name: planner
+          path: target/release/rolloutlab-planner
+      - uses: actions/upload-artifact@v4
+        with: {name: rolloutbench, path: rolloutbench.json}
+
+  go:
+    needs: rust
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:17.6-bookworm
+        env: {POSTGRES_PASSWORD: ci-only, POSTGRES_DB: rolloutlab}
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U postgres" --health-interval 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with: {go-version: "1.27.5"}
+      - uses: actions/download-artifact@v5
+        with: {name: planner, path: bin}
+      - run: chmod +x bin/rolloutlab-planner
+      - run: test -z "$(gofmt -l cmd internal schemas examples)"
+      - run: go vet ./...
+      - name: unit and contract tests
+        env:
+          ROLLOUTLAB_PLANNER: ${{ github.workspace }}/bin/rolloutlab-planner
+          ROLLOUTLAB_TEST_PG_DSN: postgres://postgres:ci-only@localhost:5432/rolloutlab?sslmode=disable
+        run: go test -count=1 ./...
+      - name: lab tests (local Docker engine, internal networks only)
+        env:
+          ROLLOUTLAB_PLANNER: ${{ github.workspace }}/bin/rolloutlab-planner
+          ROLLOUTLAB_TEST_DOCKER: "1"
+        run: |
+          docker build -q -t rolloutlab-example/warehouse-api:v1 examples/warehouse/app/v1
+          docker build -q -t rolloutlab-example/warehouse-api:v2 examples/warehouse/app/v2
+          # Lab workers must share the lab network, so the tests run inside a container.
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "$PWD:/src" -w /src \
+            -e ROLLOUTLAB_PLANNER=/src/bin/rolloutlab-planner -e ROLLOUTLAB_TEST_DOCKER=1 -e CGO_ENABLED=0 \
+            golang:1.27.5-bookworm go test -count=1 ./internal/lab/ ./internal/rehearsal/ ./internal/campaign/
+      - run: go install golang.org/x/vuln/cmd/govulncheck@v1.1.4 && govulncheck ./...
+
+  python:
+    runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        pkg: [ai, sdk/python]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with: {python-version: "3.13"}
+      - working-directory: ${{ matrix.pkg }}
+        run: |
+          pip install -q -e ".[dev]"
+          ruff format --check && ruff check && mypy src
+          python -m pytest -q
+
+  typescript:
+    runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        pkg: [sdk/typescript, apps/web]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: {node-version: "22"}
+      - working-directory: ${{ matrix.pkg }}
+        run: |
+          npm ci --no-audit --no-fund
+          npx tsc --noEmit
+          npx vitest run
+      - if: matrix.pkg == 'apps/web'
+        working-directory: apps/web
+        run: npx next build
+
+  deploy-config:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - run: docker build -f deploy/docker/Dockerfile -t rolloutlab/rolloutlab:ci .
+      - run: docker run --rm -e ROLLOUTLAB_NO_LAB=1 rolloutlab/rolloutlab:ci doctor
+      - run: |
+          cd deploy/compose && mkdir -p secrets && echo ci > secrets/metadata_password && echo ci > secrets/metadata_dsn
+          docker compose -f compose.yaml config -q
+      - uses: azure/setup-helm@v4
+        with: {version: v3.19.0}
+      - run: helm lint deploy/helm/rolloutlab && helm template t deploy/helm/rolloutlab --set operator.enabled=true > /dev/null

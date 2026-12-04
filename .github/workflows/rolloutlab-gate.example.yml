@@ -1,0 +1,26 @@
+# Example consumer workflow (RL-FR-28): rehearse a release on a self-hosted runner that has the
+# local Docker engine, then gate the pull request on the evidence. Copy into your own repository.
+# The gate never passes UNKNOWN, INCONCLUSIVE, NO_TESTED_PLAN or MODEL_ONLY in strict mode.
+name: rolloutlab-gate
+on:
+  pull_request:
+    paths: ["migrations/**", "deploy/**", "rolloutlab.yaml", "release*.yaml"]
+permissions:
+  contents: read
+jobs:
+  gate:
+    # The RolloutLab server runs the rehearsal in its own isolated lab; this job only asks for it
+    # and waits. The CI token has read+start scopes and cannot approve: reviewers approve the
+    # digest-bound inputs in RolloutLab, otherwise the job exits 2 (WAITING_APPROVAL).
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with: {python-version: "3.13"}
+      # The SDK is not on PyPI yet: install it from your internal index or a vendored copy.
+      - run: pip install rolloutlab==0.1.0
+      - name: Rehearse and gate (exit 0 ok, 2 policy/approval, 3 unsafe, 4 inconclusive, 5 infra)
+        env:
+          ROLLOUTLAB_SERVER: ${{ vars.ROLLOUTLAB_SERVER }}
+          ROLLOUTLAB_TOKEN: ${{ secrets.ROLLOUTLAB_TOKEN }}
+        run: python .github/rolloutlab/ci_gate.py demo-order release.yaml   # copy of sdk/python/examples/ci_gate.py

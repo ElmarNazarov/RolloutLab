@@ -1,0 +1,54 @@
+# Compatibility matrix (0.1.0-dev)
+
+Only the combinations below were exercised. Anything else is unsupported until tested; RolloutLab
+reports unsupported inputs as `UNSUPPORTED` rather than guessing.
+
+## Host and toolchains
+
+| Component | Tested version | Notes |
+|---|---|---|
+| Docker Engine (lab runtime) | 29.7.2 (Docker Desktop, WSL2 backend) | Engine API over the local socket; labs on internal bridge networks |
+| Go | 1.27.5 (`golang:1.27.5-bookworm`) | |
+| Rust | 1.100.1 (`rust:1.100.1-bookworm`) | |
+| Python | 3.13 (`python:3.13-slim`) | AI package and SDK require ≥ 3.12 |
+| Node.js | 22 (`node:22-bookworm-slim`) | web UI, TypeScript SDK |
+| Helm | 3.19.0 (lint/template only) | |
+| Kubernetes (kind profile) | node image v1.34.0 | manifest-level, not executed in CI here |
+
+## Lab targets
+
+| Target | Status |
+|---|---|
+| PostgreSQL 17.6 (`postgres:17.6-bookworm`) | tested: migrations, backfill, snapshots (`pg_dump`/`pg_restore`), oracle queries |
+| HTTP services (JSON) | tested: version-directed workload, error classes, p95 latency |
+| Compose topology files (subset: image, environment, healthcheck, depends_on, deploy.replicas) | tested; hostile fields rejected |
+| Kubernetes Deployments (strategy, replicas) | inventory only |
+| Kafka / RabbitMQ channels | model only (`UNSUPPORTED` in the lab) |
+| Caches, feature-flag services | model only |
+
+## Migration recipe kinds
+
+| Kind | Static analysis | Lab execution |
+|---|---|---|
+| `sql` (PostgreSQL DDL subset) | yes; unparsed statements are `UNKNOWN` | yes |
+| `backfill` (declarative, batched, resumable) | yes | yes |
+| `liquibase` via reference plugin `liquibase-formatted-sql@1.0.0` | yes | yes |
+| `alembic`, `flyway`, other | `UNKNOWN` unless a plugin adapter is activated | `UNSUPPORTED` |
+
+## Public contracts
+
+| Contract | Version |
+|---|---|
+| Release spec, project, contract, policy, lab manifest | `rolloutlab.io/v1` (`schemas/release/`) |
+| Transition IR | `rolloutlab.io/ir/v1` |
+| Plan result / plan | `rolloutlab.io/plan-result/v1`, `plan/v1` |
+| Campaign result | `result/v1` |
+| Bundle manifest | `bundle/v1` |
+| Plugin manifest | `rolloutlab.io/plugin/v1`, contract `migration-adapter/v1` |
+| REST | `/v1` (`internal/api/openapi.yaml`) |
+| MCP | protocol via `modelcontextprotocol/go-sdk` v1.9.1 |
+
+## Key libraries
+
+chi v5.5.0, pgx v5.13.0, goose v3.30.2, jsonschema v6.0.3, cobra v1.10.2, go-oidc v3.22.0,
+MCP Go SDK v1.9.1, petgraph 0.8, serde 1, Next.js 15.5.4, React 19.1.1, TypeScript 5.9.3, pydantic 2.

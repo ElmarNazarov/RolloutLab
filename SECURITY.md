@@ -1,0 +1,38 @@
+# Security policy
+
+## Reporting
+
+Please report vulnerabilities privately to the maintainers (security contact to be published with
+the first public release). Do not open public issues for undisclosed vulnerabilities. We aim to
+acknowledge within 3 working days and to agree on a disclosure date within 90 days.
+
+## Supported versions
+
+Only the latest `0.x` release receives fixes until 1.0.
+
+## Security model in one page
+
+Full threat model: [docs/security/threat-model.md](docs/security/threat-model.md).
+
+* **No production access.** RolloutLab has no deploy endpoint and never applies changes outside its
+  own disposable lab. Kubernetes contexts are accepted only if named `kind-rolloutlab*`.
+* **Lab isolation.** Labs run on internal container networks: no egress, no published ports, no
+  privileged containers, no host mounts, no added capabilities; manifests that ask for any of that
+  are rejected before launch. Environment values pointing outside the lab are dropped.
+* **Untrusted inputs.** Repositories, manifests, webhook payloads, bundles, model output and plugins
+  are parsed against strict schemas with size limits. Shell text found in inputs or produced by a
+  model is never executed. Plugins are declarative data, installed only by a local administrator
+  and activated by digest.
+* **Authorization.** Every request is authorized per entity and project; non-members get "not
+  found". Service tokens are project-bound and scope-limited; they cannot approve. Approvals are
+  human, bound to digests, and invalidated by any input change.
+* **Integrity.** Bundles are signed (Ed25519) and verified before inspection or replay; unknown
+  signers are denied by policy.
+* **Secrets.** Lab credentials are generated per lab. Secrets are referenced by environment or file
+  name, never stored in documents, prompts, telemetry or bundles. AI redaction is tested with canaries.
+
+## Operator responsibilities
+
+The personal Compose profile mounts the Docker socket, which is root-equivalent on that host. Use
+it only for your own trusted repositories. Team installs should use dedicated lab runners and
+OIDC, terminate TLS, and keep PostgreSQL and the CAS volume backed up.
