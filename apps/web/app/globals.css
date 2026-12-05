@@ -26,6 +26,6 @@ code { font: 12px ui-monospace, monospace; } .digest { color: var(--muted); word
 .error { color: var(--fail); } .hint, .note { color: var(--muted); font-size: 13px; }
 button, input, select { font: inherit; padding: 6px 10px; border: 1px solid var(--line); border-radius: 6px; background: transparent; color: inherit; }
 button { cursor: pointer; } button[aria-pressed="true"] { font-weight: 700; border-color: var(--fg); }
-form.inline { display: flex; gap: 8px; align-items: end; flex-wrap: wrap; } label { display: grid; gap: 4px; }
+form.inline { display: flex; gap: 8px; align-items: flex-end; flex-wrap: wrap; } label { display: grid; gap: 4px; }
 .lang { display: flex; gap: 4px; } .row { display: flex; gap: 8px; flex-wrap: wrap; }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; scroll-behavior: auto !important; } }
