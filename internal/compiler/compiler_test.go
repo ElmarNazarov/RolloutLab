@@ -102,3 +102,147 @@ func TestPlannerTimeout(t *testing.T) {
 		t.Fatal("expected deadline error")
 	}
 }
+
+// synthetic builds a small spec + inventory without touching the example registry.
+func synthetic() (releases.ReleaseSpec, *inventory.Inventory, policy.Budget) {
+	spec := releases.ReleaseSpec{
+		Seed: 7,
+		Migrations: []releases.MigrationRef{
+			{ID: "contract_drop_old", Phase: "contract"},
+			{ID: "expand_new", Phase: "expand", DependsOn: &[]string{}},
+		},
+	}
+	inv := &inventory.Inventory{
+		Services: []inventory.Service{{Name: "api", Kind: "http", OldImage: "a:1", NewImage: "a:2", OldReplicas: 2, MaxSurge: 1}},
+		Migrations: []inventory.MigrationEffect{
+			{ID: "contract_drop_old", Phase: "contract", Kind: "sql", Removes: []string{"col:t.old"}, Transactional: true, Reversible: true},
+			{ID: "expand_new", Phase: "expand", Kind: "sql", Adds: []string{"col:t.new"}, Transactional: true},
+		},
+		InitialSchema: []string{"col:t.old"},
+	}
+	b := policy.Budget{MaxPlans: 5, MaxStates: 1000, MaxTransitions: 50, SolverTimeoutMs: 1000}
+	return spec, inv, b
+}
+
+func migration(t *testing.T, ir *IR, id string) Migration {
+	t.Helper()
+	for _, m := range ir.Model.Migrations {
+		if m.ID == id {
+			return m
+		}
+	}
+	t.Fatalf("migration %s not in IR", id)
+	return Migration{}
+}
+
+// RL-FR-07: an explicit `dependsOn: []` survives serialization as [] (the
+// planner reads an absent field as "depends on the previous migration").
+func TestExplicitEmptyDependsOnIsSerialized(t *testing.T) {
+	spec, inv, b := synthetic()
+	ir, _, err := Build(spec, inv, b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(ir.Model.Migrations)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ms []map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &ms); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := ms[0]["dependsOn"]; ok {
+		t.Fatalf("absent dependsOn must stay absent: %s", raw)
+	}
+	if got := string(ms[1]["dependsOn"]); got != "[]" {
+		t.Fatalf("explicit empty dependsOn serialized as %q: %s", got, raw)
+	}
+}
+
+// RL-FR-07, RL-FR-26: the inventory's reversibility reaches the IR. A backfill
+// that overwrites pre-existing data with no rollback is an irreversible barrier; a removal stays
+// one; an additive reversible-or-new-column change is not.
+func TestMigrationIrreversibilityFromInventory(t *testing.T) {
+	spec, inv, b := synthetic()
+	spec.Migrations = append(spec.Migrations,
+		releases.MigrationRef{ID: "overwrite_old", Phase: "backfill"},
+		releases.MigrationRef{ID: "fill_new", Phase: "backfill"})
+	inv.Migrations = append(inv.Migrations,
+		inventory.MigrationEffect{ID: "overwrite_old", Phase: "backfill", Kind: "backfill", Adds: []string{"backfilled:t.old"}},
+		inventory.MigrationEffect{ID: "fill_new", Phase: "backfill", Kind: "backfill", Adds: []string{"backfilled:t.new"}})
+	ir, _, err := Build(spec, inv, b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]bool{"contract_drop_old": true, "expand_new": false, "overwrite_old": true, "fill_new": false}
+	for id, irr := range want {
+		m := migration(t, ir, id)
+		if m.Irreversible == nil || *m.Irreversible != irr {
+			t.Errorf("%s: irreversible=%v, want %v", id, m.Irreversible, irr)
+		}
+	}
+}
+
+// RL-FR-10: unknowns about services that are not in the model are not dropped:
+// they stay in the IR (the planner treats them as always live) and are also reported as gaps.
+// An unknown on the "new" side of an unchanged image is attributed to the binary that runs.
+func TestUnknownsAboutUnmodeledServicesAreKept(t *testing.T) {
+	spec, inv, b := synthetic()
+	inv.Services = append(inv.Services, inventory.Service{Name: "same", Kind: "worker", OldImage: "s:1", NewImage: "s:1", OldReplicas: 1})
+	inv.Unknowns = []inventory.Unknown{
+		{Subject: "service:ghost", Reason: "service present in only one revision"},
+		{Subject: "service:same@new", Reason: "dynamic SQL"},
+	}
+	ir, gaps, err := Build(spec, inv, b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	subjects := map[string]bool{}
+	for _, u := range ir.Model.Unknowns {
+		subjects[u.Subject] = true
+	}
+	if !subjects["service:ghost"] || !subjects["service:same@old"] {
+		t.Fatalf("IR unknowns: %+v", ir.Model.Unknowns)
+	}
+	found := false
+	for _, g := range gaps {
+		found = found || g.Subject == "service:ghost"
+	}
+	if !found {
+		t.Fatalf("unmodeled service must be a model gap: %+v", gaps)
+	}
+}
+
+// RL-FR-07/09: planner round trip. The explicit empty dependency lets the
+// expand run first (a plan exists), and an unmodeled service makes the verdict INCONCLUSIVE.
+func TestPlannerRoundTripDependsOnAndUnknownService(t *testing.T) {
+	p := planner(t)
+	spec, inv, b := synthetic()
+	inv.Usage = []inventory.VersionUsage{
+		{Service: "api", Version: "old", Requires: []string{"col:t.old"}},
+		{Service: "api", Version: "new", Requires: []string{"col:t.new"}},
+	}
+	ir, _, err := Build(spec, inv, b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, _, err := p.Plan(context.Background(), ir, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Verdict != "MODEL_CANDIDATES" || len(res.Candidates) == 0 || res.Candidates[0].Actions[0] != "migrate:expand_new" {
+		t.Fatalf("verdict %s candidates %+v", res.Verdict, res.Candidates)
+	}
+	inv.Unknowns = []inventory.Unknown{{Subject: "service:ghost", Reason: "service present in only one revision"}}
+	ir, _, err = Build(spec, inv, b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, _, err = p.Plan(context.Background(), ir, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Verdict != "INCONCLUSIVE" {
+		t.Fatalf("unmodeled service must be INCONCLUSIVE, got %s", res.Verdict)
+	}
+}

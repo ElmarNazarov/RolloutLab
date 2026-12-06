@@ -2,12 +2,50 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://rolloutlab.io/schemas/ir/ir.v1.schema.json",
   "title": "Transition IR v1",
-  "description": "Canonical planner input. The Rust engine is authoritative and rejects unknown fields.",
+  "description": "Canonical planner input. The Rust engine (crates/ir) is authoritative and rejects unknown fields; the caps and identifier rule below mirror crates/ir/src/validate.rs (MAX_* constants, ident_ok) and are checked against it by internal/compiler TestIRSchemaCapsMatchRustConstants.",
   "type": "object",
+  "additionalProperties": false,
   "required": [
     "irVersion",
     "model"
   ],
+  "$defs": {
+    "ident": {
+      "description": "Rust ident_ok: 1..128 ASCII letters, digits, '.', '_' or '-'.",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9._-]{1,128}$"
+    },
+    "strings": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "provenance": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "kind",
+          "reference"
+        ],
+        "properties": {
+          "kind": {
+            "enum": [
+              "declared",
+              "static",
+              "observed",
+              "hypothesized"
+            ]
+          },
+          "reference": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  },
   "properties": {
     "irVersion": {
       "const": "rolloutlab.io/ir/v1"
@@ -18,6 +56,7 @@
     },
     "model": {
       "type": "object",
+      "additionalProperties": false,
       "required": [
         "services"
       ],
@@ -28,6 +67,7 @@
           "maxItems": 64,
           "items": {
             "type": "object",
+            "additionalProperties": false,
             "required": [
               "name",
               "kind",
@@ -38,8 +78,7 @@
             ],
             "properties": {
               "name": {
-                "type": "string",
-                "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+                "$ref": "#/$defs/ident"
               },
               "kind": {
                 "enum": [
@@ -49,12 +88,10 @@
                 ]
               },
               "oldVersion": {
-                "type": "string",
-                "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+                "$ref": "#/$defs/ident"
               },
               "newVersion": {
-                "type": "string",
-                "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+                "$ref": "#/$defs/ident"
               },
               "replicas": {
                 "type": "integer",
@@ -70,32 +107,230 @@
                 "minimum": 0
               },
               "versions": {
-                "type": "object"
+                "description": "Version label -> spec (MAX_VERSIONS_PER_SERVICE).",
+                "type": "object",
+                "maxProperties": 8,
+                "propertyNames": {
+                  "$ref": "#/$defs/ident"
+                },
+                "additionalProperties": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "requires": {
+                      "$ref": "#/$defs/strings"
+                    },
+                    "forbids": {
+                      "$ref": "#/$defs/strings"
+                    },
+                    "invalidates": {
+                      "$ref": "#/$defs/strings"
+                    },
+                    "writes": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
+                    "reads": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "$ref": "#/$defs/strings"
+                      }
+                    },
+                    "provenance": {
+                      "$ref": "#/$defs/provenance"
+                    }
+                  }
+                }
               }
             }
           }
         },
         "migrations": {
           "type": "array",
-          "maxItems": 64
-        },
-        "flags": {
-          "type": "array"
-        },
-        "channels": {
-          "type": "array"
-        },
-        "initialFeatures": {
-          "type": "array",
+          "maxItems": 64,
           "items": {
-            "type": "string"
+            "description": "A migration that removes features is always irreversible: validate() rejects non-empty removes with irreversible: false. dependsOn absent = after the previous migration in declaration order; an explicit [] = no dependencies.",
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "phase"
+            ],
+            "properties": {
+              "id": {
+                "$ref": "#/$defs/ident"
+              },
+              "phase": {
+                "enum": [
+                  "expand",
+                  "backfill",
+                  "contract",
+                  "other"
+                ]
+              },
+              "adds": {
+                "$ref": "#/$defs/strings"
+              },
+              "removes": {
+                "$ref": "#/$defs/strings"
+              },
+              "dependsOn": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/ident"
+                }
+              },
+              "irreversible": {
+                "type": "boolean"
+              },
+              "transactional": {
+                "type": "boolean"
+              },
+              "provenance": {
+                "$ref": "#/$defs/provenance"
+              }
+            },
+            "if": {
+              "required": [
+                "removes"
+              ],
+              "properties": {
+                "removes": {
+                  "minItems": 1
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "irreversible": {
+                  "const": true
+                }
+              }
+            }
           }
         },
+        "flags": {
+          "type": "array",
+          "maxItems": 64,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "initial",
+              "target"
+            ],
+            "properties": {
+              "name": {
+                "$ref": "#/$defs/ident"
+              },
+              "initial": {
+                "type": "boolean"
+              },
+              "target": {
+                "type": "boolean"
+              },
+              "requires": {
+                "$ref": "#/$defs/strings"
+              },
+              "requiresVersions": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "service",
+                    "version"
+                  ],
+                  "properties": {
+                    "service": {
+                      "type": "string"
+                    },
+                    "version": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "channels": {
+          "type": "array",
+          "maxItems": 64,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "kind"
+            ],
+            "properties": {
+              "name": {
+                "$ref": "#/$defs/ident"
+              },
+              "kind": {
+                "enum": [
+                  "queue",
+                  "cache"
+                ]
+              },
+              "initial": {
+                "$ref": "#/$defs/strings"
+              }
+            }
+          }
+        },
+        "initialFeatures": {
+          "$ref": "#/$defs/strings"
+        },
         "unknowns": {
-          "type": "array"
+          "type": "array",
+          "maxItems": 1024,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "subject",
+              "reason"
+            ],
+            "properties": {
+              "subject": {
+                "type": "string"
+              },
+              "reason": {
+                "type": "string"
+              }
+            }
+          }
         },
         "invariants": {
-          "type": "array"
+          "type": "array",
+          "maxItems": 64,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "kind"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "kind": {
+                "enum": [
+                  "schemaCompat",
+                  "dataCompleteness",
+                  "channelCompat",
+                  "availability",
+                  "flagGuards"
+                ]
+              }
+            }
+          }
         }
       }
     },
@@ -106,7 +341,24 @@
       "type": "object"
     },
     "candidates": {
-      "type": "array"
+      "type": "array",
+      "maxItems": 64,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "actions"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "actions": {
+            "$ref": "#/$defs/strings"
+          }
+        }
+      }
     }
   }
 }

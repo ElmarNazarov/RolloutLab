@@ -383,3 +383,270 @@ fn order_constraints_and_forbid_are_respected() {
     }
     assert!(r.pruning_log.iter().any(|p| p.kind == "forbiddenAction"));
 }
+
+fn seq(a: &[&str]) -> Vec<String> {
+    a.iter().map(|s| s.to_string()).collect()
+}
+
+/// RL-FR-10, RL-FR-09: an unknown about a service the model does not contain
+/// (e.g. present in only one revision) must make the verdict INCONCLUSIVE, never clean.
+#[test]
+fn unknown_about_unmodeled_service_is_inconclusive() {
+    let mut ir = s1_expand_contract();
+    ir.model.unknowns.push(Unknown {
+        subject: "service:ghost".into(),
+        reason: "service present in only one revision".into(),
+    });
+    let r = plan(&ir, &Options::default());
+    assert_eq!(r.verdict, ModelVerdict::Inconclusive);
+    assert!(r.coverage_gaps.iter().any(|g| g.subject == "service:ghost"));
+    assert!(
+        r.candidates
+            .iter()
+            .all(|c| c.coverage != CandidateCoverage::ModelChecked)
+    );
+}
+
+/// RL-FR-09: running out of path-enumeration budget is a coverage gap
+/// (INCONCLUSIVE), never a definitive NO_MODEL_PLAN.
+#[test]
+fn path_budget_exhaustion_is_inconclusive_not_no_plan() {
+    let mut ir = s1_expand_contract();
+    ir.budget.max_path_expansions = 1;
+    let r = plan(&ir, &Options::default());
+    assert_ne!(r.verdict, ModelVerdict::NoModelPlan);
+    assert_eq!(r.verdict, ModelVerdict::Inconclusive);
+    assert!(r.code_change_required.is_empty());
+    assert!(
+        r.coverage_gaps
+            .iter()
+            .any(|g| g.kind == "pathExpansionBudget")
+    );
+}
+
+/// Model where the catalog-first prefix (deploy, risky, ...) can never satisfy the
+/// rollback-before-barrier policy but a compliant order (contract before risky) exists.
+fn policy_crowd_out() -> Ir {
+    let mut ir = s1_expand_contract();
+    let mut v1 = version(&[]);
+    v1.forbids = vec!["notnull:x".into()];
+    let mut versions = BTreeMap::new();
+    versions.insert("v1".to_string(), v1);
+    versions.insert("v2".to_string(), version(&[]));
+    ir.model.services[0].versions = versions;
+    ir.model.services[0].replicas = 1;
+    let mig = |id: &str, adds: Vec<String>, removes: Vec<String>| Migration {
+        id: id.into(),
+        phase: Phase::Other,
+        adds,
+        removes,
+        depends_on: Some(vec![]),
+        irreversible: None,
+        transactional: true,
+        provenance: vec![],
+    };
+    ir.model.migrations = vec![
+        mig("risky", vec!["notnull:x".into()], vec![]),
+        mig("contract", vec![], vec!["col:junk".into()]),
+    ];
+    ir.model.initial_features = vec!["col:junk".into()];
+    for i in 0..5 {
+        ir.model.flags.push(Flag {
+            name: format!("f{i}"),
+            initial: false,
+            target: true,
+            requires: vec![],
+            requires_versions: vec![],
+        });
+    }
+    ir.constraints.require_rollback_before_barrier = true;
+    ir.budget.max_plans = 1;
+    ir
+}
+
+/// RL-FR-26, RL-FR-09: the rollback policy is enforced during enumeration, so
+/// policy-violating paths cannot crowd a compliant plan out of the candidate cap.
+#[test]
+fn rollback_policy_does_not_crowd_out_compliant_plan() {
+    let ir = policy_crowd_out();
+    let opts = Options {
+        partial_order_reduction: false,
+        ..Options::default()
+    };
+    let r = plan(&ir, &opts);
+    assert_eq!(
+        r.verdict,
+        ModelVerdict::ModelCandidates,
+        "{:?}",
+        r.pruning_log
+    );
+    let a = acts(&r.candidates[0].actions);
+    let contract = a.iter().position(|x| x == "migrate:contract").unwrap();
+    let risky = a.iter().position(|x| x == "migrate:risky").unwrap();
+    assert!(contract < risky, "{a:?}");
+    for s in &r.candidates[0].steps {
+        assert!(
+            s.after_barrier
+                || s.model_rollback_safe
+                || Some(s.index) == r.candidates[0].first_irreversible_index
+        );
+    }
+}
+
+/// RL-FR-26, RL-FR-09: with production defaults (partial-order
+/// reduction on) the compliant order must survive. POR may merge two orders only when both are
+/// allowed by the rollback policy; otherwise POR drops one order and the policy the other.
+#[test]
+fn rollback_policy_does_not_crowd_out_compliant_plan_with_por() {
+    let ir = policy_crowd_out();
+    let opts = Options::default();
+    assert!(opts.partial_order_reduction);
+    let r = plan(&ir, &opts);
+    assert_eq!(
+        r.verdict,
+        ModelVerdict::ModelCandidates,
+        "{:?}",
+        r.pruning_log
+    );
+    let a = acts(&r.candidates[0].actions);
+    let contract = a.iter().position(|x| x == "migrate:contract").unwrap();
+    let risky = a.iter().position(|x| x == "migrate:risky").unwrap();
+    assert!(contract < risky, "{a:?}");
+    for s in &r.candidates[0].steps {
+        assert!(
+            s.after_barrier
+                || s.model_rollback_safe
+                || Some(s.index) == r.candidates[0].first_irreversible_index
+        );
+    }
+}
+
+/// RL-FR-09, RL-NFR-05: an INCONCLUSIVE verdict caused by a reachable goal
+/// with no surviving candidate carries a coverage gap that says so.
+#[test]
+fn inconclusive_without_candidates_explains_itself() {
+    let mut ir = policy_crowd_out();
+    // A single expansion cannot reach a goal, so the goal is reachable but no candidate survives.
+    ir.budget.max_path_expansions = 1;
+    let r = plan(&ir, &Options::default());
+    assert_eq!(r.verdict, ModelVerdict::Inconclusive);
+    assert!(r.candidates.is_empty());
+    assert!(
+        r.coverage_gaps
+            .iter()
+            .any(|g| g.kind == "enumerationIncomplete" && g.subject == "candidates"),
+        "{:?}",
+        r.coverage_gaps
+    );
+}
+
+/// RL-FR-08, RL-FR-25: a supplied candidate starting from an unsafe initial
+/// state is MODEL_UNSAFE, never MODEL_PASS; the explorer agrees.
+#[test]
+fn supplied_candidate_is_checked_in_initial_state() {
+    let mut ir = s1_expand_contract();
+    ir.model.initial_features = vec![];
+    ir.model.migrations[0].adds.push("col:orders.email".into());
+    ir.candidates.push(SuppliedCandidate {
+        id: "repairs-at-step-0".into(),
+        actions: seq(&[
+            "migrate:expand_orders",
+            "deploy:api",
+            "deploy:api",
+            "migrate:backfill_contact_email",
+            "migrate:drop_email",
+        ]),
+    });
+    ir.candidates.push(SuppliedCandidate {
+        id: "empty".into(),
+        actions: vec![],
+    });
+    let r = plan(&ir, &Options::default());
+    assert_ne!(r.verdict, ModelVerdict::ModelCandidates);
+    for s in &r.supplied {
+        assert_eq!(s.verdict, SuppliedVerdict::ModelUnsafe, "{s:?}");
+        assert_eq!(s.failing_step, None);
+        let cx = s.counterexample.as_ref().unwrap();
+        assert!(cx.actions.is_empty());
+        assert_eq!(cx.minimality, "initial-state");
+        assert!(!s.detail.contains("every intermediate state"));
+    }
+    assert!(
+        r.counterexamples
+            .iter()
+            .any(|c| c.actions.is_empty() && c.minimality == "initial-state")
+    );
+}
+
+/// RL-FR-25, RL-FR-26: supplied candidates obey the same
+/// requireRollbackBeforeBarrier policy as generated ones.
+#[test]
+fn supplied_candidate_respects_rollback_policy() {
+    let mut ir = s1_expand_contract();
+    ir.constraints.require_rollback_before_barrier = true;
+    ir.candidates.push(SuppliedCandidate {
+        id: "planned-order".into(),
+        actions: seq(&[
+            "migrate:expand_orders",
+            "deploy:api",
+            "deploy:api",
+            "migrate:backfill_contact_email",
+            "migrate:drop_email",
+        ]),
+    });
+    let r = plan(&ir, &Options::default());
+    let s = &r.supplied[0];
+    assert_eq!(s.verdict, SuppliedVerdict::ConstraintViolation, "{s:?}");
+    assert_eq!(s.failing_step, Some(3));
+
+    // Without the policy the same order passes.
+    let mut ir2 = ir.clone();
+    ir2.constraints.require_rollback_before_barrier = false;
+    assert_eq!(
+        plan(&ir2, &Options::default()).supplied[0].verdict,
+        SuppliedVerdict::ModelPass
+    );
+}
+
+/// RL-FR-24: reduced counterexamples respect orderBefore constraints.
+#[test]
+fn counterexample_reduction_respects_order_constraints() {
+    let mut ir = s1_expand_contract();
+    ir.model.services[0]
+        .versions
+        .get_mut("v2")
+        .unwrap()
+        .requires
+        .push("col:never_added".into());
+    ir.model.flags.push(Flag {
+        name: "f".into(),
+        initial: false,
+        target: true,
+        requires: vec![],
+        requires_versions: vec![],
+    });
+    ir.constraints
+        .order_before
+        .push(["flag:f".into(), "deploy:api".into()]);
+    let r = plan(&ir, &Options::default());
+    let cx = r
+        .counterexamples
+        .iter()
+        .find(|c| c.violation.subject == "api@v2")
+        .expect("api@v2 counterexample");
+    let a = acts(&cx.actions);
+    let d = a.iter().position(|x| x == "deploy:api").unwrap();
+    assert!(
+        a[..d].contains(&"flag:f".to_string()),
+        "reduced trace breaks orderBefore: {a:?}"
+    );
+}
+
+/// RL-FR-07: a dependency cycle is INVALID_INPUT.
+#[test]
+fn dependency_cycle_is_invalid_input() {
+    let mut ir = s1_expand_contract();
+    ir.model.migrations[0].depends_on = Some(vec!["drop_email".into()]);
+    let r = plan(&ir, &Options::default());
+    assert_eq!(r.verdict, ModelVerdict::InvalidInput);
+}

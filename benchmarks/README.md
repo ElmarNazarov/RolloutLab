@@ -23,6 +23,23 @@ Current result (fixed seed 10482, 70 cases, locked holdout of 17 ids listed in t
 * controls correct: **10 / 10**
 * baseline false passes: **9 / 59** (orders that keep migration order but deploy too late)
 
+## RL-NFR-02 — planner latency (`results/nfr02-planner-p95.json`)
+
+`just bench-nfr02` (or `cargo test --release -p rolloutlab-planner --test nfr02_bench -- --ignored --nocapture`;
+set `ROLLOUTLAB_NFR02_OUT` / `ROLLOUTLAB_NFR02_HOST` to write and label the result file).
+
+Generated reference model: 4 services × 4 replicas, one expand and one contract migration per
+service. The harness asserts the model size (≥ 1k states, ≥ 10k edges, not truncated) in the
+normal test run, and asserts p95 ≤ 5 s over 20 runs in the ignored timing test.
+
+Measured result (Linux container, 20 logical CPUs,
+release build — **not** the 8 vCPU / 32 GiB reference host the requirement names):
+
+* 9 261 states, 15 092 edges, exhaustive, `MODEL_CANDIDATES`
+* p50 **0.187 s**, p95 **0.232 s**, max 0.249 s (target p95 ≤ 5 s)
+
+A measurement on the reference host has not been recorded yet.
+
 ## Lab level
 
 Lab-level cases run real containers on the isolated lab network (Go suites, `ROLLOUTLAB_TEST_DOCKER=1`):

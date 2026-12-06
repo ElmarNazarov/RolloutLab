@@ -1,0 +1,32 @@
+{
+  "benchmark": "nfr02-planner-p95",
+  "engine": "rolloutlab-planner/0.1.0",
+  "host": {
+    "arch": "x86_64",
+    "available_parallelism": 20,
+    "label": "unlabelled",
+    "os": "linux",
+    "reference_host": false
+  },
+  "max_s": 0.24,
+  "meets_target": true,
+  "model": {
+    "contractMigrations": 4,
+    "generator": "crates/planner/tests/nfr02_bench.rs::generated",
+    "replicasPerService": 4,
+    "services": 4
+  },
+  "note": "Measured on the host named in host.label, not on the reference 8 vCPU / 32 GiB host; build profile release.",
+  "p50_s": 0.2,
+  "p95_s": 0.231,
+  "requirement": "RL-NFR-02",
+  "runs": 20,
+  "stats": {
+    "candidates": 20,
+    "edges": 15092,
+    "states": 9261,
+    "truncated": false,
+    "verdict": "ModelCandidates"
+  },
+  "target_p95_s": 5.0
+}

@@ -48,11 +48,15 @@ type Service struct {
 }
 
 type Migration struct {
-	ID            string       `json:"id"`
-	Phase         string       `json:"phase"`
-	Adds          []string     `json:"adds"`
-	Removes       []string     `json:"removes"`
-	DependsOn     []string     `json:"dependsOn,omitempty"`
+	ID      string   `json:"id"`
+	Phase   string   `json:"phase"`
+	Adds    []string `json:"adds"`
+	Removes []string `json:"removes"`
+	// DependsOn is a pointer so that "absent" (nil: the planner orders it after the previous
+	// migration) and "explicitly no dependencies" (&[]string{}: serialized as []) stay distinct.
+	DependsOn *[]string `json:"dependsOn,omitempty"`
+	// Irreversible marks the migration as an irreversible barrier (RL-FR-26); see irreversible().
+	Irreversible  *bool        `json:"irreversible,omitempty"`
 	Transactional bool         `json:"transactional"`
 	Provenance    []Provenance `json:"provenance"`
 }
@@ -196,16 +200,23 @@ func Build(spec releases.ReleaseSpec, inv *inventory.Inventory, budget policy.Bu
 		}
 		ir.Model.Services = append(ir.Model.Services, svc)
 	}
-	deps := map[string][]string{}
+	deps := map[string]*[]string{}
 	for _, m := range spec.Migrations {
 		if m.DependsOn != nil {
-			deps[m.ID] = m.DependsOn
+			d := append([]string{}, (*m.DependsOn)...)
+			deps[m.ID] = &d
 		}
 	}
+	initial := map[string]bool{}
+	for _, f := range inv.InitialSchema {
+		initial[f] = true
+	}
 	for _, m := range inv.Migrations {
+		irr := irreversible(m, initial)
 		ir.Model.Migrations = append(ir.Model.Migrations, Migration{
 			ID: m.ID, Phase: m.Phase, Adds: nz(m.Adds), Removes: nz(m.Removes), DependsOn: deps[m.ID],
-			Transactional: m.Transactional, Provenance: []Provenance{{Kind: "declared", Reference: m.Source}},
+			Irreversible: &irr, Transactional: m.Transactional,
+			Provenance: []Provenance{{Kind: "declared", Reference: m.Source}},
 		})
 	}
 	for _, f := range spec.Flags {
@@ -221,14 +232,30 @@ func Build(spec releases.ReleaseSpec, inv *inventory.Inventory, budget policy.Bu
 	}
 	ir.Model.InitialFeatures = nz(inv.InitialSchema)
 	var gaps []ModelGap
+	modeled := map[string]Service{}
+	for _, s := range ir.Model.Services {
+		modeled[s.Name] = s
+	}
 	for _, u := range inv.Unknowns {
 		switch {
 		case strings.HasPrefix(u.Subject, "service:"):
 			subj := u.Subject
-			if svc, ver, ok := strings.Cut(strings.TrimPrefix(subj, "service:"), "@"); ok {
-				subj = "service:" + svc + "@" + label(ver)
+			name, ver, hasVer := strings.Cut(strings.TrimPrefix(subj, "service:"), "@")
+			svc, isModeled := modeled[name]
+			if hasVer {
+				l := label(ver)
+				if isModeled && l == NewLabel && svc.NewVersion == OldLabel {
+					// Unchanged image: the "new" side runs the old binary, so the fact applies to it.
+					l = OldLabel
+				}
+				subj = "service:" + name + "@" + l
 			}
+			// The planner treats a subject naming an unmodeled service as live in every state
+			// (INCONCLUSIVE); it is also reported as a coverage gap so it is never silent (RL-FR-10).
 			ir.Model.Unknowns = append(ir.Model.Unknowns, Unknown{subj, u.Reason})
+			if !isModeled {
+				gaps = append(gaps, u)
+			}
 		case strings.HasPrefix(u.Subject, "migration:"), strings.HasPrefix(u.Subject, "channel:"), strings.HasPrefix(u.Subject, "flag:"):
 			ir.Model.Unknowns = append(ir.Model.Unknowns, Unknown(u))
 		default:
@@ -257,6 +284,37 @@ func Build(spec releases.ReleaseSpec, inv *inventory.Inventory, budget policy.Bu
 		return nil, gaps, domain.E(domain.CodeInvalidInput, "no in-scope services could be modeled")
 	}
 	return ir, gaps, nil
+}
+
+// irreversible decides whether a migration is an irreversible barrier (RL-FR-07, RL-FR-26):
+//   - it removes schema features (dropped data cannot be recovered by a down script), or
+//   - it has no approved rollback and overwrites data that existed before the release (a backfill
+//     into a column of the initial schema), or
+//   - it has no approved rollback and its structural effect is opaque: a command adapter whose kind
+//     is neither sql nor backfill and that declares no adds and no removes is conservatively a barrier.
+//
+// Additive changes, backfills into columns created by this release, and opaque adapters that declare
+// only additions (and no approved rollback) stay reversible.
+func irreversible(m inventory.MigrationEffect, initial map[string]bool) bool {
+	if len(m.Removes) > 0 {
+		return true
+	}
+	if m.Reversible {
+		return false
+	}
+	switch m.Kind {
+	case "sql":
+		return false
+	case "backfill":
+		for _, a := range m.Adds {
+			if col, ok := strings.CutPrefix(a, "backfilled:"); ok && initial["col:"+col] {
+				return true
+			}
+		}
+		return false
+	default:
+		return len(m.Adds) == 0 && len(m.Removes) == 0
+	}
 }
 
 // Digest returns the canonical IR digest (Go side; the planner reports its own).

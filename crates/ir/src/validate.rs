@@ -4,11 +4,23 @@ use crate::action::Action;
 use crate::model::{IR_VERSION, Ir};
 use std::collections::BTreeSet;
 
+// The caps below and `ident_ok` are mirrored in schemas/ir/ir.v1.schema.json; drift is caught by
+// crates/ir/tests/schema_caps.rs and internal/compiler/schema_test.go (which parses the
+// `pub const MAX_X: usize|u32 = N;` lines here, so keep that shape).
 pub const MAX_SERVICES: usize = 64;
 pub const MAX_MIGRATIONS: usize = 64;
 pub const MAX_REPLICAS: u32 = 16;
 pub const MAX_STATES_CAP: usize = 1_000_000;
 pub const MAX_TRANSITIONS_CAP: usize = 1_000;
+/// Untrusted-input bounds (RL-NFR-01): every explored state clones flags/channels, and every
+/// supplied candidate is replayed and ddmin-reduced, so these collections must be bounded.
+pub const MAX_FLAGS: usize = 64;
+pub const MAX_CHANNELS: usize = 64;
+pub const MAX_VERSIONS_PER_SERVICE: usize = 8;
+pub const MAX_UNKNOWNS: usize = 1_024;
+pub const MAX_INVARIANTS: usize = 64;
+pub const MAX_CANDIDATES: usize = 64;
+pub const MAX_PATH_EXPANSIONS_CAP: usize = 10_000_000;
 
 fn ident_ok(s: &str) -> bool {
     !s.is_empty()
@@ -61,6 +73,37 @@ pub fn validate(ir: &Ir) -> Vec<String> {
                 e.push(format!("{}: version {v} has no spec", s.name));
             }
         }
+        if s.versions.len() > MAX_VERSIONS_PER_SERVICE {
+            e.push(format!(
+                "{}: too many versions (max {MAX_VERSIONS_PER_SERVICE})",
+                s.name
+            ));
+        }
+        for v in s.versions.keys() {
+            if !ident_ok(v) {
+                e.push(format!("{}: invalid version label {v:?}", s.name));
+            }
+        }
+    }
+    if m.flags.len() > MAX_FLAGS {
+        e.push(format!("too many flags (max {MAX_FLAGS})"));
+    }
+    if m.channels.len() > MAX_CHANNELS {
+        e.push(format!("too many channels (max {MAX_CHANNELS})"));
+    }
+    if m.unknowns.len() > MAX_UNKNOWNS {
+        e.push(format!("too many unknowns (max {MAX_UNKNOWNS})"));
+    }
+    if m.invariants.len() > MAX_INVARIANTS {
+        e.push(format!("too many invariants (max {MAX_INVARIANTS})"));
+    }
+    if ir.candidates.len() > MAX_CANDIDATES {
+        e.push(format!("too many candidates (max {MAX_CANDIDATES})"));
+    }
+    for c in &m.channels {
+        if !ident_ok(&c.name) {
+            e.push(format!("invalid channel name {:?}", c.name));
+        }
     }
     let channels: BTreeSet<_> = m.channels.iter().map(|c| c.name.clone()).collect();
     if channels.len() != m.channels.len() {
@@ -83,6 +126,12 @@ pub fn validate(ir: &Ir) -> Vec<String> {
         if !mig_ids.insert(mg.id.clone()) {
             e.push(format!("duplicate migration {}", mg.id));
         }
+        if mg.irreversible == Some(false) && !mg.removes.is_empty() {
+            e.push(format!(
+                "migration {} removes features and cannot be declared irreversible: false",
+                mg.id
+            ));
+        }
     }
     for mg in &m.migrations {
         for d in mg.depends_on.iter().flatten() {
@@ -94,8 +143,17 @@ pub fn validate(ir: &Ir) -> Vec<String> {
             }
         }
     }
+    if let Some(cycle) = dependency_cycle(m) {
+        e.push(format!(
+            "migration dependency cycle: {}",
+            cycle.join(" -> ")
+        ));
+    }
     let mut flag_names = BTreeSet::new();
     for f in &m.flags {
+        if !ident_ok(&f.name) {
+            e.push(format!("invalid flag name {:?}", f.name));
+        }
         if !flag_names.insert(f.name.clone()) {
             e.push(format!("duplicate flag {}", f.name));
         }
@@ -128,6 +186,11 @@ pub fn validate(ir: &Ir) -> Vec<String> {
     if b.max_plans == 0 || b.max_plans > 200 {
         e.push("budget.maxPlans must be in 1..=200".into());
     }
+    if b.max_path_expansions == 0 || b.max_path_expansions > MAX_PATH_EXPANSIONS_CAP {
+        e.push(format!(
+            "budget.maxPathExpansions must be in 1..={MAX_PATH_EXPANSIONS_CAP}"
+        ));
+    }
     for pair in &ir.constraints.order_before {
         for a in pair {
             if a.parse::<Action>().is_err() {
@@ -151,4 +214,53 @@ pub fn validate(ir: &Ir) -> Vec<String> {
         }
     }
     e
+}
+
+/// Dependency edges of a migration: explicit `dependsOn`, or the previous migration in
+/// declaration order when `dependsOn` is absent (same rule as `State::deps_applied`).
+fn deps_of(m: &crate::model::Model, idx: usize) -> Vec<usize> {
+    let pos = |id: &str| m.migrations.iter().position(|x| x.id == id);
+    match &m.migrations[idx].depends_on {
+        Some(d) => d.iter().filter_map(|x| pos(x)).collect(),
+        None if idx > 0 => vec![idx - 1],
+        None => vec![],
+    }
+}
+
+/// Returns one dependency cycle (as migration ids, first id repeated at the end), if any.
+fn dependency_cycle(m: &crate::model::Model) -> Option<Vec<String>> {
+    // 0 = unvisited, 1 = on stack, 2 = done. Iterative DFS (bounded by MAX_MIGRATIONS anyway).
+    let n = m.migrations.len();
+    let mut color = vec![0u8; n];
+    for start in 0..n {
+        if color[start] != 0 {
+            continue;
+        }
+        let mut stack: Vec<(usize, Vec<usize>)> = vec![(start, deps_of(m, start))];
+        color[start] = 1;
+        while let Some((node, rest)) = stack.last_mut() {
+            let node = *node;
+            match rest.pop() {
+                Some(next) if color[next] == 1 => {
+                    let from = stack.iter().position(|(x, _)| *x == next).unwrap_or(0);
+                    let mut ids: Vec<String> = stack[from..]
+                        .iter()
+                        .map(|(x, _)| m.migrations[*x].id.clone())
+                        .collect();
+                    ids.push(m.migrations[next].id.clone());
+                    return Some(ids);
+                }
+                Some(next) if color[next] == 0 => {
+                    color[next] = 1;
+                    stack.push((next, deps_of(m, next)));
+                }
+                Some(_) => {}
+                None => {
+                    color[node] = 2;
+                    stack.pop();
+                }
+            }
+        }
+    }
+    None
 }
