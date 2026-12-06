@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -30,6 +31,15 @@ type TopoService struct {
 	DependsOn      []string          `json:"dependsOn,omitempty"`
 	Source         string            `json:"source"`
 	Flags          map[string]string `json:"flags,omitempty"`
+}
+
+// healthPath allows an absolute path with an optional query; no userinfo, scheme, authority,
+// backslash or whitespace, so the probe URL always stays on the lab instance (RL-FR-11, SD-05).
+var healthPath = regexp.MustCompile(`^/([A-Za-z0-9._~!$&'()*+,;=:%/-]*)(\?[A-Za-z0-9._~!$&'()*+,;=:%/?-]*)?$`)
+
+// ValidHealthPath reports whether p is safe to append to http://<lab-host>:<port>.
+func ValidHealthPath(p string) bool {
+	return len(p) <= 256 && healthPath.MatchString(p) && !strings.HasPrefix(p, "//")
 }
 
 // HostileError lists every rejected manifest setting (RL-FR-11, RL-T-10).
@@ -196,6 +206,9 @@ func ParseCompose(b []byte, source string) ([]TopoService, error) {
 		if ts.Owner == "" {
 			ts.Owner = "UNKNOWN"
 		}
+		if ts.Health != "" && !ValidHealthPath(ts.Health) {
+			bad("health path %q must be an absolute path on the service (no host, scheme or '@')", ts.Health)
+		}
 		if ts.Replicas < 0 || ts.Replicas > 16 {
 			bad("replicas %d outside lab cap 0..16", ts.Replicas)
 		}
@@ -309,7 +322,12 @@ func ParseKubernetes(b []byte, source string) ([]TopoService, error) {
 			}
 			if rp, ok := c["readinessProbe"].(map[string]any); ok {
 				if hg, ok := rp["httpGet"].(map[string]any); ok {
-					ts.Health = fmt.Sprint(hg["path"])
+					if p, ok := hg["path"].(string); ok {
+						ts.Health = p
+						if !ValidHealthPath(p) {
+							bad("readinessProbe path %q must be an absolute path on the service (no host, scheme or '@')", p)
+						}
+					}
 					if p, ok := hg["port"].(int); ok {
 						ts.Port = p
 					}

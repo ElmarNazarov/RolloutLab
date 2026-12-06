@@ -317,6 +317,60 @@ func ApplyDDL(s *Schema, src string) DDLEffect {
 	return eff
 }
 
+var reDropIndex = regexp.MustCompile(`^drop index (?:concurrently )?(?:if exists )?[a-z0-9_."]+(?: cascade| restrict)?$`)
+
+// DestructiveEffects lists what a migration script (typically a down/reverse script) destroys:
+// dropped columns ("table.column"), dropped tables ("table name"), updating or deleting DML
+// ("data: ...") and every statement that cannot be interpreted ("unparsed: ..."), which is treated
+// as destructive because its effect is unknown (RL-FR-23: no lossless claim without evidence).
+func DestructiveEffects(src string) []string {
+	var out []string
+	for _, raw := range SplitSQL(src) {
+		st := normalize(raw)
+		// A multi-action ALTER TABLE ("add column x int, drop column y") is judged action by action:
+		// the single-action patterns end in greedy tails and would otherwise accept the whole list.
+		if m := reAlterHead.FindString(st); m != "" {
+			if acts := splitTopLevel(st[len(m):]); len(acts) > 1 {
+				for _, a := range acts {
+					out = append(out, destructiveStmt(m+a, raw)...)
+				}
+				continue
+			}
+		}
+		out = append(out, destructiveStmt(st, raw)...)
+	}
+	sort.Strings(out)
+	return out
+}
+
+var (
+	reAlterHead = regexp.MustCompile(`^alter table (?:only )?(?:if exists )?` + ident + ` `)
+	reUpsert    = regexp.MustCompile(` on conflict .*\bdo update\b`)
+)
+
+// destructiveStmt classifies one normalized single-action statement; raw is quoted in the output.
+func destructiveStmt(st, raw string) []string {
+	switch {
+	case st == "" || st == "begin" || st == "commit" || strings.HasPrefix(st, "set "):
+	case reCreateTable.MatchString(st), reAddCol.MatchString(st), reIndex.MatchString(st), reDropIndex.MatchString(st),
+		reRenameCol.MatchString(st), reRenameTbl.MatchString(st),
+		reSetNotNull.MatchString(st), reDropNotNull.MatchString(st), reSetDefault.MatchString(st), reDropDefault.MatchString(st):
+	case reDropCol.MatchString(st):
+		m := reDropCol.FindStringSubmatch(st)
+		return []string{m[1] + "." + m[2]}
+	case reDropTable.MatchString(st):
+		return []string{"table " + reDropTable.FindStringSubmatch(st)[1]}
+	case reDML.MatchString(st):
+		// INSERT ... ON CONFLICT ... DO UPDATE overwrites existing rows: it is data loss too.
+		if !strings.HasPrefix(st, "insert into ") || reUpsert.MatchString(st) {
+			return []string{"data: " + firstN(strings.TrimSpace(raw), 120)}
+		}
+	default:
+		return []string{"unparsed: " + firstN(strings.TrimSpace(raw), 120)}
+	}
+	return nil
+}
+
 func firstN(s string, n int) string {
 	s = strings.TrimSpace(ws.ReplaceAllString(s, " "))
 	if len(s) > n {

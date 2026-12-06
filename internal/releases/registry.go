@@ -2,7 +2,10 @@ package releases
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"io"
 	"io/fs"
 	"os"
 	"path"
@@ -29,6 +32,15 @@ type File struct {
 	Digest string `json:"digest"`
 	Size   int64  `json:"size"`
 	Data   []byte `json:"-"`
+	// Oversized marks a tree entry whose bytes are not loaded, analyzed or snapshotted: a file
+	// above MaxFileBytes (digested by streaming, so changes still count as drift, RL-T-02) or an
+	// entry that is not a regular file (see Excluded). Consumers must treat its content as unknown.
+	Oversized bool `json:"oversized,omitempty"`
+	// Excluded is set for a tree entry that is not a regular file (a symlink is never followed;
+	// fifos, sockets and devices are never read). It says why the entry was not analysed; the
+	// entry's Digest binds its type and, for a symlink, the link target, so the entry stays
+	// covered by the tree digest (RL-T-02).
+	Excluded string `json:"excluded,omitempty"`
 }
 
 // Registry is the loaded project: every referenced document validated and digested.
@@ -127,7 +139,8 @@ func (r *Registry) ReadFile(rel string) (File, error) {
 	return f, nil
 }
 
-// ReadTree reads every regular file under rel (for static analysis), bounded and symlink-free.
+// ReadTree reads every regular file under rel (for static analysis), bounded, never following a
+// symlink. Entries that are not regular files are returned as Excluded (unanalysed) entries.
 func (r *Registry) ReadTree(rel string) ([]File, error) {
 	c, err := SafeRel(rel)
 	if err != nil {
@@ -143,9 +156,6 @@ func (r *Registry) ReadTree(rel string) ([]File, error) {
 		if err != nil {
 			return err
 		}
-		if d.Type()&fs.ModeSymlink != 0 {
-			return nil // never follow
-		}
 		name := d.Name()
 		if d.IsDir() {
 			if name == ".git" || name == "node_modules" || name == "__pycache__" || name == ".venv" {
@@ -153,26 +163,54 @@ func (r *Registry) ReadTree(rel string) ([]File, error) {
 			}
 			return nil
 		}
-		if !d.Type().IsRegular() {
-			return nil
-		}
 		if len(out) >= MaxTreeFiles {
 			return domain.E(domain.CodeResourceLimit, "source tree %s exceeds %d files", rel, MaxTreeFiles)
 		}
-		info, err := d.Info()
-		if err != nil || info.Size() > MaxFileBytes {
+		if !d.Type().IsRegular() {
+			// Never follow or read it, but never skip it silently either: record it as an
+			// unanalysed entry whose digest binds its type (and link target), so turning a file
+			// into a symlink or repointing a link is drift (RL-T-02).
+			relp, _ := filepath.Rel(r.Root, p)
+			relp = filepath.ToSlash(relp)
+			f := File{Path: relp, Oversized: true}
+			if d.Type()&fs.ModeSymlink != 0 {
+				target, err := os.Readlink(p)
+				if err != nil {
+					return domain.Wrap(domain.CodeInvalidInput, err, "source tree %s: cannot read symlink %s", rel, relp)
+				}
+				f.Excluded = "symlink (not followed) to " + target
+				f.Digest = domain.SHA256([]byte("rolloutlab-tree-entry\x00symlink\x00" + target))
+			} else {
+				f.Excluded = "not a regular file (" + d.Type().String() + "); not read"
+				f.Digest = domain.SHA256([]byte("rolloutlab-tree-entry\x00special\x00" + d.Type().String()))
+			}
+			out = append(out, f)
 			return nil
+		}
+		info, err := d.Info()
+		if err != nil {
+			// Never skip silently: an unreadable file would escape the source digest (RL-T-02).
+			return domain.Wrap(domain.CodeInvalidInput, err, "source tree %s: cannot stat %s", rel, name)
 		}
 		total += info.Size()
 		if total > MaxTreeBytes {
 			return domain.E(domain.CodeResourceLimit, "source tree %s exceeds %d bytes", rel, MaxTreeBytes)
 		}
+		relp, _ := filepath.Rel(r.Root, p)
+		relp = filepath.ToSlash(relp)
+		if info.Size() > MaxFileBytes {
+			// Too large to analyze, but still bound into the tree digest by a streaming hash.
+			dg, n, err := streamDigest(p)
+			if err != nil {
+				return err
+			}
+			out = append(out, File{Path: relp, Digest: dg, Size: n, Oversized: true})
+			return nil
+		}
 		b, err := os.ReadFile(p)
 		if err != nil {
 			return err
 		}
-		relp, _ := filepath.Rel(r.Root, p)
-		relp = filepath.ToSlash(relp)
 		f := File{Path: relp, Digest: domain.SHA256(b), Size: int64(len(b)), Data: b}
 		r.Files[relp] = f
 		out = append(out, f)
@@ -180,6 +218,70 @@ func (r *Registry) ReadTree(rel string) ([]File, error) {
 	})
 	sort.Slice(out, func(i, j int) bool { return out[i].Path < out[j].Path })
 	return out, err
+}
+
+// streamDigest hashes a file without loading it into memory (sha256:<hex>, like domain.SHA256).
+func streamDigest(p string) (string, int64, error) {
+	f, err := os.Open(p)
+	if err != nil {
+		return "", 0, err
+	}
+	defer f.Close()
+	h := sha256.New()
+	n, err := io.Copy(h, io.LimitReader(f, MaxTreeBytes+1))
+	if err != nil {
+		return "", 0, err
+	}
+	if n > MaxTreeBytes {
+		return "", 0, domain.E(domain.CodeResourceLimit, "%s exceeds %d bytes", p, MaxTreeBytes)
+	}
+	return "sha256:" + hex.EncodeToString(h.Sum(nil)), n, nil
+}
+
+// canon replaces a non-empty repository-relative path with its canonical form (SafeRel), so that
+// every later lookup in Files uses the same key ReadFile stored (RL-FR-02, RL-T-02).
+func canon(p *string) error {
+	if *p == "" {
+		return nil
+	}
+	c, err := SafeRel(*p)
+	if err != nil {
+		return err
+	}
+	*p = c
+	return nil
+}
+
+// canonicalizePaths rewrites every file path declared in rolloutlab.yaml to canonical form.
+func (r *Registry) canonicalizePaths() error {
+	pf := &r.Project
+	var ps []*string
+	for i := range pf.Recipes {
+		ps = append(ps, &pf.Recipes[i].File, &pf.Recipes[i].Reversible)
+	}
+	for _, m := range []*OldNew{pf.Topology.Compose, pf.Topology.Kubernetes} {
+		if m != nil {
+			ps = append(ps, &m.Old, &m.New)
+		}
+	}
+	for k, sp := range pf.Topology.SourcePaths {
+		if err := canon(&sp.Old); err != nil {
+			return err
+		}
+		if err := canon(&sp.New); err != nil {
+			return err
+		}
+		pf.Topology.SourcePaths[k] = sp
+	}
+	if db := pf.Database; db != nil {
+		ps = append(ps, &db.Baseline, &db.FixtureProfile)
+	}
+	for _, p := range ps {
+		if err := canon(p); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (r *Registry) expand(patterns []string) ([]string, error) {
@@ -252,6 +354,9 @@ func LoadDir(dir string) (*Registry, error) {
 		return nil, err
 	}
 	r.ProjectDigest = pf.Digest
+	if err := r.canonicalizePaths(); err != nil {
+		return nil, err
+	}
 	for _, im := range r.Project.Images {
 		if _, dup := r.Images[im.Ref]; dup {
 			return nil, domain.E(domain.CodeInvalidInput, "duplicate image ref %s", im.Ref)

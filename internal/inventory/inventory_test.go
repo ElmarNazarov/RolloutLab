@@ -2,6 +2,10 @@ package inventory
 
 import (
 	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -200,4 +204,156 @@ func TestUnknownMigrationReported(t *testing.T) {
 	if !found {
 		t.Fatalf("unknown migration not reported: %+v", inv.Unknowns)
 	}
+}
+
+// RL-FR-11, RL-T-10, SD-05: a repo-controlled health path cannot redirect the worker's health probe to
+// another host (userinfo "@", scheme, backslash or a missing leading '/').
+func TestHostileHealthPathRejected(t *testing.T) {
+	for _, h := range []string{"@attacker.example/x", "http://evil/", "/ok@evil", `/a\b`, "health", "//evil/x", "/a b"} {
+		if ValidHealthPath(h) {
+			t.Fatalf("accepted health path %q", h)
+		}
+		compose := "services:\n  api:\n    image: x/api:1\n    labels: {rolloutlab.io/health: \"" + strings.ReplaceAll(h, `\`, `\\`) + "\"}\n"
+		var he *HostileError
+		if _, err := ParseCompose([]byte(compose), "c.yaml"); !errors.As(err, &he) {
+			t.Fatalf("compose health %q not rejected: %v", h, err)
+		}
+		k8s := "apiVersion: apps/v1\nkind: Deployment\nmetadata: {name: api}\nspec:\n  template:\n    spec:\n      containers: [{name: api, image: x/api:1, readinessProbe: {httpGet: {path: \"" +
+			strings.ReplaceAll(h, `\`, `\\`) + "\", port: 8080}}}]\n"
+		if _, err := ParseKubernetes([]byte(k8s), "k.yaml"); !errors.As(err, &he) {
+			t.Fatalf("k8s health %q not rejected: %v", h, err)
+		}
+	}
+	for _, h := range []string{"/", "/healthz", "/ready?full=1", "/a/b-c_d.e~f"} {
+		if !ValidHealthPath(h) {
+			t.Fatalf("rejected health path %q", h)
+		}
+	}
+}
+
+// RL-FR-23: a down script's destructive effects are reported (dropped columns and tables, deleting
+// DML, anything unparsed); additive or metadata-only reversals are not destructive.
+func TestDestructiveEffects(t *testing.T) {
+	got := DestructiveEffects("BEGIN;\nALTER TABLE orders DROP COLUMN shipping_status;\nDROP TABLE IF EXISTS public.audit;\nDELETE FROM orders WHERE id > 3;\nALTER TABLE orders ALTER COLUMN qty TYPE smallint;\nCOMMIT;")
+	want := []string{"data: DELETE FROM orders WHERE id > 3", "orders.shipping_status", "table audit", "unparsed: ALTER TABLE orders ALTER COLUMN qty TYPE smallint"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("got %q", got)
+	}
+	if d := DestructiveEffects("ALTER TABLE orders ALTER COLUMN status DROP DEFAULT; DROP INDEX IF EXISTS orders_sku_idx; ALTER TABLE orders ALTER COLUMN status DROP NOT NULL; INSERT INTO t (a) VALUES (1);"); len(d) != 0 {
+		t.Fatalf("non-destructive reversal flagged: %q", d)
+	}
+	// RL-FR-23: a multi-action ALTER TABLE or an upsert must not hide a lossy step behind a
+	// harmless-looking first action, or a reverse trial could claim a lossless ROLLBACK_TESTED.
+	for src, want := range map[string][]string{
+		"ALTER TABLE orders ADD COLUMN x int, DROP COLUMN shipping_status;":                            {"orders.shipping_status"},
+		"ALTER TABLE orders ALTER COLUMN status SET DEFAULT 'a', DROP COLUMN shipping_status;":         {"orders.shipping_status"},
+		"ALTER TABLE orders ADD COLUMN x numeric(10,2), ADD COLUMN y int;":                             nil,
+		"INSERT INTO orders (id, status) VALUES (1, 'a') ON CONFLICT (id) DO UPDATE SET status = 'a';": {"data: INSERT INTO orders (id, status) VALUES (1, 'a') ON CONFLICT (id) DO UPDATE SET status = 'a'"},
+		"INSERT INTO orders (id, status) VALUES (1, 'a') ON CONFLICT (id) DO NOTHING;":                 nil,
+		"ALTER TABLE orders ADD COLUMN x int, ALTER COLUMN qty TYPE smallint;":                         {"unparsed: ALTER TABLE orders ADD COLUMN x int, ALTER COLUMN qty TYPE smallint"},
+	} {
+		if got := DestructiveEffects(src); !slices.Equal(got, want) {
+			t.Errorf("%s: got %q want %q", src, got, want)
+		}
+	}
+}
+
+// RL-FR-04, RL-FR-10: a source file above releases.MaxFileBytes is not
+// statically analysed; it must be reported as an inventory Unknown naming the file and service,
+// never fed to the scanner as empty content (which would silently drop its field usage).
+func TestOversizedSourceFileReportedAsUnknown(t *testing.T) {
+	dir := t.TempDir()
+	src := "../../examples/warehouse"
+	err := filepath.WalkDir(src, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, _ := filepath.Rel(src, p)
+		dst := filepath.Join(dir, rel)
+		if d.IsDir() {
+			return os.MkdirAll(dst, 0o755)
+		}
+		b, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(dst, b, 0o644)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	big := make([]byte, releases.MaxFileBytes+1)
+	copy(big, "SELECT status FROM orders;\n")
+	if err := os.WriteFile(filepath.Join(dir, "app", "v2", "huge_queries.py"), big, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	reg, err := releases.LoadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inv, err := Build(reg, reg.Releases["release.yaml"], Options{ApprovedContracts: map[string]bool{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, u := range inv.Unknowns {
+		if u.Subject == "service:api@new" && strings.Contains(u.Reason, "app/v2/huge_queries.py") &&
+			strings.Contains(u.Reason, "exceeds MaxFileBytes") && strings.Contains(u.Reason, "not statically analysed") {
+			found = true
+		}
+		if u.Subject == "service:api@old" && strings.Contains(u.Reason, "huge_queries.py") {
+			t.Fatalf("oversized file attributed to the wrong version: %+v", u)
+		}
+	}
+	if !found {
+		t.Fatalf("oversized source file not reported as an unknown: %+v", inv.Unknowns)
+	}
+}
+
+// RL-FR-04, RL-FR-10: a source tree entry that is not a regular file (here a symlink, never followed)
+// is reported as a service unknown with the reason it was excluded, not as an oversized file.
+func TestExcludedSourceEntryReportedWithReason(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlinks need privileges on Windows")
+	}
+	dir := t.TempDir()
+	src := "../../examples/warehouse"
+	err := filepath.WalkDir(src, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, _ := filepath.Rel(src, p)
+		dst := filepath.Join(dir, rel)
+		if d.IsDir() {
+			return os.MkdirAll(dst, 0o755)
+		}
+		b, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(dst, b, 0o644)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("/etc/hostname", filepath.Join(dir, "app", "v2", "linked_queries.py")); err != nil {
+		t.Fatal(err)
+	}
+	reg, err := releases.LoadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inv, err := Build(reg, reg.Releases["release.yaml"], Options{ApprovedContracts: map[string]bool{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, u := range inv.Unknowns {
+		if u.Subject == "service:api@new" && strings.Contains(u.Reason, "app/v2/linked_queries.py") {
+			if strings.Contains(u.Reason, "MaxFileBytes") || !strings.Contains(u.Reason, "not statically analysed") {
+				t.Fatalf("excluded entry reported with the wrong reason: %q", u.Reason)
+			}
+			return
+		}
+	}
+	t.Fatalf("excluded source entry not reported as unknown: %+v", inv.Unknowns)
 }
