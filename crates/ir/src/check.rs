@@ -65,22 +65,31 @@ fn schema_problems(spec: &VersionSpec, features: &BTreeSet<String>) -> Vec<Strin
 pub fn check(model: &Model, st: &State) -> CheckResult {
     let mut res = CheckResult::default();
 
-    // Unknown facts that are live in this state.
+    // Unknown facts that are live in this state. A subject naming an entity the model does not
+    // declare (or a version label no replica can ever run) can never be ruled out by the model,
+    // so it is conservatively live in every state (RL-FR-10): it must never be dropped silently.
     for u in &model.unknowns {
         let live = if let Some(rest) = u.subject.strip_prefix("service:") {
-            match rest.split_once('@') {
-                Some((s, v)) => st.count(s, v) > 0,
-                None => st.replicas.get(rest).is_some_and(|m| !m.is_empty()),
+            let (name, ver) = match rest.split_once('@') {
+                Some((s, v)) => (s, Some(v)),
+                None => (rest, None),
+            };
+            match (model.services.iter().find(|s| s.name == name), ver) {
+                (None, _) => true,
+                (Some(s), Some(v)) if v != s.old_version && v != s.new_version => true,
+                (Some(_), Some(v)) => st.count(name, v) > 0,
+                (Some(_), None) => st.replicas.get(name).is_some_and(|m| !m.is_empty()),
             }
         } else if let Some(id) = u.subject.strip_prefix("migration:") {
-            st.applied.contains(id)
+            !model.migrations.iter().any(|m| m.id == id) || st.applied.contains(id)
         } else if let Some(c) = u.subject.strip_prefix("channel:") {
-            st.channels.get(c).is_some_and(|s| !s.is_empty())
+            !model.channels.iter().any(|ch| ch.name == c)
+                || st.channels.get(c).is_some_and(|s| !s.is_empty())
         } else if let Some(f) = u.subject.strip_prefix("flag:") {
-            model
-                .flags
-                .iter()
-                .any(|fl| fl.name == f && st.flags.get(f).copied() != Some(fl.initial))
+            match model.flags.iter().find(|fl| fl.name == f) {
+                None => true,
+                Some(fl) => st.flags.get(f).copied() != Some(fl.initial),
+            }
         } else {
             true
         };

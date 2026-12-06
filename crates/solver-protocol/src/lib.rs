@@ -82,13 +82,21 @@ impl Formula {
     }
 }
 
-/// Quoted SMT-LIB symbol; `|` and `\` are not allowed inside quoted symbols, so they are replaced.
+/// Quoted SMT-LIB symbol. `|` and `\` are not allowed inside quoted symbols, so the name is
+/// percent-encoded (`%`, `|`, `\` and every non-printable or non-ASCII byte become `%XX`). The
+/// encoding is injective: distinct model variables never share a solver constant (RL-FR-09).
 pub fn smt_symbol(v: &str) -> String {
-    let clean: String = v
-        .chars()
-        .map(|c| if c == '|' || c == '\\' { '_' } else { c })
-        .collect();
-    format!("|{clean}|")
+    let mut out = String::with_capacity(v.len() + 2);
+    out.push('|');
+    for b in v.bytes() {
+        if b == b'%' || b == b'|' || b == b'\\' || !(0x20..=0x7e).contains(&b) {
+            out.push_str(&format!("%{b:02X}"));
+        } else {
+            out.push(b as char);
+        }
+    }
+    out.push('|');
+    out
 }
 
 pub fn active_var(svc: &str, ver: &str) -> String {
@@ -100,8 +108,9 @@ pub fn feat_var(f: &str) -> String {
 pub fn flag_var(f: &str) -> String {
     format!("flag:{f}")
 }
+/// Channel/class pair; the channel is length-prefixed so `(q:x, y)` and `(q, x:y)` differ.
 pub fn chan_var(c: &str, class: &str) -> String {
-    format!("chan:{c}:{class}")
+    format!("chan:{}:{c}:{class}", c.len())
 }
 
 /// Boolean encoding of the declared invariants (all except Availability, which is a counting
@@ -417,6 +426,22 @@ pub fn mixed_window_query(model: &Model, svc: &str, timeout_ms: u64) -> Option<S
 mod tests {
     use super::*;
     use rolloutlab_ir::fixtures::s1_expand_contract;
+
+    /// RL-FR-09: distinct model variables never share an SMT symbol.
+    #[test]
+    fn variable_names_are_injective() {
+        assert_ne!(smt_symbol("feat:a|b"), smt_symbol("feat:a_b"));
+        assert_ne!(smt_symbol("feat:a\\b"), smt_symbol("feat:a_b"));
+        assert_ne!(smt_symbol("feat:a%7Cb"), smt_symbol("feat:a|b"));
+        assert_ne!(chan_var("q:x", "y"), chan_var("q", "x:y"));
+        for v in ["feat:a|b", "x\\y", "plain", "%", "\u{e9}\n"] {
+            let s = smt_symbol(v);
+            let inner = &s[1..s.len() - 1];
+            assert!(s.starts_with('|') && s.ends_with('|'));
+            assert!(!inner.contains('|') && !inner.contains('\\'), "{s}");
+            assert!(inner.chars().all(|c| (' '..='~').contains(&c)), "{s}");
+        }
+    }
 
     #[test]
     fn smtlib_is_well_formed() {

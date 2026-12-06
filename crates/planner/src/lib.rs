@@ -197,13 +197,19 @@ fn path_to(ex: &Explored, mut i: usize) -> Vec<Action> {
     p
 }
 
-/// Backward reachability to a goal through nodes accepted by `ok`.
-fn can_reach_goal(ex: &Explored, ok: impl Fn(&Info) -> bool) -> Vec<bool> {
+/// Backward reachability to a goal through nodes accepted by `ok` and edges accepted by `edge_ok`.
+fn can_reach_goal(
+    ex: &Explored,
+    ok: impl Fn(&Info) -> bool,
+    edge_ok: &dyn Fn(usize, usize) -> bool,
+) -> Vec<bool> {
     let n = ex.nodes.len();
     let mut rev: Vec<Vec<usize>> = vec![vec![]; n];
     for (i, outs) in ex.adj.iter().enumerate() {
         for (_, j) in outs {
-            rev[*j].push(i);
+            if edge_ok(i, *j) {
+                rev[*j].push(i);
+            }
         }
     }
     let mut reach = vec![false; n];
@@ -240,6 +246,7 @@ fn enumerate_paths(
     budget: usize,
     por: bool,
     catalog_pos: &HashMap<Action, usize>,
+    edge_ok: &dyn Fn(usize, usize) -> bool,
 ) -> Enumeration {
     let mut out = Enumeration {
         paths: vec![],
@@ -267,12 +274,13 @@ fn enumerate_paths(
         }
         // Push in reverse so that catalog order is explored first (deterministic).
         for (b, j) in ex.adj[i].iter().rev() {
-            if !reach[*j] {
+            if !reach[*j] || !edge_ok(i, *j) {
                 continue;
             }
             if por {
                 if let Some((prev, a)) = &last {
-                    if commutes(ex, *prev, a, b) && catalog_pos[b] < catalog_pos[a] {
+                    if catalog_pos[b] < catalog_pos[a] && commutes(ex, *prev, a, b, reach, edge_ok)
+                    {
                         out.por_merged += 1;
                         continue;
                     }
@@ -288,7 +296,17 @@ fn enumerate_paths(
 
 /// `a` then `b` from `prev` equals `b` then `a`, with the alternative intermediate node explored and
 /// clean. Only then is the order irrelevant for every modeled invariant (proved by the reducer).
-fn commutes(ex: &Explored, prev: usize, a: &Action, b: &Action) -> bool {
+/// The kept order (`b` then `a`) must also survive enumeration itself: its intermediate node must
+/// be in `reach` and both of its edges must pass `edge_ok` (the requireRollbackBeforeBarrier
+/// filter), otherwise POR would drop the only order the policy allows (RL-FR-26).
+fn commutes(
+    ex: &Explored,
+    prev: usize,
+    a: &Action,
+    b: &Action,
+    reach: &[bool],
+    edge_ok: &dyn Fn(usize, usize) -> bool,
+) -> bool {
     if a == b {
         return false;
     }
@@ -301,7 +319,13 @@ fn commutes(ex: &Explored, prev: usize, a: &Action, b: &Action) -> bool {
     let end_ba = ex.adj[mb].iter().find(|(y, _)| y == a).map(|(_, e)| *e);
     match (end_ab, end_ba) {
         (Some(x), Some(y)) => {
-            x == y && ex.infos[mb].check.is_safe() && ex.infos[ma].check.is_safe()
+            x == y
+                && ex.infos[mb].check.is_safe()
+                && ex.infos[ma].check.is_safe()
+                && reach[mb]
+                && reach[y]
+                && edge_ok(prev, mb)
+                && edge_ok(mb, y)
         }
         _ => false,
     }
@@ -419,22 +443,34 @@ fn score_key(c: &Candidate) -> (usize, usize, u64, usize, u64, String) {
 }
 
 fn make_counterexample(
-    model: &Model,
+    ir: &Ir,
     id: String,
     path: &[Action],
     v: &Violation,
     budget: usize,
 ) -> Counterexample {
+    let model = &ir.model;
+    let mut st = State::initial(model);
+    if path.is_empty() {
+        // The initial (old-revision) state itself violates the invariant: nothing to reduce.
+        return Counterexample {
+            id,
+            actions: vec![],
+            violation: v.clone(),
+            state_hash: st.canonical_hash(),
+            minimality: "initial-state".into(),
+            original_len: 0,
+        };
+    }
     let sig = Signature {
         invariant: v.invariant.clone(),
         subject: v.subject.clone(),
     };
-    let red = reduce_model_counterexample(model, path, &sig, budget);
+    let red = reduce_model_counterexample(model, &ir.constraints, path, &sig, budget);
     // Recompute violating state for the reduced path.
-    let mut st = State::initial(model);
     let mut hash = st.canonical_hash();
     let mut violation = v.clone();
-    if let Some(k) = reproduces(model, &red.reduced, &sig) {
+    if let Some(k) = reproduces(model, &ir.constraints, &red.reduced, &sig) {
         for a in &red.reduced[..=k] {
             st = st.apply(model, a).expect("reduced path enabled");
         }
@@ -470,8 +506,27 @@ fn check_supplied(ir: &Ir, digest: &str) -> Vec<SuppliedResult> {
         let mut st = State::initial(model);
         let mut happened = BTreeSet::new();
         let mut result = None;
-        let mut unknown = false;
-        for (i, a) in actions.iter().enumerate() {
+        // The initial state is checked exactly like the explorer's root (RL-FR-08): a sequence
+        // that starts from an unsafe state is never MODEL_PASS, even if step 0 repairs it.
+        let r0 = check(model, &st);
+        let mut unknown = !r0.unknowns.is_empty();
+        if let Some(v) = r0.violations.first() {
+            result = Some(SuppliedResult {
+                id: c.id.clone(),
+                verdict: SuppliedVerdict::ModelUnsafe,
+                detail: format!("initial state already violates: {}", v.detail),
+                failing_step: None,
+                counterexample: Some(make_counterexample(
+                    ir,
+                    format!("cx-{}-initial", c.id),
+                    &[],
+                    v,
+                    500,
+                )),
+            });
+        }
+        let steps: &[Action] = if result.is_some() { &[] } else { &actions };
+        for (i, a) in steps.iter().enumerate() {
             if forbid.contains(&a.to_string()) || !order_allows(ir, &happened, a) {
                 result = Some(SuppliedResult {
                     id: c.id.clone(),
@@ -483,6 +538,7 @@ fn check_supplied(ir: &Ir, digest: &str) -> Vec<SuppliedResult> {
                 break;
             }
             happened.insert(a.to_string());
+            let barrier_before = st.barrier;
             match st.apply(model, a) {
                 Err(e) => {
                     result = Some(SuppliedResult {
@@ -498,13 +554,8 @@ fn check_supplied(ir: &Ir, digest: &str) -> Vec<SuppliedResult> {
             }
             let r = check(model, &st);
             if let Some(v) = r.violations.first() {
-                let cx = make_counterexample(
-                    model,
-                    format!("cx-{}-{}", c.id, i),
-                    &actions[..=i],
-                    v,
-                    500,
-                );
+                let cx =
+                    make_counterexample(ir, format!("cx-{}-{}", c.id, i), &actions[..=i], v, 500);
                 result = Some(SuppliedResult {
                     id: c.id.clone(),
                     verdict: SuppliedVerdict::ModelUnsafe,
@@ -515,6 +566,21 @@ fn check_supplied(ir: &Ir, digest: &str) -> Vec<SuppliedResult> {
                 break;
             }
             unknown |= !r.unknowns.is_empty();
+            // Same rollback-before-barrier policy as generated candidates (RL-FR-26).
+            if ir.constraints.require_rollback_before_barrier
+                && !policy_edge_ok(model, barrier_before, &st)
+            {
+                result = Some(SuppliedResult {
+                    id: c.id.clone(),
+                    verdict: SuppliedVerdict::ConstraintViolation,
+                    detail: format!(
+                        "step {i} ({a}) is not model-rollback-safe before the irreversible barrier (requireRollbackBeforeBarrier)"
+                    ),
+                    failing_step: Some(i),
+                    counterexample: None,
+                });
+                break;
+            }
         }
         let _ = digest;
         out.push(result.unwrap_or_else(|| {
@@ -546,6 +612,16 @@ fn check_supplied(ir: &Ir, digest: &str) -> Vec<SuppliedResult> {
         }));
     }
     out
+}
+
+/// requireRollbackBeforeBarrier for one step: allowed when the barrier was already crossed, when
+/// this step crosses it (the first irreversible step), or when rolling back after it is safe.
+fn policy_edge_ok(model: &Model, barrier_before: bool, after: &State) -> bool {
+    barrier_before
+        || after.barrier
+        || check(model, &after.rolled_back(model))
+            .violations
+            .is_empty()
 }
 
 fn proposals(
@@ -860,7 +936,7 @@ pub fn plan(ir: &Ir, opts: &Options) -> PlanResult {
             }
             let p = path_to(&ex, i);
             cxs.push(make_counterexample(
-                model,
+                ir,
                 format!("cx-{:02}", cxs.len() + 1),
                 &p,
                 v,
@@ -869,8 +945,41 @@ pub fn plan(ir: &Ir, opts: &Options) -> PlanResult {
         }
     }
 
+    // The rollback-before-barrier policy is a property of each edge (it depends only on the
+    // states on both ends), so it is enforced inside reachability and enumeration: policy-
+    // violating paths can never crowd a compliant plan out of the candidate cap (RL-FR-26).
+    let policy = ir.constraints.require_rollback_before_barrier;
+    let rb_safe: Vec<bool> = if policy {
+        ex.nodes
+            .iter()
+            .map(|n| check(model, &n.st.rolled_back(model)).violations.is_empty())
+            .collect()
+    } else {
+        vec![]
+    };
+    let edge_ok = |i: usize, j: usize| -> bool {
+        !policy || ex.nodes[i].st.barrier || ex.nodes[j].st.barrier || rb_safe[j]
+    };
+    if policy {
+        let blocked = ex
+            .adj
+            .iter()
+            .enumerate()
+            .map(|(i, outs)| outs.iter().filter(|(_, j)| !edge_ok(i, *j)).count())
+            .sum::<usize>();
+        if blocked > 0 {
+            pruning.push(PruneEntry {
+                kind: "rollbackPolicy".into(),
+                count: blocked,
+                justification:
+                    "transitions that leave a non-model-rollback-safe state before the irreversible barrier are excluded (requireRollbackBeforeBarrier)".into(),
+            });
+        }
+    }
+
     // Enumerate candidates: clean paths first; unknown-tainted only if no clean path.
-    let reach_clean = can_reach_goal(&ex, |inf| inf.check.is_safe());
+    let reach_clean = can_reach_goal(&ex, |inf| inf.check.is_safe(), &edge_ok);
+    let reach_any = can_reach_goal(&ex, |inf| !inf.violating(), &edge_ok);
     let cap = (ir.budget.max_plans * 8).max(40);
     let mut en = enumerate_paths(
         &ex,
@@ -879,10 +988,10 @@ pub fn plan(ir: &Ir, opts: &Options) -> PlanResult {
         ir.budget.max_path_expansions,
         opts.partial_order_reduction,
         &catalog_pos,
+        &edge_ok,
     );
     let mut coverage = CandidateCoverage::ModelChecked;
     if en.paths.is_empty() {
-        let reach_any = can_reach_goal(&ex, |inf| !inf.violating());
         en = enumerate_paths(
             &ex,
             &reach_any,
@@ -890,6 +999,7 @@ pub fn plan(ir: &Ir, opts: &Options) -> PlanResult {
             ir.budget.max_path_expansions,
             opts.partial_order_reduction,
             &catalog_pos,
+            &edge_ok,
         );
         coverage = CandidateCoverage::ModelUnknown;
     }
@@ -909,8 +1019,17 @@ pub fn plan(ir: &Ir, opts: &Options) -> PlanResult {
                 ir.budget.max_path_expansions
             ),
         });
+        gaps.push(CoverageGap {
+            kind: "pathExpansionBudget".into(),
+            subject: "candidates".into(),
+            detail: format!(
+                "goal-path enumeration stopped at maxPathExpansions={}; unenumerated orders are not ranked",
+                ir.budget.max_path_expansions
+            ),
+        });
     }
-    if en.paths.len() >= cap {
+    let cap_hit = en.paths.len() >= cap;
+    if cap_hit {
         pruning.push(PruneEntry {
             kind: "candidateCap".into(),
             count: en.paths.len(),
@@ -922,6 +1041,8 @@ pub fn plan(ir: &Ir, opts: &Options) -> PlanResult {
         .iter()
         .map(|p| build_candidate(ir, &digest, p, coverage))
         .collect();
+    // Defensive re-check of the policy on built candidates (enumeration already enforces it).
+    let mut policy_pruned = 0;
     if ir.constraints.require_rollback_before_barrier {
         let before = cands.len();
         cands.retain(|c| {
@@ -931,10 +1052,11 @@ pub fn plan(ir: &Ir, opts: &Options) -> PlanResult {
                     || s.index == c.first_irreversible_index.unwrap_or(usize::MAX)
             })
         });
-        if before != cands.len() {
+        policy_pruned = before - cands.len();
+        if policy_pruned > 0 {
             pruning.push(PruneEntry {
-                kind: "rollbackPolicy".into(),
-                count: before - cands.len(),
+                kind: "rollbackPolicyCandidates".into(),
+                count: policy_pruned,
                 justification:
                     "policy requires model-rollback safety before the irreversible barrier".into(),
             });
@@ -950,18 +1072,39 @@ pub fn plan(ir: &Ir, opts: &Options) -> PlanResult {
     let supplied = check_supplied(ir, &digest);
     let exhaustive = !ex.truncated && ex.depth_cut == 0;
     let goal_states = ex.infos.iter().filter(|i| i.goal).count();
+    // A goal is reachable in the explored graph (under every constraint and policy) but no
+    // candidate survived: the enumeration, not the model, came up empty.
+    let goal_reachable = reach_clean[0] || reach_any[0];
+    let enumeration_incomplete = en.exhausted_budget || cap_hit || policy_pruned > 0;
     let verdict = if cands
         .iter()
         .any(|c| c.coverage == CandidateCoverage::ModelChecked)
         && mismatches == 0
     {
         ModelVerdict::ModelCandidates
-    } else if !cands.is_empty() || !exhaustive || mismatches > 0 || !unknown_subjects.is_empty() {
+    } else if !cands.is_empty()
+        || !exhaustive
+        || mismatches > 0
+        || !unknown_subjects.is_empty()
+        || enumeration_incomplete
+        || goal_reachable
+    {
         ModelVerdict::Inconclusive
     } else {
         ModelVerdict::NoModelPlan
     };
-    let ccr = if verdict == ModelVerdict::ModelCandidates {
+    if cands.is_empty() && goal_reachable {
+        // Say why the verdict is INCONCLUSIVE rather than NO_MODEL_PLAN (RL-FR-09, RL-NFR-05).
+        gaps.push(CoverageGap {
+            kind: "enumerationIncomplete".into(),
+            subject: "candidates".into(),
+            detail: format!(
+                "a goal is reachable in the explored graph under every constraint and policy, but no candidate survived enumeration ({} expansions, budget exhausted: {}, cap hit: {}, policy-pruned: {})",
+                en.expansions, en.exhausted_budget, cap_hit, policy_pruned
+            ),
+        });
+    }
+    let ccr = if verdict == ModelVerdict::ModelCandidates || goal_reachable {
         vec![]
     } else {
         proposals(model, &cxs, &solver_answers)

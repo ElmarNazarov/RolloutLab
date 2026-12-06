@@ -161,3 +161,182 @@ proptest! {
         prop_assert_eq!(a.canonical_hash(), b.canonical_hash());
     }
 }
+
+/// RL-FR-10, RL-FR-07: an unknown about an entity the model does not declare
+/// can never be "not live" — it must surface in every state instead of being silently dropped.
+#[test]
+fn unknowns_about_undeclared_entities_are_always_live() {
+    let mut m = s1_model();
+    for s in [
+        "service:ghost",
+        "service:ghost@new",
+        "service:api@v9",
+        "migration:ghost",
+        "channel:ghost",
+        "flag:ghost",
+    ] {
+        m.unknowns.push(Unknown {
+            subject: s.into(),
+            reason: "not modeled".into(),
+        });
+    }
+    let r = check(&m, &State::initial(&m));
+    for s in [
+        "service:ghost",
+        "service:ghost@new",
+        "service:api@v9",
+        "migration:ghost",
+        "channel:ghost",
+        "flag:ghost",
+    ] {
+        assert!(
+            r.unknowns.contains(&s.to_string()),
+            "{s} must be live: {r:?}"
+        );
+    }
+    assert!(!r.is_safe());
+}
+
+/// RL-FR-07: a declared but never-activatable version label (unchanged image:
+/// new == old) cannot hide an unknown about it.
+#[test]
+fn unknown_about_inactivatable_version_is_live() {
+    let mut m = s1_model();
+    m.services[0].new_version = "v1".into();
+    m.unknowns.push(Unknown {
+        subject: "service:api@v2".into(),
+        reason: "usage unknown".into(),
+    });
+    let r = check(&m, &State::initial(&m));
+    assert_eq!(r.unknowns, vec!["service:api@v2".to_string()]);
+}
+
+/// RL-FR-07: dependency cycles (explicit or through the implicit
+/// previous-migration edge) are malformed input, not "no plan".
+#[test]
+fn validation_rejects_migration_dependency_cycles() {
+    let mut ir = s1_expand_contract();
+    ir.model.migrations[0].depends_on = Some(vec!["backfill_contact_email".into()]);
+    // backfill (None) implicitly depends on expand_orders -> cycle.
+    let errs = validate(&ir);
+    assert!(errs.iter().any(|e| e.contains("cycle")), "{errs:?}");
+
+    let mut ir = s1_expand_contract();
+    ir.model.migrations[0].depends_on = Some(vec!["drop_email".into()]);
+    ir.model.migrations[2].depends_on = Some(vec!["expand_orders".into()]);
+    let errs = validate(&ir);
+    assert!(errs.iter().any(|e| e.contains("cycle")), "{errs:?}");
+
+    let mut ir = s1_expand_contract();
+    ir.model.migrations[2].depends_on = Some(vec!["expand_orders".into()]);
+    assert!(validate(&ir).is_empty(), "acyclic explicit deps are valid");
+}
+
+/// RL-FR-07, RL-NFR-01: untrusted IR is bounded and names are identifiers.
+#[test]
+fn validation_bounds_untrusted_ir_and_checks_identifiers() {
+    let mut ir = s1_expand_contract();
+    ir.model.flags.push(Flag {
+        name: "beta flag".into(),
+        initial: false,
+        target: true,
+        requires: vec![],
+        requires_versions: vec![],
+    });
+    ir.model.channels.push(Channel {
+        name: "q:x".into(),
+        kind: ChannelKind::Queue,
+        initial: vec![],
+    });
+    ir.model.services[0]
+        .versions
+        .insert("v 3".into(), VersionSpec::default());
+    let errs = validate(&ir);
+    assert!(
+        errs.iter().any(|e| e.contains("invalid flag name")),
+        "{errs:?}"
+    );
+    assert!(
+        errs.iter().any(|e| e.contains("invalid channel name")),
+        "{errs:?}"
+    );
+    assert!(
+        errs.iter().any(|e| e.contains("invalid version")),
+        "{errs:?}"
+    );
+
+    let mut ir = s1_expand_contract();
+    for i in 0..(validate::MAX_FLAGS + 1) {
+        ir.model.flags.push(Flag {
+            name: format!("f{i}"),
+            initial: false,
+            target: false,
+            requires: vec![],
+            requires_versions: vec![],
+        });
+    }
+    for i in 0..(validate::MAX_CANDIDATES + 1) {
+        ir.candidates.push(SuppliedCandidate {
+            id: format!("c{i}"),
+            actions: vec![],
+        });
+    }
+    for i in 0..(validate::MAX_UNKNOWNS + 1) {
+        ir.model.unknowns.push(Unknown {
+            subject: format!("migration:m{i}"),
+            reason: String::new(),
+        });
+    }
+    let errs = validate(&ir);
+    assert!(
+        errs.iter().any(|e| e.contains("too many flags")),
+        "{errs:?}"
+    );
+    assert!(
+        errs.iter().any(|e| e.contains("too many candidates")),
+        "{errs:?}"
+    );
+    assert!(
+        errs.iter().any(|e| e.contains("too many unknowns")),
+        "{errs:?}"
+    );
+}
+
+/// RL-FR-09: the path-enumeration budget is validated like the other budgets.
+#[test]
+fn validation_rejects_zero_path_expansion_budget() {
+    let mut ir = s1_expand_contract();
+    ir.budget.max_path_expansions = 0;
+    assert!(
+        validate(&ir)
+            .iter()
+            .any(|e| e.contains("maxPathExpansions"))
+    );
+}
+
+/// RL-FR-26, SD-04: untrusted IR cannot declare a migration that
+/// removes features to be reversible. validate() rejects it, and is_irreversible() still treats
+/// it as irreversible so the barrier and requireRollbackBeforeBarrier are never loosened.
+#[test]
+fn removing_migration_cannot_claim_reversible() {
+    let mut ir = s1_expand_contract();
+    let drop = ir
+        .model
+        .migrations
+        .iter_mut()
+        .find(|m| m.id == "drop_email")
+        .unwrap();
+    drop.irreversible = Some(false);
+    assert!(drop.is_irreversible(), "removes non-empty => irreversible");
+    let errs = validate(&ir);
+    assert!(
+        errs.iter()
+            .any(|e| e.contains("drop_email") && e.contains("irreversible")),
+        "{errs:?}"
+    );
+    // An explicit true, or an additive migration marked reversible, stays valid.
+    let mut ok = s1_expand_contract();
+    ok.model.migrations[0].irreversible = Some(false);
+    ok.model.migrations[2].irreversible = Some(true);
+    assert!(validate(&ok).is_empty());
+}

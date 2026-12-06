@@ -160,8 +160,10 @@ fn yes() -> bool {
 }
 
 impl Migration {
+    /// A migration that removes features is always irreversible: an explicit `false` cannot
+    /// loosen the barrier (validate() also rejects that combination for untrusted IR).
     pub fn is_irreversible(&self) -> bool {
-        self.irreversible.unwrap_or(!self.removes.is_empty())
+        !self.removes.is_empty() || self.irreversible.unwrap_or(false)
     }
 }
 
@@ -206,6 +208,7 @@ pub struct Channel {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Unknown {
     /// `service:<name>@<version>`, `migration:<id>`, `channel:<name>`, `flag:<name>`.
+    /// A subject naming an entity the model does not declare is live in every state.
     pub subject: String,
     pub reason: String,
 }
