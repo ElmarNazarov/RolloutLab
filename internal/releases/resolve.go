@@ -93,6 +93,11 @@ func Resolve(spec ReleaseSpec, reg *Registry) (*Resolved, []MissingInput, error)
 	if spec.Project != reg.Project.ID {
 		return nil, nil, domain.E(domain.CodePolicyDenied, "release project %q does not match registry %q", spec.Project, reg.Project.ID)
 	}
+	// Unknown or cyclic migration dependencies are refused here, before any planning, with a
+	// message naming the cycle instead of a bare planner INVALID_INPUT.
+	if err := ValidateMigrationDeps(spec.Migrations); err != nil {
+		return nil, nil, err
+	}
 	in := Inputs{
 		ProjectDigest: reg.ProjectDigest, OldCommit: spec.Old.Commit, NewCommit: spec.New.Commit,
 		Images: map[string]PinnedImage{}, Manifests: map[string]string{}, Sources: map[string]string{},
@@ -130,12 +135,16 @@ func Resolve(spec ReleaseSpec, reg *Registry) (*Resolved, []MissingInput, error)
 			if err != nil {
 				return nil, nil, err
 			}
-			in.Manifests[p] = f.Digest
+			in.Manifests[f.Path] = f.Digest
 		}
 	}
 	if topo.Compose != nil {
 		for _, p := range []string{topo.Compose.Old, topo.Compose.New} {
-			imgs, err := composeImages(reg.Files[p].Data)
+			cf, err := reg.ReadFile(p)
+			if err != nil {
+				return nil, nil, err
+			}
+			imgs, err := composeImages(cf.Data)
 			if err != nil {
 				return nil, nil, err
 			}
@@ -156,7 +165,11 @@ func Resolve(spec ReleaseSpec, reg *Registry) (*Resolved, []MissingInput, error)
 	if db := reg.Project.Database; db != nil {
 		for _, p := range []string{db.Baseline, db.FixtureProfile} {
 			if p != "" {
-				in.Manifests[p] = reg.Files[p].Digest
+				f, err := reg.ReadFile(p)
+				if err != nil {
+					return nil, nil, err
+				}
+				in.Manifests[f.Path] = f.Digest
 			}
 		}
 	}
@@ -186,7 +199,13 @@ func Resolve(spec ReleaseSpec, reg *Registry) (*Resolved, []MissingInput, error)
 		}
 		for _, f := range []string{rc.File, rc.Reversible} {
 			if f != "" {
-				d, _ = domain.Digest([]string{d, reg.Files[f].Digest})
+				// Always look up through ReadFile so a non-canonical path can never yield an
+				// empty digest that leaves the SQL outside the approval (RL-FR-27).
+				rf, err := reg.ReadFile(f)
+				if err != nil {
+					return nil, nil, err
+				}
+				d, _ = domain.Digest([]string{d, rf.Digest})
 			}
 		}
 		if ad, ok := reg.Adapted[rc.ID]; ok {
@@ -202,13 +221,20 @@ func Resolve(spec ReleaseSpec, reg *Registry) (*Resolved, []MissingInput, error)
 			miss("contract", id, "add the contract file to rolloutlab.yaml contracts")
 			continue
 		}
-		f := reg.Files[reg.ContractPath[id]]
+		f, err := reg.ReadFile(reg.ContractPath[id])
+		if err != nil {
+			return nil, nil, err
+		}
 		in.Contracts[id] = f.Digest
 		apv = append(apv, Approvable{Resource: "contract:" + id, Class: "contracts", Digest: f.Digest})
 		_ = c
 	}
 	if w, ok := reg.Workloads[spec.WorkloadRef]; ok {
-		in.Workload = reg.Files[reg.WorkloadPath[w.ID]].Digest
+		wf, err := reg.ReadFile(reg.WorkloadPath[w.ID])
+		if err != nil {
+			return nil, nil, err
+		}
+		in.Workload = wf.Digest
 		apv = append(apv, Approvable{Resource: "workload:" + w.ID, Class: "workload", Digest: in.Workload})
 	} else {
 		miss("workload", spec.WorkloadRef, "add the workload file to rolloutlab.yaml workloads")
@@ -219,7 +245,11 @@ func Resolve(spec ReleaseSpec, reg *Registry) (*Resolved, []MissingInput, error)
 			miss("invariant", id, "add the invariant file to rolloutlab.yaml invariants")
 			continue
 		}
-		d := reg.Files[reg.InvariantPath[id]].Digest
+		ivf, err := reg.ReadFile(reg.InvariantPath[id])
+		if err != nil {
+			return nil, nil, err
+		}
+		d := ivf.Digest
 		in.Invariants[id] = d
 		apv = append(apv, Approvable{Resource: "invariant:" + id, Class: "invariants", Digest: d})
 		if iv.Source.Kind == "ai-suggested" {
@@ -233,7 +263,11 @@ func Resolve(spec ReleaseSpec, reg *Registry) (*Resolved, []MissingInput, error)
 		}
 	}
 	if p, ok := reg.Policies[spec.PolicyRef]; ok {
-		in.Policy = reg.Files[reg.PolicyPath[p.ID]].Digest
+		pf, err := reg.ReadFile(reg.PolicyPath[p.ID])
+		if err != nil {
+			return nil, nil, err
+		}
+		in.Policy = pf.Digest
 	} else if in.Policy == "" {
 		miss("policy", spec.PolicyRef, "add the policy file to rolloutlab.yaml policies")
 	}
@@ -259,6 +293,10 @@ func Drift(stored, fresh *Resolved) []string {
 	var d []string
 	if stored.SpecDigest != fresh.SpecDigest {
 		d = append(d, "release spec changed")
+	}
+	if stored.Inputs.ProjectDigest != fresh.Inputs.ProjectDigest {
+		// rolloutlab.yaml carries topology, dependencies and database facts the planner uses.
+		d = append(d, "project file changed")
 	}
 	cmp := func(kind string, a, b map[string]string) {
 		for k, v := range a {
@@ -290,6 +328,10 @@ func Drift(stored, fresh *Resolved) []string {
 	}
 	if stored.Inputs.Policy != fresh.Inputs.Policy {
 		d = append(d, "policy digest changed")
+	}
+	if len(d) == 0 && stored.Digest != fresh.Digest {
+		// Catch-all: the binding digest covers every input; any difference invalidates (RL-T-02).
+		d = append(d, "release digest changed")
 	}
 	sort.Strings(d)
 	return d

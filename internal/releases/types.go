@@ -10,10 +10,12 @@ type Revision struct {
 }
 
 type MigrationRef struct {
-	ID                string   `json:"id"`
-	Phase             string   `json:"phase"`
-	ApprovedRecipeRef string   `json:"approvedRecipeRef"`
-	DependsOn         []string `json:"dependsOn,omitempty"`
+	ID                string `json:"id"`
+	Phase             string `json:"phase"`
+	ApprovedRecipeRef string `json:"approvedRecipeRef"`
+	// DependsOn is a pointer so that "absent" (nil: after the previous migration in declaration
+	// order) and an explicit empty list ("no dependencies") survive a JSON round-trip (RL-FR-07).
+	DependsOn *[]string `json:"dependsOn,omitempty"`
 }
 
 type FlagSpec struct {

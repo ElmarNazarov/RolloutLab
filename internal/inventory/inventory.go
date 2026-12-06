@@ -373,6 +373,17 @@ func Build(reg *releases.Registry, spec releases.ReleaseSpec, opt Options) (*Inv
 				}
 				m := map[string][]byte{}
 				for _, f := range files {
+					if f.Oversized {
+						// RL-FR-04, RL-FR-10: never scan an oversized file as empty content; its field
+						// usage is unknown and must surface as a model unknown / coverage gap.
+						reason := fmt.Sprintf("source file %s exceeds MaxFileBytes (%d bytes); not statically analysed",
+							f.Path, releases.MaxFileBytes)
+						if f.Excluded != "" {
+							reason = fmt.Sprintf("source entry %s is excluded: %s; not statically analysed", f.Path, f.Excluded)
+						}
+						unknown("service:"+svc.Name+"@"+side.version, reason)
+						continue
+					}
 					m[f.Path] = f.Data
 				}
 				u := ScanSource(m, side.commit, union)
