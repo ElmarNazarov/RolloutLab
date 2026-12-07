@@ -16,9 +16,15 @@ import (
 
 // MemStore is an in-process store. With a path it persists atomically to a JSON snapshot after
 // every write (local personal mode); without a path it is purely in-memory (tests).
+//
+// A file-backed MemStore is single-process: versions and leases are only enforced in memory, so
+// NewMemStore takes an exclusive OS lock on <path>.lock for the store's lifetime and a second
+// process (or a second open) on the same data dir fails fast with CONFLICT (RL-NFR-09). Every
+// write is committed to memory only after the snapshot is persisted.
 type MemStore struct {
 	mu     sync.RWMutex
 	path   string
+	lock   *os.File
 	recs   map[Kind]map[string]Record // kind -> id -> record
 	events map[string][]Event         // campaign -> events
 }
@@ -37,15 +43,20 @@ func NewMemStore(path string) (*MemStore, error) {
 	if path == "" {
 		return s, nil
 	}
+	if err := s.acquire(); err != nil {
+		return nil, err
+	}
 	b, err := os.ReadFile(path)
 	if os.IsNotExist(err) {
 		return s, nil
 	}
 	if err != nil {
+		_ = s.Close()
 		return nil, err
 	}
 	var snap memSnapshot
 	if err := json.Unmarshal(b, &snap); err != nil {
+		_ = s.Close()
 		return nil, fmt.Errorf("corrupt state file %s: %w", path, err)
 	}
 	for _, r := range snap.Records {
@@ -58,6 +69,33 @@ func NewMemStore(path string) (*MemStore, error) {
 		s.events = snap.Events
 	}
 	return s, nil
+}
+
+// lockFn takes the data-dir lock; a variable so tests can inject lock failures.
+var lockFn = lockFile
+
+// acquire takes the exclusive data-dir lock (see MemStore).
+func (s *MemStore) acquire() error {
+	if err := os.MkdirAll(filepath.Dir(s.path), 0o700); err != nil {
+		return err
+	}
+	f, err := os.OpenFile(s.path+".lock", os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return err
+	}
+	if err := lockFn(f); err != nil {
+		_ = f.Close()
+		if !lockContended(err) {
+			// Not contention: the filesystem cannot provide the lock (e.g. no lock support, a
+			// network share). Fail closed without blaming another process.
+			return domain.E(domain.CodeInternal, "cannot lock data dir %s (%v); use a local filesystem that supports file locks",
+				filepath.Dir(s.path), err)
+		}
+		return domain.E(domain.CodeConflict, "data dir %s is in use by another rolloutlab process (lock %s is held); "+
+			"stop that process or send this command to the running server with --server", filepath.Dir(s.path), filepath.Base(s.path)+".lock")
+	}
+	s.lock = f
+	return nil
 }
 
 func (s *MemStore) persist() error {
@@ -115,7 +153,11 @@ func (s *MemStore) Put(_ context.Context, r Record) error {
 	}
 	r.UpdatedAt = r.CreatedAt
 	m[r.ID] = r
-	return s.persist()
+	if err := s.persist(); err != nil {
+		delete(m, r.ID)
+		return err
+	}
+	return nil
 }
 
 func (s *MemStore) Update(_ context.Context, r Record, expect int64) (Record, error) {
@@ -139,7 +181,11 @@ func (s *MemStore) Update(_ context.Context, r Record, expect int64) (Record, er
 	r.CreatedAt = cur.CreatedAt
 	r.UpdatedAt = domain.Now()
 	s.recs[r.Kind][r.ID] = r
-	return r, s.persist()
+	if err := s.persist(); err != nil {
+		s.recs[r.Kind][r.ID] = cur
+		return Record{}, err
+	}
+	return r, nil
 }
 
 func (s *MemStore) Get(_ context.Context, kind Kind, project, id string) (Record, error) {
@@ -253,7 +299,11 @@ func (s *MemStore) Delete(_ context.Context, kind Kind, project, id string) erro
 		return domain.ErrNotFound
 	}
 	delete(s.recs[kind], id)
-	return s.persist()
+	if err := s.persist(); err != nil {
+		s.recs[kind][id] = r
+		return err
+	}
+	return nil
 }
 
 func (s *MemStore) AppendEvent(_ context.Context, project, campaign, typ string, data any) (int64, error) {
@@ -263,9 +313,18 @@ func (s *MemStore) AppendEvent(_ context.Context, project, campaign, typ string,
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	seq := int64(len(s.events[campaign]) + 1)
-	s.events[campaign] = append(s.events[campaign], Event{Campaign: campaign, Project: project, Seq: seq, Type: typ, Data: b, At: domain.Now()})
-	return seq, s.persist()
+	prev, had := s.events[campaign]
+	seq := int64(len(prev) + 1)
+	s.events[campaign] = append(prev[:len(prev):len(prev)], Event{Campaign: campaign, Project: project, Seq: seq, Type: typ, Data: b, At: domain.Now()})
+	if err := s.persist(); err != nil {
+		if had {
+			s.events[campaign] = prev
+		} else {
+			delete(s.events, campaign)
+		}
+		return 0, err
+	}
+	return seq, nil
 }
 
 func (s *MemStore) Events(_ context.Context, project, campaign string, after int64, limit int) ([]Event, error) {
@@ -294,4 +353,14 @@ func (s *MemStore) ListAllProjects(_ context.Context) ([]Record, error) {
 	return out, nil
 }
 
-func (s *MemStore) Close() error { return nil }
+// Close releases the data-dir lock; the store must not be used afterwards.
+func (s *MemStore) Close() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.lock == nil {
+		return nil
+	}
+	err := s.lock.Close() // closing the descriptor/handle releases the OS lock
+	s.lock = nil
+	return err
+}

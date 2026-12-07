@@ -3,8 +3,10 @@ package storage
 import (
 	"bytes"
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -113,12 +115,97 @@ func TestMemStorePersistence(t *testing.T) {
 		t.Fatal(err)
 	}
 	conformance(t, s)
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
 	s2, err := NewMemStore(p)
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer s2.Close()
 	if _, err := s2.Get(context.Background(), KindCampaign, "p1", "c1"); err != nil {
 		t.Fatalf("not persisted: %v", err)
+	}
+}
+
+// RL-NFR-09, RL-NFR-10, RL-FR-34: a file-backed store is owned by one process. A second opener
+// (another serve/mcp/worker/run on the same data dir) fails fast instead of claiming the same
+// QUEUED campaign and overwriting the other process's snapshot.
+func TestMemStoreRefusesSecondOpener(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "state.json")
+	s, err := NewMemStore(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := NewMemStore(p); err == nil || domain.CodeOf(err) != domain.CodeConflict {
+		t.Fatalf("second opener of a locked data dir must fail with CONFLICT, got %v", err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s2, err := NewMemStore(p) // released on Close
+	if err != nil {
+		t.Fatalf("lock not released on Close: %v", err)
+	}
+	_ = s2.Close()
+}
+
+// RL-NFR-09: a failed persist leaves memory unchanged (no record visible to claim() that the
+// caller was told was not stored), matching PG transaction semantics.
+func TestMemStorePersistFailureRollsBack(t *testing.T) {
+	ctx := context.Background()
+	p := filepath.Join(t.TempDir(), "state.json")
+	s, err := NewMemStore(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	ok, _ := NewRecord(KindCampaign, "p1", "c1", map[string]int{"a": 1})
+	if err := s.Put(ctx, ok); err != nil {
+		t.Fatal(err)
+	}
+	// A directory at the temp-file path makes every snapshot write fail (also as root).
+	if err := os.Mkdir(p+".tmp", 0o700); err != nil {
+		t.Fatal(err)
+	}
+	r, _ := NewRecord(KindCampaign, "p1", "c2", map[string]int{"a": 2})
+	r.Key = "k2"
+	if err := s.Put(ctx, r); err == nil {
+		t.Fatal("persist failure not reported")
+	}
+	if _, err := s.Get(ctx, KindCampaign, "p1", "c2"); !IsNotFound(err) {
+		t.Fatalf("failed Put left the record in memory: %v", err)
+	}
+	if _, err := s.GetByKey(ctx, KindCampaign, "p1", "k2"); !IsNotFound(err) {
+		t.Fatalf("failed Put left the key in memory: %v", err)
+	}
+	cur, _ := s.Get(ctx, KindCampaign, "p1", "c1")
+	upd := cur
+	upd.Status = "RUNNING"
+	if _, err := s.Update(ctx, upd, cur.Version); err == nil {
+		t.Fatal("persist failure not reported on Update")
+	}
+	if got, _ := s.Get(ctx, KindCampaign, "p1", "c1"); got.Status != cur.Status || got.Version != cur.Version {
+		t.Fatalf("failed Update changed memory: %+v", got)
+	}
+	if _, err := s.AppendEvent(ctx, "p1", "c1", "state", map[string]string{"x": "y"}); err == nil {
+		t.Fatal("persist failure not reported on AppendEvent")
+	}
+	if evs, _ := s.Events(ctx, "p1", "c1", 0, 0); len(evs) != 0 {
+		t.Fatalf("failed AppendEvent left %d events", len(evs))
+	}
+	if err := s.Delete(ctx, KindCampaign, "p1", "c1"); err == nil {
+		t.Fatal("persist failure not reported on Delete")
+	}
+	if _, err := s.Get(ctx, KindCampaign, "p1", "c1"); err != nil {
+		t.Fatalf("failed Delete removed the record: %v", err)
+	}
+	// Once the disk recovers, the next write persists the consistent state.
+	if err := os.Remove(p + ".tmp"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Put(ctx, r); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -170,5 +257,20 @@ func TestFSCAS(t *testing.T) {
 	}
 	if _, err := c.Get(ctx, "sha256:../../etc/passwd"); err == nil {
 		t.Fatal("invalid digest accepted")
+	}
+}
+
+// RL-NFR-09, RL-NFR-10: a lock failure that is not contention (no lock support on the filesystem,
+// a network share) is not reported as "in use by another rolloutlab process".
+func TestMemStoreLockFailureIsNotReportedAsContention(t *testing.T) {
+	orig := lockFn
+	t.Cleanup(func() { lockFn = orig })
+	lockFn = func(*os.File) error { return errors.New("locking not supported") }
+	_, err := NewMemStore(filepath.Join(t.TempDir(), "state.json"))
+	if err == nil {
+		t.Fatal("unlockable data dir opened without the single-process lock")
+	}
+	if domain.CodeOf(err) == domain.CodeConflict || strings.Contains(err.Error(), "in use by another") {
+		t.Fatalf("non-contention lock failure reported as contention: %v", err)
 	}
 }
