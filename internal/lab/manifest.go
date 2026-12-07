@@ -38,11 +38,92 @@ func (l *Lab) WorkerDSN() string {
 	return DSN()
 }
 
-var urlEnv = regexp.MustCompile(`^[a-z][a-z0-9+.-]*://`)
+var urlEnv = regexp.MustCompile(`(?i)^[a-z][a-z0-9+.-]*://`)
 
-// rewriteEnv keeps non-secret configuration and replaces any URL pointing at a lab infra service
-// with the lab DSN; every other URL is dropped (no egress anyway; avoids leaking real endpoints).
-func rewriteEnv(env map[string]string, infra map[string]string) (map[string]string, []string) {
+// keywordDSN matches key=value credential assignments inside a value: libpq keyword DSNs
+// ("host=x user=y password=z"), option strings ("-Dspring.datasource.password=z", "--password=z")
+// and URL query parameters ("?token=z"). The key may follow a separator (. - _ ; & ?).
+var keywordDSN = regexp.MustCompile(`(?i)(^|[\s.;&?_-])(password|passwd|pwd|sslpassword|secret|token|api[_-]?key|access[_-]?key|private[_-]?key)\s*=`)
+
+// credentialValue matches values that are credentials whatever their key: private keys, JWTs and
+// well-known access-key shapes.
+var credentialValue = regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY-----|\b(AKIA|ASIA)[0-9A-Z]{12,}\b|\bgh[pousr]_[A-Za-z0-9]{20,}\b|\bxox[abprs]-[A-Za-z0-9-]{10,}\b|\bsk_live_[A-Za-z0-9]{10,}\b|\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*`)
+
+// credentialParam reports whether a URL query parameter name carries a credential.
+func credentialParam(k string) bool {
+	return secretKey.MatchString(k) || keywordDSN.MatchString(k+"=")
+}
+
+// embeddedCredential reports whether v carries a credential in its value (URL userinfo password,
+// keyword DSN password, key material) and returns the embedded password when it can tell.
+func embeddedCredential(v string) (string, bool) {
+	if urlEnv.MatchString(v) {
+		if u, err := url.Parse(v); err == nil && u.User != nil {
+			if pw, ok := u.User.Password(); ok {
+				return pw, true
+			}
+		}
+	}
+	if m := keywordDSN.FindStringIndex(v); m != nil {
+		rest := strings.TrimLeft(v[m[1]:], " ")
+		if i := strings.IndexAny(rest, " \t&;"); i >= 0 {
+			rest = rest[:i]
+		}
+		return strings.Trim(rest, "'"), true
+	}
+	if credentialValue.MatchString(v) {
+		return v, true
+	}
+	return "", false
+}
+
+func hasCredential(v string) bool {
+	_, ok := embeddedCredential(v)
+	return ok
+}
+
+// labURL rewrites a URL that points at an in-lab host; ok is false for every other URL.
+// Database URLs become the lab DSN; broker URLs get the ephemeral lab identity; cache and
+// service URLs lose any userinfo. Repository credentials never survive.
+func labURL(v string, hosts map[string]string) (string, bool) {
+	u, err := url.Parse(v)
+	if err != nil {
+		return "", false
+	}
+	role, ok := hosts[u.Hostname()]
+	if !ok {
+		return "", false
+	}
+	u.Scheme = strings.ToLower(u.Scheme)
+	switch role {
+	case "database":
+		return DSN(), true
+	case "broker":
+		// The lab broker only knows the ephemeral identity (no guest account), so every broker
+		// URL gets it, with or without userinfo in the repository value.
+		u.User = url.UserPassword(DBUser, LabSecretValue)
+	default:
+		u.User = nil
+	}
+	// Credentials passed as query parameters (?password=, ?token=) never survive.
+	if u.RawQuery != "" {
+		q := u.Query()
+		for k := range q {
+			if credentialParam(k) {
+				q.Del(k)
+			}
+		}
+		u.RawQuery = q.Encode()
+	}
+	u.Fragment, u.RawFragment = "", ""
+	return u.String(), true
+}
+
+// rewriteEnv keeps non-secret configuration and rewrites URLs that point at lab hosts (see
+// labURL). Every other URL, every value that embeds a credential and every credential-looking key
+// is dropped or replaced by the ephemeral lab secret (no egress anyway; avoids leaking real
+// endpoints and repository credentials, RL-FR-11, RL-NFR-12).
+func rewriteEnv(env map[string]string, hosts map[string]string) (map[string]string, []string) {
 	out := map[string]string{}
 	var dropped []string
 	keys := make([]string, 0, len(env))
@@ -54,12 +135,13 @@ func rewriteEnv(env map[string]string, infra map[string]string) (map[string]stri
 		v := env[k]
 		switch {
 		case urlEnv.MatchString(v):
-			u, err := url.Parse(v)
-			if err == nil && infra[u.Hostname()] == "database" {
-				out[k] = DSN()
+			if nv, ok := labURL(v, hosts); ok {
+				out[k] = nv
 			} else {
 				dropped = append(dropped, k)
 			}
+		case hasCredential(v):
+			dropped = append(dropped, k)
 		case secretKey.MatchString(k):
 			out[k] = LabSecretValue
 		default:
@@ -68,6 +150,26 @@ func rewriteEnv(env map[string]string, infra map[string]string) (map[string]stri
 	}
 	return out, dropped
 }
+
+// UnknownNotePrefix starts every Build note about a topology component that is not modelled in
+// the lab (out-of-scope job, unsupported role, unpinned out-of-scope image). Such a component was
+// never rehearsed: callers must treat these notes as UNKNOWN coverage, never as pass (RL-FR-11).
+const UnknownNotePrefix = "UNKNOWN: "
+
+// Unmodeled returns the notes that name a component missing from the lab (see UnknownNotePrefix).
+func Unmodeled(notes []string) []string {
+	var out []string
+	for _, n := range notes {
+		if strings.HasPrefix(n, UnknownNotePrefix) {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+// FixedVersion is the version label of out-of-scope services: they run unchanged (one replica)
+// next to the services under test so in-scope services can reach them.
+const FixedVersion = "fixed"
 
 // Build creates the manifest for a release: one template per service version plus infrastructure.
 // images maps a topology image reference to its immutable digest reference.
@@ -84,12 +186,39 @@ func Build(labID, project string, inv *inventory.Inventory, images map[string]st
 		}
 		return "", domain.E(domain.CodeInvalidInput, "image %s is not pinned to a digest", img)
 	}
-	infra := map[string]string{}
+	// hosts maps every name reachable inside the lab to its role (infra, out-of-scope services and
+	// the stable service alias of in-scope services).
+	hosts := map[string]string{}
 	for _, s := range inv.Infrastructure {
-		infra[s.Name] = s.Role
+		hosts[s.Name] = s.Role
+	}
+	for _, s := range inv.Services {
+		hosts[s.Name] = "service"
 	}
 	hasDB := false
 	for _, s := range inv.Infrastructure {
+		switch s.Role {
+		case "database", "broker", "cache":
+		case "service", "worker":
+			// Out-of-scope application services run unchanged at a fixed version (RL-FR-11).
+			img, err := pinned(s.Image)
+			if err != nil {
+				notes = append(notes, fmt.Sprintf(UnknownNotePrefix+"out-of-scope %s %s not started in the lab: %v", s.Role, s.Name, err))
+				delete(hosts, s.Name)
+				continue
+			}
+			env, dropped := rewriteEnv(s.Env, hosts)
+			for _, k := range dropped {
+				notes = append(notes, fmt.Sprintf("%s@%s: env %s dropped (external endpoint or credential)", s.Name, FixedVersion, k))
+			}
+			m.Containers = append(m.Containers, ContainerDecl{Name: s.Name, Image: img, Role: s.Role, Service: s.Name, Version: FixedVersion,
+				Env: env, Port: s.Port, Health: s.Health, MemoryMB: 512, CPUs: 1, Tmpfs: []string{"/tmp"}})
+			continue
+		default:
+			notes = append(notes, fmt.Sprintf(UnknownNotePrefix+"out-of-scope %s %s is not modeled in the lab (role %q not supported)", kindOf(s.Role), s.Name, s.Role))
+			delete(hosts, s.Name)
+			continue
+		}
 		img, err := pinned(s.Image)
 		if err != nil {
 			return m, nil, err
@@ -102,11 +231,14 @@ func Build(labID, project string, inv *inventory.Inventory, images map[string]st
 			}
 			hasDB = true
 			c.Name = DBHost
+			c.MemoryMB = 2048 // the data directory lives on a tmpfs charged to this limit
 			c.Env = map[string]string{"POSTGRES_USER": DBUser, "POSTGRES_PASSWORD": LabSecretValue, "POSTGRES_DB": DBName}
 			c.Port = 5432
 			c.Command = []string{"postgres", "-c", "fsync=off", "-c", "full_page_writes=off", "-c", "max_connections=200"}
 		case "broker":
 			c.Port = 5672
+			// Broker URLs are rewritten to this identity (labURL).
+			c.Env = map[string]string{"RABBITMQ_DEFAULT_USER": DBUser, "RABBITMQ_DEFAULT_PASS": LabSecretValue}
 		case "cache":
 			c.Port = 6379
 		}
@@ -124,9 +256,9 @@ func Build(labID, project string, inv *inventory.Inventory, images map[string]st
 			if err != nil {
 				return m, nil, err
 			}
-			env, dropped := rewriteEnv(side.env, infra)
+			env, dropped := rewriteEnv(side.env, hosts)
 			for _, k := range dropped {
-				notes = append(notes, fmt.Sprintf("%s@%s: env %s dropped (external endpoint)", s.Name, side.label, k))
+				notes = append(notes, fmt.Sprintf("%s@%s: env %s dropped (external endpoint or credential)", s.Name, side.label, k))
 			}
 			role := "service"
 			if s.Kind == "worker" {
@@ -142,4 +274,11 @@ func Build(labID, project string, inv *inventory.Inventory, images map[string]st
 		return m, nil, err
 	}
 	return m, notes, nil
+}
+
+func kindOf(role string) string {
+	if role == "job" {
+		return "job"
+	}
+	return "workload"
 }

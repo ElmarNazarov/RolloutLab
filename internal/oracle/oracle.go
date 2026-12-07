@@ -38,7 +38,9 @@ type Observations struct {
 	Ledger        []workload.Ack
 	ReadyReplicas map[string]int // service -> ready replicas (minimum over the window)
 	DB            Querier
-	// ExcludedAcks are acks the operator declared as accepted loss (restore trials only).
+	// ExcludedAcks are acks declared as accepted loss (restore trials only), keyed by
+	// workload.Ack.Ref (ledger entry), never by database id: a restore can rewind a sequence so a
+	// new acknowledged write reuses a lost id, and that new write must still be checked (RL-FR-23).
 	ExcludedAcks map[string]bool
 }
 
@@ -132,18 +134,25 @@ func ackedPresent(ctx context.Context, r *Result, args map[string]any, o Observa
 		r.Status, r.Detail = Inconclusive, "no database observation"
 		return
 	}
+	table, key := str(args, "table"), str(args, "key")
 	var ids []string
+	seen := map[string]bool{}
 	for _, a := range o.Ledger {
-		if !o.ExcludedAcks[a.ID] {
-			ids = append(ids, a.ID)
+		// Only acks recorded for this table (legacy acks without a table are assumed to be).
+		if a.Table != "" && a.Table != table {
+			continue
 		}
+		if o.ExcludedAcks[a.Ref()] || seen[a.ID] {
+			continue
+		}
+		seen[a.ID] = true
+		ids = append(ids, a.ID)
 	}
 	if len(ids) == 0 {
 		r.Status, r.Detail = Inconclusive, "no acknowledged writes to check"
 		r.Sparse = true
 		return
 	}
-	table, key := str(args, "table"), str(args, "key")
 	rows, err := o.DB.QueryReadOnly(ctx, fmt.Sprintf("SELECT %s::text FROM %s WHERE %s::text = ANY($1)", q(key), q(table), q(key)), ids)
 	if err != nil {
 		r.Status, r.Detail = Inconclusive, "query failed: "+err.Error()
