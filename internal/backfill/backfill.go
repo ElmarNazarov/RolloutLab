@@ -79,7 +79,9 @@ func Statements(d releases.BackfillDecl, keyType string) (batch, needed string) 
 		if fb, ok := d.NullFallback[col]; ok {
 			src = fmt.Sprintf("COALESCE(%s, %s)", src, fixtures.QuoteLiteral(fb))
 		}
-		sets = append(sets, fmt.Sprintf("%s = %s", q(col), src))
+		// Only fill a NULL target: another column of the same row still being NULL must not
+		// overwrite a value that was already written (e.g. by an acknowledged write of the new version).
+		sets = append(sets, fmt.Sprintf("%s = COALESCE(t.%s, %s)", q(col), q(col), src))
 		nulls = append(nulls, fmt.Sprintf("t.%s IS NULL", q(col)))
 	}
 	need := "(" + strings.Join(nulls, " OR ") + ")"

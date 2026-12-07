@@ -8,8 +8,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
+	"net/url"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -139,6 +142,8 @@ type session struct {
 	mu      sync.Mutex
 	nextIdx map[string]int
 	flags   map[string]bool
+	// recoveryRound varies the seed of extended recovery windows (see Env.trial).
+	recoveryRound int
 }
 
 func (e *Env) emit(t *Trace, ev Event) {
@@ -170,6 +175,9 @@ func (s *session) targets(svc, ver string) []workload.Target {
 // open provisions a lab, loads baseline + fixture and starts the old revision.
 func (e *Env) open(ctx context.Context, labID string) (*session, error) {
 	m := e.Manifest
+	// Every lab gets an ID of its own, so a retried campaign attempt never shares a lab ID with a
+	// stale attempt's lab or a leftover the reaper is removing (RL-NFR-10, RL-FR-34).
+	labID = lab.UniqueLabID(labID)
 	m.LabID = labID
 	t := &Trace{LabID: labID, Snapshots: map[int][]byte{}, SnapshotAt: map[int]time.Time{}}
 	s := &session{env: e, trace: t, ledger: &workload.Ledger{}, nextIdx: map[string]int{}, flags: map[string]bool{}}
@@ -254,17 +262,46 @@ func (s *session) startReplica(ctx context.Context, svc, ver string) error {
 	return s.waitHealthy(ctx, in)
 }
 
-func (s *session) waitHealthy(ctx context.Context, in *lab.Instance) error {
-	d, _ := s.l.Decl(s.decl(in.Service, in.Version))
-	path := d.Health
+// healthURL builds the probe URL for a lab instance. The path comes from the repository (label or
+// readinessProbe), so it is validated and the URL is assembled structurally: the probe can never
+// target a host other than the instance (RL-FR-11, SD-05).
+func healthURL(host string, port int, path string) (string, error) {
 	if path == "" {
 		path = "/"
 	}
-	url := fmt.Sprintf("http://%s:%d%s", in.Host, in.Port, path)
-	c := &http.Client{Timeout: 2 * time.Second}
+	if !inventory.ValidHealthPath(path) {
+		return "", domain.E(domain.CodeInvalidInput, "health path %q is not an absolute path on the instance", path)
+	}
+	// The manifest path is URL text (percent-encoding allowed): parse it as such instead of
+	// putting it in url.URL.Path, which String() would escape a second time ("%20" -> "%2520").
+	authority := net.JoinHostPort(host, strconv.Itoa(port))
+	u, err := url.Parse("http://" + authority + path)
+	if err != nil || u.Host != authority || u.Hostname() != host || u.User != nil || u.Fragment != "" {
+		return "", domain.E(domain.CodeInvalidInput, "health URL does not target %s", host)
+	}
+	return u.String(), nil
+}
+
+// unhealthyError marks a replica that was started but never became healthy: an observed failure of
+// the revision under test, unlike runtime errors (RL-FR-23).
+type unhealthyError struct{ err error }
+
+func (e *unhealthyError) Error() string { return e.err.Error() }
+func (e *unhealthyError) Unwrap() error { return e.err }
+
+func (s *session) waitHealthy(ctx context.Context, in *lab.Instance) error {
+	d, _ := s.l.Decl(s.decl(in.Service, in.Version))
+	path := d.Health
+	probe, err := healthURL(in.Host, in.Port, path)
+	if err != nil {
+		return err
+	}
+	hosts := &workload.LabHosts{}
+	hosts.Allow(net.JoinHostPort(in.Host, strconv.Itoa(in.Port)))
+	c := workload.NewLabClient(2*time.Second, hosts)
 	deadline := time.Now().Add(90 * time.Second)
 	for time.Now().Before(deadline) {
-		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, probe, nil)
 		if resp, err := c.Do(req); err == nil {
 			resp.Body.Close()
 			if resp.StatusCode < 300 {
@@ -278,7 +315,7 @@ func (s *session) waitHealthy(ctx context.Context, in *lab.Instance) error {
 		}
 	}
 	logs, _ := s.env.Runtime.Logs(ctx, s.l, in)
-	return domain.E(domain.CodeInconclusive, "%s did not become healthy at %s: %s", in.Name, path, tailStr(logs, 400))
+	return &unhealthyError{domain.E(domain.CodeInconclusive, "%s did not become healthy at %s: %s", in.Name, path, tailStr(logs, 400))}
 }
 
 func tailStr(s string, n int) string {
@@ -502,9 +539,9 @@ func (s *session) window(ctx context.Context, afterSteps, total int, recovery bo
 	}
 	seedStep := afterSteps
 	if recovery {
-		seedStep += 1000
+		seedStep += 1000 * (1 + s.recoveryRound)
 	}
-	reqs := workload.Plan(s.env.Workload, s.env.Seed, seedStep, phase, act, s.ledger.Snapshot(), count)
+	reqs := workload.Plan(s.env.Workload, s.env.Seed, seedStep, phase, act, planLedger(s.ledger.Snapshot(), afterSteps, recovery), count)
 	outs := s.runner.Run(ctx, reqs)
 	s.trace.Outcomes = append(s.trace.Outcomes, outs...)
 	_, readyAfter := s.active()
@@ -527,6 +564,23 @@ func (s *session) window(ctx context.Context, afterSteps, total int, recovery bo
 	}
 	s.env.emit(s.trace, Event{Kind: "checkpoint", Step: afterSteps, Detail: fmt.Sprintf("phase %s, %d actions, %d invariant failures", phase, len(outs), fails)})
 	return cp
+}
+
+// planLedger returns the acks a window may plan $ledger reads from. A recovery window reads only
+// writes acknowledged before the recovery (Step <= afterSteps; recovery-time writes carry seed steps
+// of 1000 and more), so read-after-write in recovery checks that the recovered topology reads what
+// the versions under test wrote, not only what it wrote itself (RL-FR-23).
+func planLedger(acks []workload.Ack, afterSteps int, recovery bool) []workload.Ack {
+	if !recovery {
+		return acks
+	}
+	out := make([]workload.Ack, 0, len(acks))
+	for _, a := range acks {
+		if a.Step <= afterSteps {
+			out = append(out, a)
+		}
+	}
+	return out
 }
 
 // snapshot takes a logical dump of the lab database (restore trials).

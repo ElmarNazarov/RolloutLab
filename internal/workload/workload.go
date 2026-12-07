@@ -9,7 +9,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/url"
 	"sort"
 	"strconv"
 	"strings"
@@ -88,7 +90,27 @@ type Ack struct {
 	Step    int            `json:"step"`
 	Phase   string         `json:"phase"`
 	Action  string         `json:"action"`
-	At      time.Time      `json:"at"`
+	// Seq is the request sequence number within its step; (Step, Seq) identifies the ledger entry.
+	Seq int       `json:"seq"`
+	At  time.Time `json:"at"`
+}
+
+// Ref identifies this ledger entry independently of the database id, which a restore can reuse
+// after rewinding a sequence (RL-FR-23).
+func (a Ack) Ref() string { return fmt.Sprintf("%d/%d/%s", a.Step, a.Seq, a.ID) }
+
+// SortAcks orders acks deterministically by (Step, Seq, ID) so that schedules derived from the
+// ledger do not depend on the order concurrent requests completed in (RL-FR-18).
+func SortAcks(acks []Ack) {
+	sort.SliceStable(acks, func(i, j int) bool {
+		if acks[i].Step != acks[j].Step {
+			return acks[i].Step < acks[j].Step
+		}
+		if acks[i].Seq != acks[j].Seq {
+			return acks[i].Seq < acks[j].Seq
+		}
+		return acks[i].ID < acks[j].ID
+	})
 }
 
 // Ledger is the append-only acknowledged-write ledger.
@@ -109,15 +131,111 @@ func (l *Ledger) Snapshot() []Ack {
 	return append([]Ack(nil), l.Acks...)
 }
 
+// Get returns the most recent ack for a database id (ids may be reused after a restore).
 func (l *Ledger) Get(id string) (Ack, bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	for _, a := range l.Acks {
-		if a.ID == id {
-			return a, true
+	for i := len(l.Acks) - 1; i >= 0; i-- {
+		if l.Acks[i].ID == id {
+			return l.Acks[i], true
 		}
 	}
 	return Ack{}, false
+}
+
+// Drop removes the acks matching pred (declared loss after a restore) and returns them, so later
+// schedules never reference a write that is known to be gone.
+func (l *Ledger) Drop(pred func(Ack) bool) []Ack {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	var kept, dropped []Ack
+	for _, a := range l.Acks {
+		if pred(a) {
+			dropped = append(dropped, a)
+		} else {
+			kept = append(kept, a)
+		}
+	}
+	l.Acks = kept
+	return dropped
+}
+
+// LabHosts is the set of lab instance addresses (host:port) a lab client may dial. It is safe for
+// concurrent use; the zero value allows nothing.
+type LabHosts struct {
+	mu sync.RWMutex
+	m  map[string]bool
+}
+
+// Allow adds a lab instance, given as a base URL ("http://host:port") or as "host:port".
+func (h *LabHosts) Allow(target string) {
+	addr := labAddr(target)
+	if addr == "" {
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.m == nil {
+		h.m = map[string]bool{}
+	}
+	h.m[addr] = true
+}
+
+func (h *LabHosts) allowed(addr string) bool {
+	if h == nil {
+		return false
+	}
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return h.m[strings.ToLower(addr)]
+}
+
+// labAddr normalises a base URL or host:port to the "host:port" form the transport dials.
+func labAddr(target string) string {
+	if strings.Contains(target, "://") {
+		u, err := url.Parse(target)
+		if err != nil || u.Host == "" {
+			return ""
+		}
+		port := u.Port()
+		if port == "" {
+			port = map[string]string{"http": "80", "https": "443"}[u.Scheme]
+		}
+		if port == "" {
+			return ""
+		}
+		return strings.ToLower(net.JoinHostPort(u.Hostname(), port))
+	}
+	host, port, err := net.SplitHostPort(target)
+	if err != nil || host == "" || port == "" {
+		return ""
+	}
+	return strings.ToLower(net.JoinHostPort(host, port))
+}
+
+// NewLabClient returns an HTTP client for lab traffic (SD-05). It never follows redirects (a 3xx is
+// the observed outcome), never uses an environment proxy (a proxy would answer instead of the
+// service under test and lab request bodies would leave the lab), and dials only the lab instance
+// addresses in hosts: any other address, including one reached through URL userinfo in a workload
+// path, is refused before a connection is made. A nil hosts allows nothing.
+func NewLabClient(timeout time.Duration, hosts *LabHosts) *http.Client {
+	d := &net.Dialer{Timeout: timeout, KeepAlive: 30 * time.Second}
+	tr := &http.Transport{
+		Proxy: nil,
+		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			if !hosts.allowed(addr) {
+				return nil, fmt.Errorf("refusing to dial %s: not a lab instance (SD-05)", addr)
+			}
+			return d.DialContext(ctx, network, addr)
+		},
+		MaxIdleConns:          64,
+		MaxIdleConnsPerHost:   32,
+		IdleConnTimeout:       30 * time.Second,
+		TLSHandshakeTimeout:   timeout,
+		ExpectContinueTimeout: time.Second,
+	}
+	return &http.Client{Timeout: timeout, Transport: tr,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 }
 
 // rng: splitmix64 seeded from (seed, parts).
@@ -178,6 +296,8 @@ func Plan(w *releases.Workload, seed int64, step int, phase string, versions map
 	if count <= 0 {
 		count = w.Schedule.PerStep
 	}
+	ledger = append([]Ack(nil), ledger...)
+	SortAcks(ledger)
 	var out []Request
 	seq := 0
 	for ai, actor := range w.Actors {
@@ -218,7 +338,9 @@ func Plan(w *releases.Workload, seed int64, step int, phase string, versions map
 							ok = false
 							break
 						}
-						req.LedgerRef = ref
+						if ref != "" {
+							req.LedgerRef = ref
+						}
 						path = strings.Replace(path, seg, fmt.Sprint(v), 1)
 					}
 				}
@@ -255,6 +377,7 @@ type Runner struct {
 	MaxRPS      float64
 	Targets     func(service, version string) []Target
 	Ledger      *Ledger
+	hosts       *LabHosts
 	mu          sync.Mutex
 	rr          map[string]int
 }
@@ -264,8 +387,9 @@ func NewRunner(w *releases.Workload, targets func(service, version string) []Tar
 	if c <= 0 {
 		c = 1
 	}
-	return &Runner{Client: &http.Client{Timeout: 10 * time.Second}, Concurrency: min(c, 32), MaxRPS: w.Schedule.MaxRPS,
-		Targets: targets, Ledger: ledger, rr: map[string]int{}}
+	hosts := &LabHosts{}
+	return &Runner{Client: NewLabClient(10*time.Second, hosts), Concurrency: min(c, 32), MaxRPS: w.Schedule.MaxRPS,
+		Targets: targets, Ledger: ledger, hosts: hosts, rr: map[string]int{}}
 }
 
 func (r *Runner) pickTarget(svc, ver string) (Target, bool) {
@@ -278,6 +402,10 @@ func (r *Runner) pickTarget(svc, ver string) (Target, bool) {
 	k := svc + "@" + ver
 	t := ts[r.rr[k]%len(ts)]
 	r.rr[k]++
+	if r.hosts != nil {
+		// Only the picked replica's own address becomes dialable (SD-05).
+		r.hosts.Allow(t.BaseURL)
+	}
 	return t, true
 }
 
@@ -380,7 +508,7 @@ func (r *Runner) one(ctx context.Context, q Request) Outcome {
 				fields[f] = q.Body[f]
 			}
 			r.Ledger.Add(Ack{ID: o.AckID, Table: d.Ack.Table, Key: d.Ack.IDField, Fields: fields, Version: t.Version,
-				Step: q.Step, Phase: q.Phase, Action: q.Action, At: domain.Now()})
+				Step: q.Step, Phase: q.Phase, Action: q.Action, Seq: q.Seq, At: domain.Now()})
 		}
 	}
 	if o.Class == OK && len(d.Compare) > 0 && q.LedgerRef != "" {

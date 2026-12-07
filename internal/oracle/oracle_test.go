@@ -88,7 +88,8 @@ func TestAckLedger(t *testing.T) {
 	if r.Status != Fail || !strings.Contains(r.Evidence[0], "2") {
 		t.Fatalf("%+v", r)
 	}
-	r = Evaluate(context.Background(), i, Observations{Phase: "final", Ledger: acks, DB: &fakeDB{rows: [][]any{{"1"}, {"3"}}}, ExcludedAcks: map[string]bool{"2": true}})
+	acks = []workload.Ack{{ID: "1", Seq: 0}, {ID: "2", Seq: 1}, {ID: "3", Seq: 2}}
+	r = Evaluate(context.Background(), i, Observations{Phase: "final", Ledger: acks, DB: &fakeDB{rows: [][]any{{"1"}, {"3"}}}, ExcludedAcks: map[string]bool{acks[1].Ref(): true}})
 	if r.Status != Pass {
 		t.Fatalf("declared loss: %+v", r)
 	}
@@ -124,5 +125,34 @@ func TestReadOnlyEnforced(t *testing.T) {
 	i.Expect = map[string]map[string]any{"notNull": {"table": "missing_table", "column": "v"}}
 	if r := Evaluate(ctx, i, Observations{Phase: "final", DB: db}); r.Status != Inconclusive {
 		t.Fatalf("%+v", r)
+	}
+}
+
+// RL-FR-21, RL-FR-23: declared loss is keyed by ledger entry, not by database id, so a new
+// acknowledged write that reuses a lost id (rewound sequence after a restore) is still checked.
+func TestAckExclusionByLedgerEntry(t *testing.T) {
+	i := inv(t, "acknowledged-writes-preserved-v1")
+	lost := workload.Ack{ID: "7", Table: "orders", Step: 4, Seq: 1}
+	reused := workload.Ack{ID: "7", Table: "orders", Step: 1005, Seq: 0}
+	r := Evaluate(context.Background(), i, Observations{Phase: "recovery", Ledger: []workload.Ack{lost, reused},
+		DB: &fakeDB{rows: nil}, ExcludedAcks: map[string]bool{lost.Ref(): true}})
+	if r.Status != Fail {
+		t.Fatalf("a new write reusing a declared-lost id was excluded: %+v", r)
+	}
+}
+
+// RL-FR-21: ackedPresent only checks acks recorded for its own table.
+func TestAckedPresentFiltersByTable(t *testing.T) {
+	i := inv(t, "acknowledged-writes-preserved-v1")
+	table := str(i.Expect["ackedPresent"], "table")
+	acks := []workload.Ack{{ID: "1", Table: table, Seq: 0}, {ID: "900", Table: "payments", Seq: 1}, {ID: "2", Seq: 2}}
+	db := &fakeDB{rows: [][]any{{"1"}, {"2"}}}
+	r := Evaluate(context.Background(), i, Observations{Phase: "final", Ledger: acks, DB: db})
+	if r.Status != Pass || r.Observed["acked"] != 2 {
+		t.Fatalf("payments ack checked against %s: %+v", table, r)
+	}
+	only := []workload.Ack{{ID: "900", Table: "payments"}}
+	if r := Evaluate(context.Background(), i, Observations{Phase: "final", Ledger: only, DB: db}); r.Status != Inconclusive {
+		t.Fatalf("no acks for the table must be INCONCLUSIVE, got %+v", r)
 	}
 }

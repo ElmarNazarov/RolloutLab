@@ -79,3 +79,16 @@ INSERT INTO orders_bf (status) SELECT CASE WHEN g % 10 = 0 THEN NULL ELSE 'new' 
 		t.Fatalf("no fallback: %+v %v", rep, err)
 	}
 }
+
+// RL-FR-14, RL-FR-19: a multi-column backfill only fills NULL targets; a value an acknowledged
+// write already stored in one column is never overwritten because another column is still NULL.
+func TestMultiColumnBackfillKeepsWrittenValues(t *testing.T) {
+	d := releases.BackfillDecl{Table: "orders", Key: "id", Set: map[string]string{"a": "src_a", "b": "src_b"},
+		NullFallback: map[string]string{"b": "x"}}
+	b, _ := Statements(d, "bigint")
+	for _, want := range []string{`"a" = COALESCE(t."a", "src_a")`, `"b" = COALESCE(t."b", COALESCE("src_b", 'x'))`} {
+		if !strings.Contains(b, want) {
+			t.Fatalf("missing %s in\n%s", want, b)
+		}
+	}
+}

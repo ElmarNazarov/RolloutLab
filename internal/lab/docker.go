@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"sort"
 	"strings"
 	"time"
 
@@ -122,6 +123,20 @@ type ImageInfo struct {
 	ID          string   `json:"Id"`
 	RepoDigests []string `json:"RepoDigests"`
 	RepoTags    []string `json:"RepoTags"`
+	Config      struct {
+		Volumes map[string]struct{} `json:"Volumes"`
+	} `json:"Config"`
+}
+
+// VolumePaths returns the image's declared VOLUME paths, sorted. The launcher mounts a
+// size-capped tmpfs over each so no unbounded anonymous volume is ever created (RL-NFR-12).
+func (ii *ImageInfo) VolumePaths() []string {
+	out := make([]string, 0, len(ii.Config.Volumes))
+	for p := range ii.Config.Volumes {
+		out = append(out, p)
+	}
+	sort.Strings(out)
+	return out
 }
 
 func (c *DockerClient) ImageInspect(ctx context.Context, ref string) (*ImageInfo, error) {
@@ -176,6 +191,11 @@ type NetworkSummary struct {
 	ID     string            `json:"Id"`
 	Name   string            `json:"Name"`
 	Labels map[string]string `json:"Labels"`
+	IPAM   struct {
+		Config []struct {
+			Subnet string `json:"Subnet"`
+		} `json:"Config"`
+	} `json:"IPAM"`
 }
 
 func (c *DockerClient) NetworkList(ctx context.Context, labels ...string) ([]NetworkSummary, error) {
@@ -194,20 +214,26 @@ type ContainerSpec struct {
 	Aliases  []string
 	MemoryMB int
 	CPUs     float64
-	Tmpfs    []string
+	Tmpfs    map[string]int // mount path -> size cap in MiB
 	CapAdd   []string
 	ReadOnly bool
 	User     string
 }
 
-func (c *DockerClient) ContainerCreate(ctx context.Context, s ContainerSpec) (string, error) {
+// createBody renders the Engine API create request. There are never port bindings, binds or
+// privileged settings; every writable mount is a size-capped tmpfs.
+func createBody(s ContainerSpec) map[string]any {
 	env := make([]string, 0, len(s.Env))
 	for k, v := range s.Env {
 		env = append(env, k+"="+v)
 	}
+	sort.Strings(env)
 	tmpfs := map[string]string{}
-	for _, t := range s.Tmpfs {
-		tmpfs[t] = "rw,nosuid,nodev,size=256m"
+	for p, mb := range s.Tmpfs {
+		if mb <= 0 {
+			mb = DefaultTmpfsMB
+		}
+		tmpfs[p] = fmt.Sprintf("rw,nosuid,nodev,size=%dm", mb)
 	}
 	mem := int64(s.MemoryMB) << 20
 	if mem == 0 {
@@ -244,10 +270,14 @@ func (c *DockerClient) ContainerCreate(ctx context.Context, s ContainerSpec) (st
 	if s.User != "" {
 		body["User"] = s.User
 	}
+	return body
+}
+
+func (c *DockerClient) ContainerCreate(ctx context.Context, s ContainerSpec) (string, error) {
 	var out struct {
 		ID string `json:"Id"`
 	}
-	err := c.do(ctx, http.MethodPost, "/containers/create", url.Values{"name": {s.Name}}, body, &out)
+	err := c.do(ctx, http.MethodPost, "/containers/create", url.Values{"name": {s.Name}}, createBody(s), &out)
 	return out.ID, err
 }
 
@@ -301,6 +331,21 @@ type ContainerInfo struct {
 	Config struct {
 		Labels map[string]string `json:"Labels"`
 	} `json:"Config"`
+	HostConfig struct {
+		PortBindings    map[string]any `json:"PortBindings"`
+		PublishAllPorts bool           `json:"PublishAllPorts"`
+		ReadonlyRootfs  bool           `json:"ReadonlyRootfs"`
+	} `json:"HostConfig"`
+	NetworkSettings struct {
+		Ports    map[string]any `json:"Ports"`
+		Networks map[string]struct {
+			IPAddress string `json:"IPAddress"`
+		} `json:"Networks"`
+	} `json:"NetworkSettings"`
+	Mounts []struct {
+		Type        string `json:"Type"`
+		Destination string `json:"Destination"`
+	} `json:"Mounts"`
 }
 
 func (c *DockerClient) ContainerInspect(ctx context.Context, id string) (*ContainerInfo, error) {
@@ -346,22 +391,42 @@ func (c *DockerClient) Exec(ctx context.Context, id string, argv []string, env [
 	if err != nil {
 		return nil, err
 	}
+	// The output stream has ended; the process normally has exited too. A process that is still
+	// running or reports no exit code is never success (RL-FR-23): a cut-off pg_dump must not
+	// become a snapshot.
 	var info struct {
-		ExitCode int  `json:"ExitCode"`
+		ExitCode *int `json:"ExitCode"`
 		Running  bool `json:"Running"`
 	}
-	for range 50 {
-		if err := c.do(ctx, http.MethodGet, "/exec/"+created.ID+"/json", nil, nil, &info); err != nil {
+	deadline := time.Now().Add(ExecSettle)
+	for {
+		if err := c.do(ctx, http.MethodGet, "/exec/"+url.PathEscape(created.ID)+"/json", nil, nil, &info); err != nil {
 			return nil, err
 		}
-		if !info.Running {
+		if !info.Running || time.Now().After(deadline) {
 			break
 		}
-		time.Sleep(50 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			return nil, domain.Wrap(domain.CodeInconclusive, ctx.Err(), "exec %v still running", argv[:1])
+		case <-time.After(50 * time.Millisecond):
+		}
 	}
-	res.ExitCode = info.ExitCode
+	if info.Running {
+		return nil, domain.E(domain.CodeInconclusive, "exec %v still running %s after its output ended", argv[:1], ExecSettle)
+	}
+	if info.ExitCode == nil {
+		return nil, domain.E(domain.CodeInconclusive, "exec %v reported no exit code", argv[:1])
+	}
+	res.ExitCode = *info.ExitCode
 	return res, nil
 }
+
+// ExecSettle bounds the wait for an exec to report its exit after the output stream ended.
+const ExecSettle = 10 * time.Second
+
+// DefaultTmpfsMB caps a tmpfs mount when no size is given.
+const DefaultTmpfsMB = 256
 
 // execStart uses a hijacked connection so stdin can be streamed and closed.
 func (c *DockerClient) execStart(ctx context.Context, execID string, stdin []byte) (*ExecResult, error) {
@@ -408,7 +473,10 @@ func (c *DockerClient) execStart(ctx context.Context, execID string, stdin []byt
 	total := 0
 	for {
 		if _, err := io.ReadFull(br, hdr); err != nil {
-			break
+			if err == io.EOF {
+				break // clean end of stream at a frame boundary
+			}
+			return nil, domain.Wrap(domain.CodeInconclusive, err, "exec output stream broken")
 		}
 		n := int(binary.BigEndian.Uint32(hdr[4:]))
 		total += n
@@ -420,7 +488,7 @@ func (c *DockerClient) execStart(ctx context.Context, execID string, stdin []byt
 			dst = &errb
 		}
 		if _, err := io.CopyN(dst, br, int64(n)); err != nil {
-			break
+			return nil, domain.Wrap(domain.CodeInconclusive, err, "exec output stream broken")
 		}
 	}
 	return &ExecResult{Stdout: out.Bytes(), Stderr: errb.Bytes()}, nil

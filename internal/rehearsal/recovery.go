@@ -2,11 +2,15 @@ package rehearsal
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/rolloutlab/rolloutlab/internal/domain"
+	"github.com/rolloutlab/rolloutlab/internal/inventory"
 	"github.com/rolloutlab/rolloutlab/internal/oracle"
+	"github.com/rolloutlab/rolloutlab/internal/workload"
 )
 
 // Trial is the summary of one recovery attempt.
@@ -65,30 +69,195 @@ func (e *Env) trial(ctx context.Context, labID string, prefix []string, snapAt [
 	}
 	excluded, err := fn(s)
 	if err != nil {
+		if recoveryErrStatus(err) != oracle.Fail {
+			// The lab could not carry out the recovery action: not a tested result (RL-NFR-06).
+			s.trace.InfraError = err.Error()
+			return s.trace, oracle.Inconclusive, "recovery action not completed: " + err.Error()
+		}
 		s.trace.Failure = err.Error()
 		s.window(ctx, len(prefix), len(prefix), true, excluded)
 		return s.trace, oracle.Fail, err.Error()
 	}
-	cp := s.window(ctx, len(prefix), len(prefix), true, excluded)
-	// A recovery is judged on the recovery window only; final-phase invariants do not apply.
-	st := oracle.Pass
-	ran := false
-	for _, r := range cp.Results {
-		switch r.Status {
-		case oracle.Fail:
-			return s.trace, oracle.Fail, fmt.Sprintf("%s: %s", r.Invariant, r.Detail)
-		case oracle.Inconclusive:
-			if !r.Sparse {
-				st = oracle.Inconclusive
-			}
-		case oracle.Pass:
-			ran = true
+	st, d := recoveryRounds(ctx, func(round int) []oracle.Result {
+		s.recoveryRound = round
+		return s.window(ctx, len(prefix), len(prefix), true, excluded).Results
+	})
+	return s.trace, st, d
+}
+
+// recoveryRounds runs the recovery window and judges it. A recovery is judged on the recovery
+// window only; final-phase invariants do not apply. A window in which some invariant only lacked
+// samples is extended by a bounded number of further deterministic rounds; every invariant must be
+// evaluated and pass across them. A FAIL, a non-sparse gap or cancellation ends the extension.
+func recoveryRounds(ctx context.Context, win func(round int) []oracle.Result) (oracle.Status, string) {
+	var rs []oracle.Result
+	for round := 0; round <= maxRecoveryExtraRounds; round++ {
+		rs = append(rs, win(round)...)
+		if !needsMoreSamples(rs) || ctx.Err() != nil {
+			break
 		}
 	}
-	if !ran {
-		st = oracle.Inconclusive
+	return judgeRecovery(rs)
+}
+
+// maxRecoveryExtraRounds bounds how often a sparse recovery window is extended.
+const maxRecoveryExtraRounds = 3
+
+// needsMoreSamples reports whether the recovery results are inconclusive only because some
+// invariant had too few samples (no failure, no non-sparse gap).
+func needsMoreSamples(rs []oracle.Result) bool {
+	if st, _ := judgeRecovery(rs); st != oracle.Inconclusive {
+		return false
 	}
-	return s.trace, st, "recovery window evaluated"
+	for _, r := range rs {
+		if r.Status == oracle.Fail || (r.Status == oracle.Inconclusive && !r.Sparse) {
+			return false
+		}
+	}
+	for _, r := range rs {
+		if r.Status == oracle.Inconclusive {
+			return true
+		}
+	}
+	return false
+}
+
+// recoveryErrStatus classifies an error of a recovery action: a failing approved step (migration,
+// reverse script) or a recovered replica that never became healthy is an observed FAIL; anything
+// else (runtime, exec, missing snapshot, cancellation) is INCONCLUSIVE, never a tested result.
+func recoveryErrStatus(err error) oracle.Status {
+	var sf *stepFailure
+	if errors.As(err, &sf) {
+		return oracle.Fail
+	}
+	var uh *unhealthyError
+	if errors.As(err, &uh) && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
+		return oracle.Fail
+	}
+	return oracle.Inconclusive
+}
+
+// judgeRecovery folds the results of the single recovery window per invariant with the same rule as
+// a full run (oracle.AggregateWindows): every applicable invariant must have been evaluated and
+// passed. An invariant that was only sparse in the window was never checked after the recovery,
+// so the trial is INCONCLUSIVE, never PASS (RL-FR-21, RL-FR-23).
+func judgeRecovery(rs []oracle.Result) (oracle.Status, string) {
+	by := map[string][]oracle.Result{}
+	var order []string
+	for _, r := range rs {
+		if _, ok := by[r.Invariant]; !ok {
+			order = append(order, r.Invariant)
+		}
+		by[r.Invariant] = append(by[r.Invariant], r)
+	}
+	st := oracle.Pass
+	var unevaluated []string
+	applicable := 0
+	for _, id := range order {
+		group := by[id]
+		na := true
+		for _, r := range group {
+			if r.Status != oracle.NotApplicable {
+				na = false
+			}
+		}
+		if na {
+			continue
+		}
+		applicable++
+		switch oracle.AggregateWindows(group) {
+		case oracle.Fail:
+			for _, r := range group {
+				if r.Status == oracle.Fail {
+					return oracle.Fail, fmt.Sprintf("%s: %s", r.Invariant, r.Detail)
+				}
+			}
+		case oracle.Inconclusive:
+			st = oracle.Inconclusive
+			unevaluated = append(unevaluated, fmt.Sprintf("%s (%s)", id, group[len(group)-1].Detail))
+		}
+	}
+	if applicable == 0 {
+		return oracle.Inconclusive, "no invariant applied to the recovery window"
+	}
+	if st != oracle.Pass {
+		return st, "not evaluated in the recovery window: " + strings.Join(unevaluated, "; ")
+	}
+	return oracle.Pass, "recovery window evaluated"
+}
+
+// reversalLoss lists what the reverse scripts of the migrations applied in prefix destroy (dropped
+// columns or tables, deleting DML, unparsed statements). A non-empty result means the reversal is not
+// lossless: data written by later steps may be destroyed, so it can never be claimed as a
+// ROLLBACK_TESTED (RL-FR-23).
+func (e *Env) reversalLoss(prefix []string) ([]string, error) {
+	var out []string
+	s := &session{env: e}
+	for _, a := range prefix {
+		id, ok := strings.CutPrefix(a, "migrate:")
+		if !ok {
+			continue
+		}
+		r, err := s.recipe(id)
+		if err != nil {
+			return nil, err
+		}
+		var down string
+		switch ad, ok := e.Registry.Adapted[r.ID]; {
+		case r.Reversible != "":
+			f, err := e.Registry.ReadFile(r.Reversible)
+			if err != nil {
+				return nil, err
+			}
+			down = string(f.Data)
+		case ok && ad.Rollback != "":
+			down = ad.Rollback
+		default:
+			continue
+		}
+		for _, eff := range inventory.DestructiveEffects(down) {
+			out = append(out, id+": "+eff)
+		}
+	}
+	return out, nil
+}
+
+// stopAllReplicas stops every application replica before a restore: the restore terminates their
+// database sessions, and the recovered topology is started fresh afterwards.
+func (e *Env) stopAllReplicas(ctx context.Context, s *session) error {
+	for _, svc := range e.Inventory.Services {
+		for _, in := range s.l.Replicas(svc.Name, "") {
+			if err := e.Runtime.StopReplica(ctx, s.l, in); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// startOldTopology starts exactly the declared old topology of every service.
+func (e *Env) startOldTopology(ctx context.Context, s *session) error {
+	for _, svc := range e.Inventory.Services {
+		for i := 0; i < max(svc.OldReplicas, 1); i++ {
+			if err := s.startReplica(ctx, svc.Name, "old"); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// declareRestoreLoss removes the acks written after the snapshot from the session ledger (so the
+// recovery window never plans reads of writes known to be gone) and returns them as declared loss,
+// keyed by ledger entry (workload.Ack.Ref) so a new write that reuses a lost id is still checked.
+func declareRestoreLoss(l *workload.Ledger, snapAt int) (map[string]bool, []string) {
+	ex := map[string]bool{}
+	var lost []string
+	for _, a := range l.Drop(func(a workload.Ack) bool { return a.Step > snapAt }) {
+		ex[a.Ref()] = true
+		lost = append(lost, fmt.Sprintf("%s (step %d, %s)", a.ID, a.Step, a.Action))
+	}
+	return ex, lost
 }
 
 func (e *Env) rollbackAll(ctx context.Context, s *session) error {
@@ -132,6 +301,7 @@ func (e *Env) TestRecovery(ctx context.Context, in RecoveryInput) Recovery {
 	// 2. Reverse migrations then rollback (only lossless reversals count as a rollback).
 	var applied []string
 	lossless := true
+	destroyed, rerr := e.reversalLoss(prefix)
 	for _, a := range prefix {
 		if len(a) > 8 && a[:8] == "migrate:" {
 			id := a[8:]
@@ -142,6 +312,16 @@ func (e *Env) TestRecovery(ctx context.Context, in RecoveryInput) Recovery {
 				}
 			}
 		}
+	}
+	if len(applied) > 0 && lossless && (rerr != nil || len(destroyed) > 0) {
+		// Not run: its success could only ever be a lossy reversal, which is not a rollback.
+		why := strings.Join(destroyed, "; ")
+		if rerr != nil {
+			why = rerr.Error()
+		}
+		add(Trial{Method: "reverse", Status: oracle.Inconclusive,
+			Detail: "not a lossless reversal; the reverse migrations destroy data later steps may have written: " + why})
+		lossless = false
 	}
 	if len(applied) > 0 && lossless {
 		hasReverse := false
@@ -191,27 +371,18 @@ func (e *Env) TestRecovery(ctx context.Context, in RecoveryInput) Recovery {
 		if dump == nil {
 			return nil, domain.E(domain.CodeInternal, "no snapshot at step %d", snapAt)
 		}
-		for _, svc := range e.services() {
-			for _, in := range s.l.Replicas(svc, "") {
-				_ = e.Runtime.StopReplica(ctx, s.l, in)
-			}
+		if err := e.stopAllReplicas(ctx, s); err != nil {
+			return nil, err
 		}
 		if err := s.restore(ctx, dump); err != nil {
 			return nil, err
 		}
-		for _, svc := range e.Inventory.Services {
-			for i := 0; i < max(svc.OldReplicas, 1); i++ {
-				if err := s.startReplica(ctx, svc.Name, "old"); err != nil {
-					return nil, err
-				}
-			}
-		}
-		ex := map[string]bool{}
-		for _, a := range s.ledger.Snapshot() {
-			if a.Step > snapAt {
-				ex[a.ID] = true
-				lost = append(lost, fmt.Sprintf("%s (step %d, %s)", a.ID, a.Step, a.Action))
-			}
+		// Declare the loss as soon as the data is gone, so that a failure-path window (a recovered
+		// replica that never becomes healthy) does not report the declared-lost writes as lost acks.
+		var ex map[string]bool
+		ex, lost = declareRestoreLoss(s.ledger, snapAt)
+		if err := e.startOldTopology(ctx, s); err != nil {
+			return ex, err
 		}
 		return ex, nil
 	})
