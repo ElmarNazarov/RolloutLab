@@ -41,42 +41,114 @@ type run struct {
 	started  time.Time
 	excluded []rehearsal.Excluded
 	notes    []string
+	fence    fence
+	cxStored bool
+	// labRuntime names the lab runtime implementation that executed rehearsals ("" when none ran).
+	labRuntime string
 }
 
-func (e *Engine) execute(ctx context.Context, c *Campaign) {
-	r := &run{e: e, c: c, started: domain.Now()}
+func (e *Engine) execute(parent context.Context, c *Campaign) {
+	r := &run{e: e, c: c, started: domain.Now(), fence: fence{worker: e.Worker, attempt: c.Attempt}}
 	defer func() {
 		if r.dir != "" {
 			_ = os.RemoveAll(r.dir)
 		}
 	}()
 	wall := time.Duration(max(c.Budget.MaxWallSeconds, 60)) * time.Second
-	ctx, cancel := context.WithTimeout(ctx, wall)
+	ctx, cancel := context.WithTimeout(parent, wall)
 	defer cancel()
-	err := r.pipeline(ctx)
+	err := r.guarded(func() error { return r.pipeline(ctx) })
+	e.afterRun(parent, ctx, r, err)
+}
+
+// guarded runs fn and turns a panic into an internal error so the campaign fails instead of the worker
+// process crashing (and re-claiming the same poison campaign after restart).
+func (r *run) guarded(fn func() error) (err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			err = domain.E(domain.CodeInternal, "internal error during campaign execution: %v", p)
+		}
+	}()
+	return fn()
+}
+
+// afterRun settles a pipeline that returned an error. parent is the worker context; ctx carries the
+// wall-clock budget.
+func (e *Engine) afterRun(parent, ctx context.Context, r *run, err error) {
+	if err == nil {
+		return
+	}
 	bg := context.WithoutCancel(ctx)
-	cur, _, gerr := e.Get(bg, c.Project, c.ID)
-	if gerr != nil {
+	cur, _, gerr := e.Get(bg, r.c.Project, r.c.ID)
+	if gerr != nil || cur.State.Terminal() {
+		return
+	}
+	if errors.Is(err, errLeaseLost) || r.fence.check(cur) != nil {
+		// Another worker (or attempt) owns the campaign now: leave it alone.
 		return
 	}
 	switch {
-	case err == nil:
-		return
 	case cur.CancelRequested || errors.Is(err, errCancelled):
+		r.override(bg, domain.StateCancelled, "campaign cancelled before completion; nothing after the cancel is evidence")
 		if cur.State != domain.StateCancelling {
-			cur, _ = e.setState(bg, cur, domain.StateCancelling, "cancelled")
+			cur, _ = e.setStateF(bg, cur, domain.StateCancelling, "cancelled", r.fence)
 		}
 		if cur != nil {
-			_, _ = e.finish(bg, cur, domain.StateCancelled, domain.VerdictInconclusive, nil)
+			_, _ = e.finishF(bg, cur, domain.StateCancelled, domain.VerdictInconclusive, nil, r.fence)
+		}
+	case parent.Err() != nil:
+		// Worker shutdown (e.g. Ctrl-C): not a campaign failure. Release the lease so another worker
+		// requeues the campaign promptly as a new attempt.
+		// The lease is marked released so the requeue does not count as a crash toward MaxAttempts.
+		if _, err := e.mutateF(bg, cur.Project, cur.ID, r.fence, func(x *Campaign) error {
+			x.Lease.Until, x.Lease.Released = domain.Now().Add(-time.Second), true
+			return nil
+		}); err == nil {
+			e.releaseOwnSlot(bg, cur.Project, cur.ID, slotHolder{Worker: e.Worker, Attempt: cur.Attempt})
 		}
 	case errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded):
-		if r.res != nil {
-			r.res.Verdict = domain.VerdictInconclusive
-			_ = r.storeResult(bg, domain.StateBudgetExhausted)
-		}
-		_, _ = e.finish(bg, cur, domain.StateBudgetExhausted, domain.VerdictInconclusive, &ErrorInfo{Code: domain.CodeResourceLimit, Message: "wall-clock budget exhausted; best result so far recorded"})
+		r.override(bg, domain.StateBudgetExhausted, "wall-clock budget exhausted before the campaign completed")
+		_, _ = e.finishF(bg, cur, domain.StateBudgetExhausted, domain.VerdictInconclusive, &ErrorInfo{Code: domain.CodeResourceLimit, Message: "wall-clock budget exhausted; best result so far recorded"}, r.fence)
 	default:
-		_, _ = e.fail(bg, cur, err)
+		// A failure after the result was stored (e.g. the second store, a bundle panic or a database error
+		// on finish) must not leave a stored passing gate on a FAILED campaign (RL-FR-22).
+		r.override(bg, domain.StateFailed, "campaign failed before completion: "+err.Error())
+		_, _ = e.failF(bg, cur, err, r.fence)
+	}
+}
+
+// override records an interrupted campaign's result as INCONCLUSIVE with a recomputed, blocking gate and
+// no selected candidate, whatever the pipeline had decided before the interruption.
+func (r *run) override(ctx context.Context, state domain.CampaignState, note string) {
+	if r.res == nil {
+		// This attempt has no result of its own. Whatever result, summary or bundle link the record still
+		// carries is an earlier attempt's and is not evidence for this ending (RL-FR-22): drop it.
+		if c, err := r.e.mutateF(ctx, r.c.Project, r.c.ID, r.fence, func(x *Campaign) error {
+			dropStaleResult(x)
+			return nil
+		}); err == nil {
+			r.c = c
+		}
+		return
+	}
+	r.res.Verdict = domain.VerdictInconclusive
+	r.res.SelectedCandidate = nil
+	r.res.Gate = r.pol.Decide(policy.GateInput{Verdict: domain.VerdictInconclusive, SignatureValid: true, ScopeMatches: true})
+	r.res.Coverage.Untested = append(r.res.Coverage.Untested, note)
+	if cur, _, err := r.e.Get(ctx, r.c.Project, r.c.ID); err == nil && cur.BundleID != "" {
+		// The bundle records the pre-interruption verdict: unlink and revoke it so no consumer exports it
+		// for this campaign (RL-FR-26).
+		r.res.Coverage.Untested = append(r.res.Coverage.Untested, "bundle "+cur.BundleID+" was packaged before the interruption and has been revoked; this campaign's verdict is INCONCLUSIVE")
+		r.unlinkBundle(ctx, cur.BundleID, "campaign "+r.c.ID+" was interrupted after packaging; its verdict is INCONCLUSIVE")
+	}
+	if err := r.storeResult(ctx, state); err != nil {
+		// Fail closed: without a stored override, drop the reference to the earlier (possibly passing) result.
+		if c, merr := r.e.mutateF(ctx, r.c.Project, r.c.ID, r.fence, func(x *Campaign) error {
+			x.ResultDigest, x.Summary = "", nil
+			return nil
+		}); merr == nil {
+			r.c = c
+		}
 	}
 }
 
@@ -84,7 +156,7 @@ func (r *run) stage(ctx context.Context, to domain.CampaignState, reason string)
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	c, err := r.e.setState(ctx, r.c, to, reason)
+	c, err := r.e.setStateF(ctx, r.c, to, reason, r.fence)
 	if err != nil {
 		return err
 	}
@@ -95,6 +167,11 @@ func (r *run) stage(ctx context.Context, to domain.CampaignState, reason string)
 func (r *run) pipeline(ctx context.Context) error {
 	e := r.e
 	var err error
+	if e.testHookPipelineStart != nil {
+		if err := e.testHookPipelineStart(); err != nil {
+			return err
+		}
+	}
 	if r.rel, err = e.GetRelease(ctx, r.c.Project, r.c.Release); err != nil {
 		return err
 	}
@@ -103,6 +180,13 @@ func (r *run) pipeline(ctx context.Context) error {
 	}
 	r.spec = r.rel.Resolved.Spec
 	r.pol = e.policyFor(r.reg, r.spec.PolicyRef)
+	if r.c.Mode != "model" && !slices.Contains(LabRuntimes, r.spec.Runtime) {
+		// Re-checked here for campaigns queued or requeued before revalidate enforced it: evidence must never
+		// claim a runtime profile the lab does not implement (RL-FR-16).
+		_, err := e.finishF(ctx, r.c, domain.StatePolicyDenied, domain.VerdictUnsupported, &ErrorInfo{Code: domain.CodeUnsupported,
+			Message: fmt.Sprintf("runtime profile %s has no lab implementation (implemented: %v)", r.spec.Runtime, LabRuntimes)}, r.fence)
+		return err
+	}
 
 	// MODELING: inventory and IR.
 	if err := r.stage(ctx, domain.StateModeling, "build inventory and transition IR"); err != nil {
@@ -132,7 +216,7 @@ func (r *run) pipeline(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	r.c, err = e.mutate(ctx, r.c.Project, r.c.ID, func(x *Campaign) error { x.PlanDigest = pd; x.GraphDigest = pd; return nil })
+	r.c, err = e.mutateF(ctx, r.c.Project, r.c.ID, r.fence, func(x *Campaign) error { x.PlanDigest = pd; x.GraphDigest = pd; return nil })
 	if err != nil {
 		return err
 	}
@@ -145,6 +229,8 @@ func (r *run) pipeline(ctx context.Context) error {
 		if rt, err = e.Runtime(); err != nil {
 			r.res.Coverage.Untested = append(r.res.Coverage.Untested, "lab runtime unavailable: "+err.Error())
 			labOK = false
+		} else {
+			r.labRuntime = rt.Name()
 		}
 	} else if labOK {
 		labOK = false
@@ -159,7 +245,12 @@ func (r *run) pipeline(ctx context.Context) error {
 		for _, x := range r.excluded {
 			r.res.Coverage.Excluded = append(r.res.Coverage.Excluded, releases.MissingInput{Kind: "invariant", Ref: x.Ref, Need: x.Reason})
 		}
-		r.res.Coverage.Untested = append(r.res.Coverage.Untested, r.notes...)
+		// UNKNOWN notes (components missing from the lab) are listed as UNKNOWN coverage gaps by decide().
+		for _, n := range r.notes {
+			if !strings.HasPrefix(n, lab.UnknownNotePrefix) {
+				r.res.Coverage.Untested = append(r.res.Coverage.Untested, n)
+			}
+		}
 		if len(r.env.Invariants) == 0 {
 			r.res.Coverage.Untested = append(r.res.Coverage.Untested, "no approved invariants: lab runs cannot pass")
 		}
@@ -172,7 +263,7 @@ func (r *run) pipeline(ctx context.Context) error {
 	if err := r.stage(ctx, domain.StateVerifying, "derive verdict and gate"); err != nil {
 		return err
 	}
-	r.decide(labOK)
+	r.decide(labOK, r.forwardOnly(ctx))
 	if r.c.Replay != nil {
 		r.res.Replay = r.compareReplay()
 	}
@@ -180,14 +271,38 @@ func (r *run) pipeline(ctx context.Context) error {
 	if err := r.stage(ctx, domain.StatePackaging, "store result and bundle"); err != nil {
 		return err
 	}
+	// The verdict is decided: bookkeeping is not interrupted by the wall clock any more. Cancellation
+	// still wins (finish from CANCELLING fails and afterRun overrides the stored result).
+	post := context.WithoutCancel(ctx)
+	if err := r.storeAndPackage(post); err != nil {
+		return err
+	}
+	_, err = e.finishF(post, r.c, domain.StateCompleted, r.res.Verdict, nil, r.fence)
+	return err
+}
+
+// storeAndPackage persists the result, packages the bundle and, when no bundle could be produced,
+// persists the result again so it discloses that.
+func (r *run) storeAndPackage(ctx context.Context) error {
 	if err := r.storeResult(ctx, domain.StateCompleted); err != nil {
 		return err
 	}
 	if err := r.packageBundle(ctx); err != nil {
+		if errors.Is(err, errLeaseLost) {
+			return err
+		}
 		r.res.Coverage.Untested = append(r.res.Coverage.Untested, "bundle not produced: "+err.Error())
+		return r.storeResult(ctx, domain.StateCompleted)
 	}
-	_, err = e.finish(ctx, r.c, domain.StateCompleted, r.res.Verdict, nil)
-	return err
+	return nil
+}
+
+// forwardOnly reports whether forward-only risk is accepted for this campaign: the policy must permit it
+// AND a human must have approved it for this release spec digest. The release spec's own
+// recovery.allowForwardOnly is author input and never enables the exception by itself.
+func (r *run) forwardOnly(ctx context.Context) bool {
+	return r.pol.Recovery.AllowForwardOnly && r.rel != nil && r.rel.Resolved != nil &&
+		r.e.ForwardOnlyApproved(ctx, r.c.Project, r.rel.Resolved.SpecDigest)
 }
 
 func (r *run) approvedContracts(ctx context.Context) map[string]bool {
@@ -245,8 +360,13 @@ func (r *run) newResult() *Result {
 	res.Coverage.Excluded = append(res.Coverage.Excluded, r.rel.Resolved.Excluded...)
 	for _, cand := range p.Candidates {
 		cand := cand
+		mv := "MODEL_PASS"
+		if cand.Coverage == "MODEL_UNKNOWN" {
+			// Unknown-tainted path: the model did not establish safety.
+			mv = "MODEL_UNKNOWN"
+		}
 		res.Candidates = append(res.Candidates, CandidateResult{ID: cand.ID, Origin: "model", Rank: cand.Rank, Actions: cand.Actions, Steps: cand.Steps,
-			ModelVerdict: "MODEL_PASS", LabVerdict: "NOT_RUN", Coverage: cand.Coverage, FirstIrreversibleIdx: cand.FirstIrreversibleIndex,
+			ModelVerdict: mv, LabVerdict: "NOT_RUN", Coverage: cand.Coverage, FirstIrreversibleIdx: cand.FirstIrreversibleIndex,
 			ModelRecoveryBoundary: cand.ModelRecoveryBoundary, Score: &cand.Score})
 	}
 	for _, s := range p.Supplied {
@@ -308,6 +428,17 @@ func (r *run) labRun(ctx context.Context, purpose, candID string, actions []stri
 	return t, run, nil
 }
 
+// oracleDetected reports whether a lab oracle observed an invariant violation. A step-execution failure
+// (SQL/driver error, lock timeout) or an infrastructure error is not a detection: it does not show that
+// the oracle is sensitive to the violation (negative control, §8.5).
+func oracleDetected(t *rehearsal.Trace) bool {
+	if t == nil || t.InfraError != "" {
+		return false
+	}
+	_, res, ok := t.FirstFailure()
+	return ok && res.Status == oracle.Fail
+}
+
 func labVerdict(t *rehearsal.Trace) string {
 	switch {
 	case t.InfraError != "":
@@ -346,7 +477,7 @@ func (r *run) rehearse(ctx context.Context) error {
 		used++
 		cr.Runs = append(cr.Runs, run)
 		cr.LabVerdict = labVerdict(t)
-		if s.Verdict == "MODEL_UNSAFE" && cr.LabVerdict == string(domain.VerdictObservedUnsafe) && negative == nil {
+		if s.Verdict == "MODEL_UNSAFE" && cr.LabVerdict == string(domain.VerdictObservedUnsafe) && oracleDetected(t) && negative == nil {
 			negative = t
 			r.res.NegativeControl = "DETECTED:" + s.ID
 		}
@@ -397,9 +528,13 @@ func (r *run) rehearse(ctx context.Context) error {
 				return err
 			}
 			selected.Runs = append(selected.Runs, run)
-			if t.Status() == oracle.Fail {
+			switch {
+			case oracleDetected(t):
 				r.res.NegativeControl = "DETECTED:" + cx.ID
-			} else {
+			case t.InfraError != "" || t.Status() == oracle.Fail:
+				// Infra error or a step failure without an invariant failure: sensitivity not shown.
+				r.res.NegativeControl = "INCONCLUSIVE:" + cx.ID
+			default:
 				r.res.NegativeControl = "MISSED:" + cx.ID
 			}
 		} else {
@@ -472,6 +607,11 @@ func (r *run) recovery(ctx context.Context, cr *CandidateResult, main *rehearsal
 		wg.Add(1)
 		go func(i, k int, safe bool, detail string) {
 			defer wg.Done()
+			defer func() {
+				if p := recover(); p != nil {
+					out[i] = rehearsal.Recovery{AfterSteps: k, Verdict: domain.RecoveryUnknown, Method: fmt.Sprintf("internal error: %v", p)}
+				}
+			}()
 			sem <- struct{}{}
 			defer func() { <-sem }()
 			rec := r.env.TestRecovery(ctx, rehearsal.RecoveryInput{Actions: cr.Actions, AfterSteps: k, ModelRollbackSafe: safe, ModelDetail: detail,
@@ -495,16 +635,23 @@ func (r *run) recovery(ctx context.Context, cr *CandidateResult, main *rehearsal
 }
 
 // decide derives candidate and campaign verdicts and the gate decision. Never weakens UNKNOWN.
-func (r *run) decide(labOK bool) {
+func (r *run) decide(labOK, forward bool) {
 	res := r.res
 	p := r.plan
 	var recov []domain.RecoveryVerdict
+	// Components outside the model or the lab were never verified: they are UNKNOWN coverage and keep
+	// every candidate away from TESTED_PASS (RL-FR-10, RL-FR-26, RL-T-09).
+	unmodeled := r.unmodeled()
+	res.Coverage.Gaps = append(res.Coverage.Gaps, unmodeled...)
 	switch {
 	case p.Verdict == "INVALID_INPUT":
 		res.Verdict = domain.VerdictInconclusive
 	case !labOK:
-		if len(p.Candidates) > 0 {
+		if len(p.Candidates) > 0 && !allModelUnknown(p.Candidates) {
 			res.Verdict = domain.VerdictModelOnly
+		} else if len(p.Candidates) > 0 {
+			// Only unknown-tainted paths: the model did not find a plan it could check.
+			res.Verdict = domain.VerdictInconclusive
 		} else if p.Verdict == "NO_MODEL_PLAN" {
 			res.Verdict = domain.VerdictModelUnsafe
 		} else {
@@ -532,6 +679,14 @@ func (r *run) decide(labOK bool) {
 			if res.Coverage.Model != "MODEL_CHECKED" || cr.Coverage == "MODEL_UNKNOWN" {
 				ok = false
 				cr.Notes = append(cr.Notes, "model coverage has unknowns: lab pass cannot become TESTED_PASS")
+			}
+			if len(unmodeled) > 0 {
+				ok = false
+				names := make([]string, 0, len(unmodeled))
+				for _, g := range unmodeled {
+					names = append(names, g.Subject)
+				}
+				cr.Notes = append(cr.Notes, "unmodelled components were not verified (UNKNOWN): "+strings.Join(names, ", ")+"; lab pass cannot become TESTED_PASS")
 			}
 			if !strings.HasPrefix(res.NegativeControl, "DETECTED:") {
 				ok = false
@@ -569,10 +724,41 @@ func (r *run) decide(labOK bool) {
 	if res.Verdict != domain.VerdictTestedPass && len(p.Candidates) == 0 && p.Verdict == "NO_MODEL_PLAN" {
 		res.Verdict = domain.VerdictModelUnsafe
 	}
-	forward := r.pol.Recovery.AllowForwardOnly || (r.spec.Recovery != nil && r.spec.Recovery.AllowForwardOnly)
 	res.Gate = r.pol.Decide(policy.GateInput{Verdict: res.Verdict, Recovery: recov, ForwardOnlyOK: forward, SignatureValid: true, ScopeMatches: true})
 	res.State = domain.StateCompleted
 	res.FinishedAt = domain.Now()
+}
+
+// unmodeled lists the components that neither the model nor the lab covered as UNKNOWN coverage gaps:
+// compiler.Build model gaps (inventory unknowns without a model subject) and lab.Unmodeled notes from
+// the lab topology (out-of-scope jobs, unsupported roles, unpinned out-of-scope services).
+func (r *run) unmodeled() []compiler.CoverageGap {
+	var out []compiler.CoverageGap
+	for _, g := range r.gaps {
+		out = append(out, compiler.CoverageGap{Kind: "unmodeledInventory", Subject: g.Subject, Detail: lab.UnknownNotePrefix + g.Reason})
+	}
+	for _, n := range lab.Unmodeled(r.notes) {
+		out = append(out, compiler.CoverageGap{Kind: "unmodeledLabComponent", Subject: labSubject(n), Detail: n})
+	}
+	return out
+}
+
+// labSubject extracts "<kind> <name>" from an "UNKNOWN: out-of-scope <kind> <name> ..." lab note.
+func labSubject(note string) string {
+	f := strings.Fields(strings.TrimPrefix(note, lab.UnknownNotePrefix))
+	if len(f) >= 3 && f[0] == "out-of-scope" {
+		return f[1] + " " + f[2]
+	}
+	return strings.TrimPrefix(note, lab.UnknownNotePrefix)
+}
+
+func allModelUnknown(cs []compiler.PlannedCandidate) bool {
+	for _, c := range cs {
+		if c.Coverage != "MODEL_UNKNOWN" {
+			return false
+		}
+	}
+	return true
 }
 
 func (r *run) allModelCandidatesUnsafe() bool {
@@ -608,35 +794,56 @@ func (r *run) storeResult(ctx context.Context, state domain.CampaignState) error
 	if r.res.SelectedCandidate != nil {
 		sum.SelectedCandidate = *r.res.SelectedCandidate
 	}
-	c, err := r.e.mutate(ctx, r.c.Project, r.c.ID, func(x *Campaign) error {
+	c, err := r.e.mutateF(ctx, r.c.Project, r.c.ID, r.fence, func(x *Campaign) error {
 		x.ResultDigest, x.Summary = d, sum
 		return nil
 	})
-	if err == nil {
-		r.c = c
+	if err != nil {
+		return err
 	}
-	for _, cx := range r.res.Counterexamples {
-		_ = r.putRecord(ctx, storage.KindCounterexample, cx)
+	r.c = c
+	if !r.cxStored {
+		r.cxStored = true
+		for _, cx := range r.res.Counterexamples {
+			_ = r.putRecord(ctx, storage.KindCounterexample, cx)
+		}
 	}
-	return err
+	return nil
 }
 
 func (r *run) compareReplay() *ReplayReport {
 	sp := r.c.Replay
-	rep := &ReplayReport{Bundle: sp.Bundle, IRDigestMatch: sp.IRDigest == r.plan.IRDigest, VerdictMatch: sp.Verdict == string(r.res.Verdict)}
+	rep := &ReplayReport{Bundle: sp.Bundle, IRDigestMatch: sp.IRDigest == r.plan.IRDigest, VerdictMatch: sp.Verdict == string(r.res.Verdict), InputsMatch: true}
 	if !rep.IRDigestMatch {
 		rep.Differences = append(rep.Differences, fmt.Sprintf("IR digest %s != bundle %s", r.plan.IRDigest, sp.IRDigest))
 	}
 	if !rep.VerdictMatch {
 		rep.Differences = append(rep.Differences, fmt.Sprintf("verdict %s != bundle %s", r.res.Verdict, sp.Verdict))
 	}
-	rep.PlanMatch = len(sp.Actions) == 0
-	if cr := r.bundleCandidate(); cr != nil && len(sp.Actions) > 0 {
-		rep.PlanMatch = slices.Equal(cr.Actions, sp.Actions)
-		if !rep.PlanMatch {
-			rep.Differences = append(rep.Differences, fmt.Sprintf("selected plan %v != bundle plan %v", cr.Actions, sp.Actions))
+	if r.rel != nil && r.rel.Resolved != nil {
+		if sp.ReleaseSpecDigest != "" && sp.ReleaseSpecDigest != r.rel.Resolved.SpecDigest {
+			rep.InputsMatch = false
+			rep.Differences = append(rep.Differences, fmt.Sprintf("release spec digest %s != bundle %s", r.rel.Resolved.SpecDigest, sp.ReleaseSpecDigest))
+		}
+		if sp.ReleaseDigest != "" && sp.ReleaseDigest != r.rel.Resolved.Digest {
+			rep.InputsMatch = false
+			rep.Differences = append(rep.Differences, fmt.Sprintf("release digest %s != bundle %s", r.rel.Resolved.Digest, sp.ReleaseDigest))
 		}
 	}
-	rep.Matches = rep.IRDigestMatch && rep.PlanMatch && rep.VerdictMatch
+	cr := r.bundleCandidate()
+	if len(sp.Actions) == 0 {
+		// An empty bundle plan only matches a replay that also has no plan actions.
+		rep.PlanMatch = cr == nil || len(cr.Actions) == 0
+	} else {
+		rep.PlanMatch = cr != nil && slices.Equal(cr.Actions, sp.Actions)
+	}
+	if !rep.PlanMatch {
+		var got []string
+		if cr != nil {
+			got = cr.Actions
+		}
+		rep.Differences = append(rep.Differences, fmt.Sprintf("selected plan %v != bundle plan %v", got, sp.Actions))
+	}
+	rep.Matches = rep.IRDigestMatch && rep.PlanMatch && rep.VerdictMatch && rep.InputsMatch
 	return rep
 }

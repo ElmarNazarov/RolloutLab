@@ -23,6 +23,9 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/rolloutlab/rolloutlab/internal/domain"
+	"github.com/rolloutlab/rolloutlab/internal/policy"
 )
 
 const (
@@ -41,11 +44,15 @@ type RunSpec struct {
 }
 
 type RunStatus struct {
-	Phase          string `json:"phase,omitempty"` // Pending|Running|Completed|Rejected|Error
-	CampaignID     string `json:"campaignId,omitempty"`
-	State          string `json:"state,omitempty"`
-	Verdict        string `json:"verdict,omitempty"`
-	GatePassed     bool   `json:"gatePassed"`
+	Phase      string `json:"phase,omitempty"` // Pending|Running|Completed|Rejected|Error
+	CampaignID string `json:"campaignId,omitempty"`
+	State      string `json:"state,omitempty"`
+	Verdict    string `json:"verdict,omitempty"`
+	// GatePassed is true only for a COMPLETED campaign with verdict TESTED_PASS and a complete passing
+	// gate decision, in strict and advisory RehearsalRuns alike.
+	GatePassed bool `json:"gatePassed"`
+	// GateExitCode is the strict CI exit code (policy.CampaignGate). Advisory RehearsalRuns always report
+	// 0 here, whatever the decision; read GatePassed for the outcome.
 	GateExitCode   int    `json:"gateExitCode,omitempty"`
 	EvidenceDigest string `json:"evidenceDigest,omitempty"`
 	BundleID       string `json:"bundleId,omitempty"`
@@ -153,11 +160,22 @@ type campaignDoc struct {
 	ResultDigest string `json:"resultDigest"`
 	BundleID     string `json:"bundleId"`
 	Summary      *struct {
-		Gate struct {
-			Passed   bool `json:"passed"`
-			ExitCode int  `json:"exitCode"`
-		} `json:"gate"`
+		Gate policy.GateDecision `json:"gate"`
 	} `json:"summary"`
+}
+
+// gateStatus derives the mirrored strict gate with policy.CampaignGate, the mapping shared with mcpserver
+// and cli (RL-FR-35, RL-FR-22): a stored passing gate counts only when the campaign is COMPLETED with
+// verdict TESTED_PASS (a gate left over from an interrupted attempt, or read during PACKAGING, never
+// passes); an incomplete stored gate fails closed with 4; a blocking stored gate keeps its strict code,
+// with advisory outcomes mapped to their strict code (ADVISORY_OBSERVED_UNSAFE is 3); otherwise the code
+// comes from the campaign state: POLICY_DENIED 2, FAILED or INFRA_ERROR 5, anything else 4.
+func gateStatus(c campaignDoc) (bool, int) {
+	var g *policy.GateDecision
+	if c.Summary != nil {
+		g = &c.Summary.Gate
+	}
+	return policy.CampaignGate(domain.CampaignState(c.State), domain.Verdict(c.Verdict), g)
 }
 
 type releaseDoc struct {
@@ -272,10 +290,11 @@ func (o *Operator) reconcileOne(ctx context.Context, run Run) RunStatus {
 		return st
 	}
 	st.State, st.Verdict, st.EvidenceDigest, st.BundleID, st.Message = c.State, c.Verdict, c.ResultDigest, c.BundleID, ""
-	if c.Summary != nil {
-		st.GatePassed, st.GateExitCode = c.Summary.Gate.Passed, c.Summary.Gate.ExitCode
-	}
+	st.GatePassed, st.GateExitCode = gateStatus(c)
 	if sp.Policy == "advisory" {
+		// Advisory RehearsalRuns never block the pipeline: gateExitCode is always 0, also for a blocking or
+		// missing gate decision. gatePassed is not relaxed: it stays false unless the campaign completed
+		// with a complete passing gate, so consumers must read gatePassed, not the exit code.
 		st.GateExitCode = 0
 	}
 	if terminal(c.State) {
