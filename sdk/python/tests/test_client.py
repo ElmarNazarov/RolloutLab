@@ -38,6 +38,8 @@ class Fake(BaseHTTPRequestHandler):
             self._send(200, {"id": "cmp_1", "state": st, "verdict": "TESTED_PASS" if st == "COMPLETED" else "PENDING"})
         elif self.path.endswith("/gate"):
             self._send(200, {"gate": {"passed": True, "exitCode": 0, "mode": "strict", "outcome": "TESTED_PASS", "reason": ""}})
+        elif self.path.endswith("/projects/demo-order/tokens") or self.path.endswith("/projects/other/tokens"):
+            self._send(200, {"items": [{"id": "prn_1", "kind": "service", "subject": "svc:ci", "name": "ci", "revoked": False}]})
         elif self.path.endswith("/candidates"):
             self._send(
                 200,
@@ -71,6 +73,14 @@ class Fake(BaseHTTPRequestHandler):
         else:
             self._send(404, {"code": "NOT_FOUND", "detail": "", "request_id": ""})
 
+    def do_DELETE(self) -> None:
+        SEEN.append({"m": "DELETE", "p": self.path, "auth": self.headers.get("Authorization")})
+        if self.path.endswith("/tokens/prn_1"):
+            self.send_response(204)
+            self.end_headers()
+        else:
+            self._send(404, {"code": "NOT_FOUND", "detail": "principal not found", "request_id": "req_3"})
+
 
 @pytest.fixture
 def client() -> Client:
@@ -97,6 +107,22 @@ def test_problem_codes(client: Client) -> None:
     with pytest.raises(RolloutLabError) as e2:
         client.result("cmp_missing")
     assert e2.value.status == 404
+
+
+def test_service_tokens(client: Client) -> None:
+    """RL-FR-01, RL-FR-28: list and revoke project service tokens (token values are never returned)."""
+    toks = client.list_service_tokens()
+    assert SEEN[-1]["m"] == "GET" and SEEN[-1]["p"] == "/v1/projects/demo-order/tokens"
+    assert toks[0]["id"] == "prn_1" and toks[0]["revoked"] is False and "token" not in toks[0]
+    client.list_service_tokens("other")
+    assert SEEN[-1]["p"] == "/v1/projects/other/tokens"
+    assert client.revoke_service_token("prn_1") is None
+    assert SEEN[-1]["m"] == "DELETE" and SEEN[-1]["p"] == "/v1/projects/demo-order/tokens/prn_1"
+    assert SEEN[-1]["auth"] == "Bearer rlt_test"
+    with pytest.raises(RolloutLabError) as e:
+        client.revoke_service_token("prn/../x")
+    assert e.value.code == "NOT_FOUND"
+    assert SEEN[-1]["p"] == "/v1/projects/demo-order/tokens/prn%2F..%2Fx"
 
 
 def test_plain_http_only_on_loopback() -> None:

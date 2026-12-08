@@ -1,4 +1,4 @@
-import type { Campaign, Candidate, Coverage, Event, Gate, Page, Problem, Result } from "./types.js";
+import type { Campaign, Candidate, Coverage, Event, Gate, Page, Problem, Result, ServiceToken } from "./types.js";
 export type * from "./types.js";
 
 export const TERMINAL_STATES = new Set(["COMPLETED", "FAILED", "CANCELLED", "POLICY_DENIED", "BUDGET_EXHAUSTED"]);
@@ -38,11 +38,11 @@ export class Client {
     this.f = opts.fetch ?? globalThis.fetch.bind(globalThis);
   }
 
-  private url(path: string): string {
-    return `${this.base}/v1/projects/${enc(this.opts.project)}${path}`;
+  private url(path: string, project = this.opts.project): string {
+    return `${this.base}/v1/projects/${enc(project)}${path}`;
   }
 
-  private async raw(method: string, path: string, body?: unknown, headers: Record<string, string> = {}): Promise<Response> {
+  private async raw(method: string, path: string, body?: unknown, headers: Record<string, string> = {}, project?: string): Promise<Response> {
     const h: Record<string, string> = { Accept: "application/json", ...headers };
     if (this.opts.token) h.Authorization = `Bearer ${this.opts.token}`;
     let payload: BodyInit | undefined;
@@ -56,7 +56,7 @@ export class Client {
     const init: RequestInit = { method, headers: h };
     if (payload !== undefined) init.body = payload;
     if (this.opts.credentials) init.credentials = this.opts.credentials;
-    const res = await this.f(this.url(path), init);
+    const res = await this.f(this.url(path, project), init);
     if (!res.ok) {
       let p: Partial<Problem> = {};
       try {
@@ -145,6 +145,16 @@ export class Client {
   replayBundle(data: Uint8Array) {
     return this.json<Campaign>("POST", "/bundles:replay", data);
   }
+  /** Service principals of `project` (default: this client's project), revoked ones included.
+   * Requires member.manage (owner or admin); token values are never returned. */
+  async listServiceTokens(project?: string): Promise<ServiceToken[]> {
+    const res = await this.raw("GET", "/tokens", undefined, {}, project);
+    return ((await res.json()) as Page<ServiceToken>).items;
+  }
+  /** Revokes a project service token at once (open event streams and downloads included). Idempotent. */
+  async revokeServiceToken(principalId: string, project?: string): Promise<void> {
+    await this.raw("DELETE", `/tokens/${enc(principalId)}`, undefined, {}, project);
+  }
   audit(cursor?: string) {
     return this.json<Page<Record<string, unknown>>>("GET", `/audit${cursor ? `?cursor=${enc(cursor)}` : ""}`);
   }
@@ -171,4 +181,6 @@ export const COVERED: ReadonlyArray<readonly [string, string]> = [
   ["post", "/projects/{project}/bundles:inspect"],
   ["post", "/projects/{project}/bundles:replay"],
   ["get", "/projects/{project}/audit"],
+  ["get", "/projects/{project}/tokens"],
+  ["delete", "/projects/{project}/tokens/{principal}"],
 ];
