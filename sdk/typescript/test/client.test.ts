@@ -55,6 +55,25 @@ describe("Client", () => {
     await expect(c.result("nope")).rejects.toBeInstanceOf(RolloutLabError);
   });
 
+  it("lists and revokes project service tokens", async () => {
+    const { f, seen } = fake({
+      "GET /v1/projects/demo/tokens": () => json({ items: [{ id: "prn_1", kind: "service", subject: "svc:ci", name: "ci", revoked: false }] }),
+      "GET /v1/projects/other/tokens": () => json({ items: [] }),
+      "DELETE /v1/projects/demo/tokens/prn_1": () => new Response(null, { status: 204 }),
+    });
+    const c = new Client({ baseUrl: "https://rl.example.com", token: "rlt_owner", project: "demo", fetch: f });
+    const toks = await c.listServiceTokens();
+    expect(toks[0]?.id).toBe("prn_1");
+    expect(toks[0]?.revoked).toBe(false);
+    expect(await c.listServiceTokens("other")).toEqual([]);
+    await expect(c.revokeServiceToken("prn_1")).resolves.toBeUndefined();
+    const del = seen[seen.length - 1];
+    expect(del?.method).toBe("DELETE");
+    expect(del?.headers.get("Authorization")).toBe("Bearer rlt_owner");
+    await expect(c.revokeServiceToken("prn/../x")).rejects.toMatchObject({ code: "NOT_FOUND", status: 404 });
+    expect(new URL(seen[seen.length - 1]!.url).pathname).toBe("/v1/projects/demo/tokens/prn%2F..%2Fx");
+  });
+
   it("targets only operations that exist in the OpenAPI document", () => {
     const spec = parse(readFileSync(new URL("../../../internal/api/openapi.yaml", import.meta.url), "utf8")) as { paths: Record<string, Record<string, unknown>> };
     const ops = new Set(Object.entries(spec.paths).flatMap(([p, item]) => Object.keys(item).map((m) => `${m} ${p}`)));

@@ -9,7 +9,7 @@ from collections.abc import Iterator
 from typing import Any, cast
 from urllib.parse import quote, urlparse
 
-from .types import Campaign, Candidate, Gate, Result
+from .types import Campaign, Candidate, Gate, Result, ServiceToken
 
 TERMINAL_STATES = frozenset({"COMPLETED", "FAILED", "CANCELLED", "POLICY_DENIED", "BUDGET_EXHAUSTED"})
 BLOCKED_STATES = frozenset({"WAITING_APPROVAL", "WAITING_INPUT"})
@@ -35,8 +35,8 @@ class Client:
         self.base, self.token, self.project, self.timeout = base_url.rstrip("/"), token, project, timeout
 
     # -- transport ---------------------------------------------------------------------------
-    def _url(self, path: str) -> str:
-        return f"{self.base}/v1/projects/{quote(self.project, safe='')}{path}"
+    def _url(self, path: str, project: str | None = None) -> str:
+        return f"{self.base}/v1/projects/{quote(project or self.project, safe='')}{path}"
 
     def _request(self, method: str, url: str, body: Any = None, headers: dict[str, str] | None = None, raw: bytes | None = None) -> bytes:
         data = raw if raw is not None else (json.dumps(body).encode() if body is not None else None)
@@ -124,6 +124,17 @@ class Client:
     def replay_bundle(self, data: bytes) -> Campaign:
         return cast(Campaign, json.loads(self._request("POST", self._url("/bundles:replay"), raw=data)))
 
+    # -- service tokens (RL-FR-01) --------------------------------------------------------------
+    def list_service_tokens(self, project: str | None = None) -> list[ServiceToken]:
+        """Service principals of ``project`` (default: this client's project), revoked ones included.
+        Requires member.manage (owner or admin); token values are never returned."""
+        b = self._request("GET", self._url("/tokens", project))
+        return cast(list[ServiceToken], json.loads(b)["items"])
+
+    def revoke_service_token(self, principal_id: str, project: str | None = None) -> None:
+        """Revokes a project service token at once (open event streams and downloads included). Idempotent."""
+        self._request("DELETE", self._url(f"/tokens/{quote(principal_id, safe='')}", project))
+
 
 # Operations of internal/api/openapi.yaml this client covers (checked by tests/test_openapi.py).
 COVERED = {
@@ -142,4 +153,6 @@ COVERED = {
     ("get", "/projects/{project}/bundles/{bundle}/download"),
     ("post", "/projects/{project}/bundles:inspect"),
     ("post", "/projects/{project}/bundles:replay"),
+    ("get", "/projects/{project}/tokens"),
+    ("delete", "/projects/{project}/tokens/{principal}"),
 }

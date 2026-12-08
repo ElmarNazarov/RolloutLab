@@ -108,3 +108,18 @@ class Problem(TypedDict):
     code: str
     detail: str
     request_id: str
+    fields: NotRequired[dict[str, str]]
+
+
+class ServiceToken(TypedDict):
+    """A project service principal. Token values are never returned after creation."""
+
+    id: str
+    kind: str
+    subject: str
+    name: str
+    project: NotRequired[str]
+    scopes: NotRequired[list[str]]
+    revoked: bool
+    createdAt: NotRequired[str]
+    expiresAt: NotRequired[str]

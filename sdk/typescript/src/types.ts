@@ -78,4 +78,16 @@ export interface Result {
 
 export interface Event { campaign: string; seq: number; type: string; data: unknown; at: string }
 export interface Page<T> { items: T[]; nextCursor?: string }
-export interface Problem { type: string; title: string; status: number; code: string; detail: string; request_id: string }
+export interface Problem { type: string; title: string; status: number; code: string; detail: string; request_id: string; fields?: Record<string, string> }
+/** A project service principal. Token values are never returned after creation. */
+export interface ServiceToken {
+  id: string;
+  kind: string;
+  subject: string;
+  name: string;
+  project?: string;
+  scopes?: string[];
+  revoked: boolean;
+  createdAt?: string;
+  expiresAt?: string;
+}
