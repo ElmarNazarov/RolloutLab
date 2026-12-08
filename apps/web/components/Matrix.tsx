@@ -1,5 +1,6 @@
 "use client";
 import { useT } from "./I18n";
+import { Provenance } from "./Provenance";
 import { Verdict } from "./Verdict";
 
 export interface Recovery { afterSteps: number; verdict: string; method?: string; declaredLoss?: string[] }
@@ -28,8 +29,8 @@ export function Matrix({ candidates, selected }: { candidates: CandidateRow[]; s
           <tr>
             <th scope="col">{t("candidate")}</th>
             <th scope="col">{t("origin")}</th>
-            <th scope="col">{t("model")} <small>({t("modeled")})</small></th>
-            <th scope="col">{t("lab")} <small>({t("observed")})</small></th>
+            <th scope="col">{t("model")} <Provenance kind="modeled" /></th>
+            <th scope="col">{t("lab")} <Provenance kind="observed" /></th>
             <th scope="col">{t("recovery")}</th>
             <th scope="col">{t("actions")}</th>
           </tr>

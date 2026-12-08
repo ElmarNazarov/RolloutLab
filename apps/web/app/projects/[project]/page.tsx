@@ -2,6 +2,7 @@
 import Link from "next/link";
 import { use, useCallback, useEffect, useState } from "react";
 import { useT } from "@/components/I18n";
+import { ReleaseBuilder, type ReviewRequest } from "@/components/ReleaseBuilder";
 import { Verdict } from "@/components/Verdict";
 import { api, ApiError } from "@/lib/client";
 
@@ -14,50 +15,32 @@ export default function ProjectPage({ params }: { params: Promise<{ project: str
   const { t } = useT();
   const [rels, setRels] = useState<Release[]>([]);
   const [camps, setCamps] = useState<Campaign[]>([]);
-  const [spec, setSpec] = useState("release.yaml");
+  // A fresh object per press: pressing Review again (same id) re-validates and replaces a newer review.
+  const [reviewRequest, setReviewRequest] = useState<ReviewRequest | null>(null);
   const [err, setErr] = useState("");
   const load = useCallback(() => {
     api<{ items: Release[] }>(`/projects/${p}/releases`).then((r) => setRels(r.items), (e: ApiError) => setErr(`${e.code}: ${e.detail}`));
     api<{ items: Campaign[] }>(`/projects/${p}/campaigns`).then((r) => setCamps(r.items), () => undefined);
   }, [p]);
   useEffect(load, [load]);
-  async function create(e: React.FormEvent) {
-    e.preventDefault();
-    setErr("");
-    try {
-      await api(`/projects/${p}/releases`, { method: "POST", body: JSON.stringify({ specFile: spec }) });
-      load();
-    } catch (x) {
-      setErr(x instanceof ApiError ? `${x.code}: ${x.detail}` : String(x));
-    }
-  }
-  async function start(rel: string, mode: "full" | "model") {
-    try {
-      const c = await api<Campaign>(`/projects/${p}/releases/${encodeURIComponent(rel)}/campaigns`, {
-        method: "POST",
-        body: JSON.stringify({ mode }),
-        headers: { "Idempotency-Key": `web-${crypto.randomUUID()}` },
-      });
-      window.location.href = `/projects/${p}/campaigns/${encodeURIComponent(c.id)}`;
-    } catch (x) {
-      setErr(x instanceof ApiError ? `${x.code}: ${x.detail}` : String(x));
-    }
-  }
   return (
     <>
       <h1>{project}</h1>
+      <nav aria-label={project} className="row">
+        <Link href={`/projects/${p}/members`}>{t("members")}</Link>
+        <Link href={`/projects/${p}/audit`}>{t("audit")}</Link>
+      </nav>
       {err && <p role="alert" className="error">{err}</p>}
-      <h2>{t("createRelease")}</h2>
-      <form onSubmit={create} className="inline">
-        <label>
-          {t("specFile")}
-          <input value={spec} onChange={(e) => setSpec(e.target.value)} required pattern="[A-Za-z0-9._/-]+" />
-        </label>
-        <button type="submit">{t("create")}</button>
-      </form>
+      <ReleaseBuilder
+        project={project}
+        reviewRequest={reviewRequest}
+        onCreated={load}
+        onStarted={(c) => { window.location.href = `/projects/${p}/campaigns/${encodeURIComponent(c)}`; }}
+      />
       <h2>{t("releases")}</h2>
       <table>
-        <thead><tr><th scope="col">ID</th><th scope="col">Spec</th><th scope="col">Digest</th><th scope="col">{t("waitingFor")}</th><th scope="col" /></tr></thead>
+        <caption className="sr-only">{t("releases")}</caption>
+        <thead><tr><th scope="col">ID</th><th scope="col">{t("spec")}</th><th scope="col">{t("digest")}</th><th scope="col">{t("waitingFor")}</th><th scope="col"><span className="sr-only">{t("review")}</span></th></tr></thead>
         <tbody>
           {rels.map((r) => (
             <tr key={r.id}>
@@ -65,9 +48,8 @@ export default function ProjectPage({ params }: { params: Promise<{ project: str
               <td>{r.specFile}</td>
               <td><code className="digest">{r.resolved.digest}</code></td>
               <td>{r.missing?.length ? r.missing.map((m) => `${m.kind} ${m.ref}`).join(", ") : "—"}</td>
-              <td className="row">
-                <button type="button" onClick={() => start(r.id, "full")}>{t("startRehearsal")}</button>
-                <button type="button" onClick={() => start(r.id, "model")}>{t("startPlan")}</button>
+              <td>
+                <button type="button" onClick={() => setReviewRequest((prev) => ({ id: r.id, n: (prev?.n ?? 0) + 1 }))} aria-label={`${t("review")} ${r.id}`}>{t("review")}</button>
               </td>
             </tr>
           ))}
@@ -75,7 +57,8 @@ export default function ProjectPage({ params }: { params: Promise<{ project: str
       </table>
       <h2>{t("campaigns")}</h2>
       <table>
-        <thead><tr><th scope="col">ID</th><th scope="col">{t("state")}</th><th scope="col">{t("verdict")}</th><th scope="col">Mode</th></tr></thead>
+        <caption className="sr-only">{t("campaigns")}</caption>
+        <thead><tr><th scope="col">ID</th><th scope="col">{t("state")}</th><th scope="col">{t("verdict")}</th><th scope="col">{t("mode")}</th></tr></thead>
         <tbody>
           {camps.map((c) => (
             <tr key={c.id}>
