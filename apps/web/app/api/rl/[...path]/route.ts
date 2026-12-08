@@ -4,13 +4,22 @@
 import { NextRequest, NextResponse } from "next/server";
 import { apiBase, sessionToken } from "@/lib/session";
 
-const ALLOWED = /^(projects(\/[A-Za-z0-9._:-]+)*|capabilities|worker-pools)$/;
+// Next decodes the catch-all segments, so every check runs per decoded segment and every segment is
+// re-encoded before it is forwarded: a segment can never introduce '/', '?', '#' or '%' upstream.
+// SEGMENT admits identifiers and member subjects with RFC 5322 atext characters (user:a+b@example.com).
+const ROOTS = new Set(["projects", "capabilities", "worker-pools"]);
+const SEGMENT = /^[A-Za-z0-9._:@+=!$&'*~-]+$/;
+const encodeSegment = (s: string) => encodeURIComponent(s).replace(/%(3A|40|2B|3D|24|26)/gi, (m) => decodeURIComponent(m));
+function allowed(path: string[]): boolean {
+  if (path.length === 0 || !ROOTS.has(path[0])) return false;
+  if (path[0] !== "projects" && path.length !== 1) return false;
+  return path.every((p) => SEGMENT.test(p) && p !== "." && p !== "..");
+}
 const MAX_BODY = 32 << 20;
 
 async function forward(req: NextRequest, ctx: { params: Promise<{ path: string[] }> }) {
   const { path } = await ctx.params;
-  const joined = path.join("/");
-  if (!ALLOWED.test(joined) || path.some((p) => p === ".." || p === ".")) {
+  if (!allowed(path)) {
     return NextResponse.json({ code: "NOT_FOUND", detail: "route not proxied" }, { status: 404 });
   }
   const token = await sessionToken();
@@ -30,7 +39,7 @@ async function forward(req: NextRequest, ctx: { params: Promise<{ path: string[]
   if (idem) headers["Idempotency-Key"] = idem;
   const init: RequestInit = { method: req.method, headers, cache: "no-store" };
   if (body) init.body = body;
-  const upstream = await fetch(`${apiBase()}/v1/${joined}${req.nextUrl.search}`, init);
+  const upstream = await fetch(`${apiBase()}/v1/${path.map(encodeSegment).join("/")}${req.nextUrl.search}`, init);
   const out = new NextResponse(upstream.body, { status: upstream.status });
   for (const h of ["content-type", "content-disposition", "x-request-id"]) {
     const v = upstream.headers.get(h);

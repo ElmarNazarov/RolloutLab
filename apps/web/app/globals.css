@@ -29,3 +29,7 @@ button { cursor: pointer; } button[aria-pressed="true"] { font-weight: 700; bord
 form.inline { display: flex; gap: 8px; align-items: flex-end; flex-wrap: wrap; } label { display: grid; gap: 4px; }
 .lang { display: flex; gap: 4px; } .row { display: flex; gap: 8px; flex-wrap: wrap; }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; scroll-behavior: auto !important; } }
+.prov { display: inline-block; margin-left: 4px; padding: 0 6px; border-radius: 4px; font-size: 12px; font-weight: 600; border: 1px dashed currentColor; }
+.prov-observed { border-style: solid; color: var(--fg); } .prov-modeled { color: var(--pending); } .prov-hypothesized { border-style: dotted; color: var(--unknown); font-style: italic; }
+.review { border: 1px solid var(--line); border-radius: 8px; padding: 12px 16px; margin-top: 16px; }
+.trace { max-height: 360px; overflow: auto; border: 1px solid var(--line); padding: 8px; font-size: 12px; }
