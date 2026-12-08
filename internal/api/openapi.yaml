@@ -175,6 +175,23 @@ paths:
       - $ref: '#/components/parameters/project'
       - $ref: '#/components/parameters/subject'
   /projects/{project}/tokens:
+    get:
+      summary: List the project's service tokens (principals only; token values are never returned)
+      description: Requires member.manage (owner or admin). Revoked tokens are listed with revoked=true.
+      tags:
+      - projects
+      x-rolloutlab-effect: read
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Page'
+        default:
+          $ref: '#/components/responses/Problem'
+      parameters:
+      - $ref: '#/components/parameters/project'
     post:
       summary: Create a project-bound service token (CI)
       tags:
@@ -209,6 +226,62 @@ paths:
                     - webhook
                 ttlSeconds:
                   type: integer
+  /projects/{project}/tokens/{principal}:
+    delete:
+      summary: Revoke a project-bound service token (RL-FR-01)
+      description: >-
+        Requires member.manage (owner or admin). Takes effect on the next authorization of any request
+        made with the token, including open SSE event streams and bundle downloads. Idempotent; a
+        principal of another project is NOT_FOUND. Audited as token.revoke.
+      tags:
+      - projects
+      x-rolloutlab-effect: write
+      responses:
+        '204':
+          description: revoked
+        default:
+          $ref: '#/components/responses/Problem'
+      parameters:
+      - $ref: '#/components/parameters/project'
+      - $ref: '#/components/parameters/principal'
+  /projects/{project}/policies:
+    get:
+      summary: Policies available to the project's releases (registry policy files plus the builtin default)
+      description: >-
+        Read-only. Policies are edited in the project registry (the reviewed source of truth), not
+        through the API. A registry policy with the builtin id overrides the builtin.
+      tags:
+      - projects
+      x-rolloutlab-effect: read
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Page'
+        default:
+          $ref: '#/components/responses/Problem'
+      parameters:
+      - $ref: '#/components/parameters/project'
+  /projects/{project}/sources:
+    get:
+      summary: Source trees declared by the project registry (registry-relative paths)
+      description: Read-only. Sources are declared in the registry's rolloutlab.yaml.
+      tags:
+      - projects
+      x-rolloutlab-effect: read
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Page'
+        default:
+          $ref: '#/components/responses/Problem'
+      parameters:
+      - $ref: '#/components/parameters/project'
   /projects/{project}/integrations:
     post:
       summary: Register a signed GitHub/GitLab webhook integration (secret referenced by env name, never stored)
@@ -404,6 +477,10 @@ paths:
   /projects/{project}/campaigns/{campaign}/events:
     get:
       summary: Ordered campaign events (SSE with Last-Event-ID, or JSON with format=json)
+      description: >-
+        Authorization is re-checked on every poll: a revoked or expired token ends the stream with
+        `event: error` / `data: "UNAUTHENTICATED"`. A stream lives at most 30 minutes and then ends
+        with `event: reconnect`; reconnect with Last-Event-ID to resume.
       tags:
       - campaigns
       parameters:
@@ -497,6 +574,9 @@ paths:
   /projects/{project}/campaigns/{campaign}/gate:
     get:
       summary: Deterministic gate decision
+      description: Strict gate of the campaign. `passed` is true only for a COMPLETED campaign with
+        verdict TESTED_PASS and a passing stored gate; `exitCode` is the strict CI exit code (0 pass,
+        2 policy, 3 unsafe, 4 inconclusive, 5 infrastructure).
       tags:
       - campaigns
       x-rolloutlab-effect: read
@@ -507,6 +587,23 @@ paths:
             application/json:
               schema:
                 type: object
+                properties:
+                  state:
+                    type: string
+                  verdict:
+                    type: string
+                  passed:
+                    type: boolean
+                  exitCode:
+                    type: integer
+                  gate:
+                    type: object
+                  selectedCandidate:
+                    type:
+                    - string
+                    - 'null'
+                  resultVersion:
+                    type: string
         default:
           $ref: '#/components/responses/Problem'
       parameters:
@@ -691,6 +788,8 @@ paths:
             application/json:
               schema:
                 type: object
+        '409':
+          $ref: '#/components/responses/BundleRevoked'
         default:
           $ref: '#/components/responses/Problem'
       parameters:
@@ -709,6 +808,8 @@ paths:
             application/json:
               schema:
                 $ref: https://rolloutlab.io/schemas/bundle/manifest.v1.schema.json
+        '409':
+          $ref: '#/components/responses/BundleRevoked'
         default:
           $ref: '#/components/responses/Problem'
       parameters:
@@ -730,6 +831,8 @@ paths:
               schema:
                 type: string
                 format: binary
+        '409':
+          $ref: '#/components/responses/BundleRevoked'
         default:
           $ref: '#/components/responses/Problem'
   /projects/{project}/bundles/{bundle}/replay:
@@ -765,7 +868,10 @@ paths:
               format: binary
       responses:
         '200':
-          description: report
+          description: >-
+            report. A bundle this server has revoked (looked up by bundle id in the project, and in the
+            manifest's project for bundles signed by this server's key) is reported with valid=false,
+            trusted=false and a "bundle <id> is revoked: <reason>" problem (RL-FR-26, RL-FR-27).
         default:
           $ref: '#/components/responses/Problem'
   /projects/{project}/bundles:replay:
@@ -785,6 +891,8 @@ paths:
       responses:
         '201':
           description: campaign
+        '409':
+          $ref: '#/components/responses/BundleRevoked'
         default:
           $ref: '#/components/responses/Problem'
   /webhooks/{project}/{integration}:
@@ -852,6 +960,13 @@ components:
       required: true
       schema:
         type: string
+    principal:
+      name: principal
+      in: path
+      required: true
+      description: service principal id (prn_...)
+      schema:
+        type: string
     digest:
       name: digest
       in: path
@@ -893,6 +1008,24 @@ components:
         application/problem+json:
           schema:
             $ref: '#/components/schemas/Problem'
+    BundleRevoked:
+      description: >-
+        CONFLICT: the bundle is revoked and is not served (RL-FR-26, RL-FR-27), e.g. because the
+        campaign's final verdict differs from the signed one. The problem keeps the revocation reason
+        in detail ("bundle <id> is revoked: <reason>") and in fields.revoked.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          example:
+            type: https://rolloutlab.io/problems/conflict
+            title: CONFLICT
+            status: 409
+            code: CONFLICT
+            detail: 'bundle bdl_123 is revoked: campaign verdict changed to INCONCLUSIVE'
+            request_id: req_1
+            fields:
+              revoked: campaign verdict changed to INCONCLUSIVE
   schemas:
     Problem:
       type: object

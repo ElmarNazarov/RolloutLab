@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/rolloutlab/rolloutlab/internal/domain"
 	"github.com/rolloutlab/rolloutlab/internal/storage"
@@ -86,5 +87,45 @@ func TestExpiredToken(t *testing.T) {
 	tok, _, _ := svc.CreatePrincipal(ctx, Principal{Kind: "user", Name: "x"}, 1)
 	if _, err := svc.Authenticate(ctx, tok); err == nil {
 		t.Fatal("expired token accepted")
+	}
+}
+
+// RL-FR-01, RL-T-01: a principal resolved before revocation or expiry (an open SSE stream, a
+// long-lived MCP session) is re-checked against the store on every authorization.
+func TestAuthorizeRechecksStalePrincipal(t *testing.T) {
+	svc, ctx := setup(t)
+	tok, ci, err := svc.CreatePrincipal(ctx, Principal{Kind: "service", Name: "ci", Project: "pa", Scopes: []string{"read"}}, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	held, err := svc.Authenticate(ctx, tok) // captured once, like a streaming request context
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.Authorize(ctx, held, "pa", ActBundleDownload); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.Revoke(ctx, ci.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.Authorize(ctx, held, "pa", ActBundleDownload); domain.CodeOf(err) != domain.CodeUnauthenticated {
+		t.Fatalf("revoked principal still authorized: %v", err)
+	}
+
+	_, u, err := svc.CreatePrincipal(ctx, Principal{Kind: "user", Name: "short"}, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = svc.SetMember(ctx, Membership{Project: "pa", Subject: u.Subject, Role: RoleDeveloper})
+	past := domain.Now().Add(-time.Minute)
+	u.ExpiresAt = &past // the token expired while the request was still running
+	if err := svc.Authorize(ctx, u, "pa", ActCampaignRead); domain.CodeOf(err) != domain.CodeUnauthenticated {
+		t.Fatalf("expired principal still authorized: %v", err)
+	}
+
+	_, gone, _ := svc.CreatePrincipal(ctx, Principal{Kind: "service", Name: "gone", Project: "pa", Scopes: []string{"read"}}, 0)
+	_ = svc.Store.Delete(ctx, storage.KindPrincipal, storage.GlobalProject, gone.ID)
+	if err := svc.Authorize(ctx, gone, "pa", ActCampaignRead); domain.CodeOf(err) != domain.CodeUnauthenticated {
+		t.Fatalf("deleted principal still authorized: %v", err)
 	}
 }

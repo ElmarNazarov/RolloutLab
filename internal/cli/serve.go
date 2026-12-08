@@ -22,6 +22,7 @@ import (
 	"github.com/rolloutlab/rolloutlab/internal/boot"
 	"github.com/rolloutlab/rolloutlab/internal/domain"
 	"github.com/rolloutlab/rolloutlab/internal/integrations"
+	"github.com/rolloutlab/rolloutlab/internal/lab"
 	"github.com/rolloutlab/rolloutlab/internal/mcpserver"
 )
 
@@ -75,25 +76,23 @@ func serveCmd(g *globals) *cobra.Command {
 			mux.Handle("/mcp", mcpserver.HTTPHandler(p.App, boot.Version))
 			mux.Handle("/", srv.Handler())
 			hs := &http.Server{Addr: listen, Handler: mux, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 120 * time.Second}
+			// A process that drives Docker labs joins every lab network: bind the API only to the
+			// addresses that exist now, outside lab networks, before any lab is created, so lab
+			// guests can never reach the API, /mcp or the webhook receiver (RL-FR-11, RL-NFR-12).
+			// When the engine cannot list lab networks serve refuses to start (ExitInfra) rather
+			// than bind an address it cannot prove is outside every lab.
+			lns, addrs, err := lab.ControlListeners(ctx, p.Docker, listen)
+			if err != nil {
+				return &ExitError{ExitInfra, err}
+			}
 			if worker {
-				go p.Engine.Work(ctx, time.Second)
+				startReaper(ctx, p, log)
+				// Registered after p.Close, so it runs first: the plane stays open until the
+				// worker has released its lease and torn down its lab.
+				defer startWorker(ctx, func(ctx context.Context) { p.Engine.Work(ctx, time.Second) }, workerGrace, log)()
 			}
-			go func() {
-				<-ctx.Done()
-				sctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-				defer cancel()
-				_ = hs.Shutdown(sctx) // graceful drain; leased campaigns are re-queued when leases expire
-			}()
-			log.Info("listening", "addr", listen, "worker", worker, "version", boot.Version)
-			if certFile != "" {
-				err = hs.ListenAndServeTLS(certFile, keyFile)
-			} else {
-				err = hs.ListenAndServe()
-			}
-			if errors.Is(err, http.ErrServerClosed) {
-				return nil
-			}
-			return err
+			log.Info("listening", "addr", listen, "bound", addrs, "worker", worker, "version", boot.Version)
+			return serveListeners(ctx, hs, lns, certFile, keyFile)
 		},
 	}
 	c.Flags().StringVar(&listen, "listen", "127.0.0.1:8480", "listen address (loopback by default)")
@@ -104,6 +103,38 @@ func serveCmd(g *globals) *cobra.Command {
 	c.Flags().StringSliceVar(&roots, "registry-root", nil, "directories projects may import registries from (default $ROLLOUTLAB_REGISTRY_ROOTS)")
 	c.Flags().StringVar(&bootstrapSubject, "bootstrap-subject", "admin@localhost", "subject of the first admin principal")
 	return c
+}
+
+// serveListeners serves hs on every listener until ctx ends (graceful shutdown of all of them) or
+// one listener fails (every other one is closed). Leased campaigns are re-queued when leases expire.
+func serveListeners(ctx context.Context, hs *http.Server, lns []net.Listener, certFile, keyFile string) error {
+	go func() {
+		<-ctx.Done()
+		sctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		_ = hs.Shutdown(sctx)
+	}()
+	errc := make(chan error, len(lns))
+	for _, ln := range lns {
+		go func(ln net.Listener) {
+			if certFile != "" {
+				errc <- hs.ServeTLS(ln, certFile, keyFile)
+			} else {
+				errc <- hs.Serve(ln)
+			}
+		}(ln)
+	}
+	var first error
+	for range lns {
+		if err := <-errc; err != nil && !errors.Is(err, http.ErrServerClosed) && first == nil {
+			first = err
+			_ = hs.Close()
+			for _, l := range lns { // a listener that never reached Serve is not tracked by hs
+				_ = l.Close()
+			}
+		}
+	}
+	return first
 }
 
 func workerCmd(g *globals) *cobra.Command {
@@ -123,19 +154,7 @@ func workerCmd(g *globals) *cobra.Command {
 			}
 			ok, detail := p.LabStatus()
 			log.Info("worker started", "lab", ok, "detail", detail, "worker", p.Cfg.Worker)
-			if p.Docker != nil {
-				go func() { // orphan reaper: expired leases only (§17.3 cleanup drills)
-					for ctx.Err() == nil {
-						if n, err := p.Docker.Reap(ctx, time.Now(), nil); err == nil && len(n) > 0 {
-							log.Info("reaped orphaned labs", "labs", n)
-						}
-						select {
-						case <-ctx.Done():
-						case <-time.After(time.Minute):
-						}
-					}
-				}()
-			}
+			startReaper(ctx, p, log)
 			p.Engine.Work(ctx, time.Second)
 			return nil
 		},
@@ -153,11 +172,57 @@ func mcpCmd(g *globals) *cobra.Command {
 				return &ExitError{ExitInfra, err}
 			}
 			defer p.Close()
-			go p.Engine.Work(ctx, time.Second)
+			log := logger()
+			startReaper(ctx, p, log)
+			defer startWorker(ctx, func(ctx context.Context) { p.Engine.Work(ctx, time.Second) }, workerGrace, log)()
 			s := mcpserver.New(p.App, boot.LocalPrincipal(), boot.Version)
 			return s.Run(ctx, &mcp.StdioTransport{})
 		},
 	}
+}
+
+// workerGrace bounds how long serve --worker and mcp wait, after their context ends, for the
+// in-process worker to finish its graceful shutdown (lease release, lab teardown) before the
+// plane is closed.
+const workerGrace = 90 * time.Second
+
+// startWorker runs work in a goroutine and returns a wait function that stops it (cancels its
+// context) and blocks until work returns or grace has passed. It reports whether work returned.
+// Callers defer the wait after deferring the plane's Close, so the store and data-dir lock outlive
+// the worker's graceful shutdown (lease release, lab teardown) and a restart of serve --worker or
+// of an MCP client is not counted as a worker crash.
+func startWorker(ctx context.Context, work func(context.Context), grace time.Duration, log *slog.Logger) func() bool {
+	wctx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		work(wctx)
+	}()
+	return func() bool {
+		cancel()
+		t := time.NewTimer(grace)
+		defer t.Stop()
+		select {
+		case <-done:
+			return true
+		case <-t.C:
+			if log != nil {
+				log.Warn("worker did not stop within the shutdown grace period; closing anyway", "grace", grace.String())
+			}
+			return false
+		}
+	}
+}
+
+// startReaper runs the orphan-lab reaper next to every engine worker (serve --worker, worker,
+// mcp). It consults the campaign store: labs of finished, cancelled or abandoned campaigns are
+// removed at once, labs of campaigns under a live lease never, unowned labs after their lease
+// (RL-NFR-10, RL-FR-34, §17.3 cleanup drills).
+func startReaper(ctx context.Context, p *boot.Plane, log *slog.Logger) {
+	if p.Docker == nil {
+		return
+	}
+	go lab.RunReaper(ctx, p.Docker, p.Store, time.Minute, log)
 }
 
 // ---------- remote mode ----------

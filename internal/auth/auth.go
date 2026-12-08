@@ -164,6 +164,7 @@ func (s *Service) CreatePrincipal(ctx context.Context, p Principal, ttl time.Dur
 	}
 	rec.Hash = hashToken(tok)
 	rec.Status = "active"
+	rec.Parent = p.Project // service principals are listed per project
 	if err := s.Store.Put(ctx, rec); err != nil {
 		return "", nil, err
 	}
@@ -201,6 +202,82 @@ func (s *Service) Authenticate(ctx context.Context, bearer string) (*Principal, 
 		return &Principal{ID: "oidc:" + sub, Kind: "user", Subject: "oidc:" + sub, Name: name}, nil
 	}
 	return nil, domain.E(domain.CodeUnauthenticated, "invalid token")
+}
+
+// storedPrefix marks principals that have a store record (issued API tokens). Others (OIDC
+// subjects, the local OS user, webhook integrations) are resolved per request.
+const storedPrefix = "prn_"
+
+// current re-checks a principal that was resolved earlier (open SSE stream, MCP session, long
+// download): its token must not have expired and, for issued tokens, the stored record must
+// still exist and be active. Revocation therefore applies on the next authorization.
+func (s *Service) current(ctx context.Context, p *Principal) error {
+	now := domain.Now()
+	if p.Revoked {
+		return domain.E(domain.CodeUnauthenticated, "token revoked")
+	}
+	if p.ExpiresAt != nil && now.After(*p.ExpiresAt) {
+		return domain.E(domain.CodeUnauthenticated, "token expired")
+	}
+	if !strings.HasPrefix(p.ID, storedPrefix) {
+		return nil
+	}
+	rec, err := s.Store.Get(ctx, storage.KindPrincipal, storage.GlobalProject, p.ID)
+	if storage.IsNotFound(err) {
+		return domain.E(domain.CodeUnauthenticated, "token revoked")
+	}
+	if err != nil {
+		return err
+	}
+	var cur Principal
+	if err := rec.Decode(&cur); err != nil {
+		return err
+	}
+	if cur.Revoked || rec.Status != "active" {
+		return domain.E(domain.CodeUnauthenticated, "token revoked")
+	}
+	if cur.ExpiresAt != nil && now.After(*cur.ExpiresAt) {
+		return domain.E(domain.CodeUnauthenticated, "token expired")
+	}
+	return nil
+}
+
+// GetPrincipal returns a stored principal by id (no token material is stored or returned).
+func (s *Service) GetPrincipal(ctx context.Context, id string) (*Principal, error) {
+	rec, err := s.Store.Get(ctx, storage.KindPrincipal, storage.GlobalProject, id)
+	if err != nil {
+		return nil, err
+	}
+	var p Principal
+	if err := rec.Decode(&p); err != nil {
+		return nil, err
+	}
+	p.Revoked = p.Revoked || rec.Status != "active"
+	return &p, nil
+}
+
+// ServicePrincipals lists the service principals bound to a project, oldest first.
+func (s *Service) ServicePrincipals(ctx context.Context, project string) ([]Principal, error) {
+	out := []Principal{}
+	cursor := ""
+	for {
+		recs, next, err := s.Store.List(ctx, storage.KindPrincipal, storage.GlobalProject, storage.ListQuery{Cursor: cursor, Limit: 500})
+		if err != nil {
+			return nil, err
+		}
+		for _, r := range recs {
+			var p Principal
+			if r.Decode(&p) != nil || p.Kind != "service" || p.Project != project {
+				continue
+			}
+			p.Revoked = p.Revoked || r.Status != "active"
+			out = append(out, p)
+		}
+		if next == "" {
+			return out, nil
+		}
+		cursor = next
+	}
 }
 
 // Revoke disables a principal immediately (applies to downloads/SSE on the next check).
@@ -260,11 +337,15 @@ func (s *Service) RemoveMember(ctx context.Context, project, subject string) err
 	return s.Store.Delete(ctx, storage.KindMembership, project, memberID(project, subject))
 }
 
-// RoleOf returns the member role or NOT_FOUND.
+// RoleOf returns the member role, NOT_FOUND for a non-member, or the store error (callers must not
+// read a transient store failure as "not a member" where that would fail open).
 func (s *Service) RoleOf(ctx context.Context, project, subject string) (Role, error) {
 	rec, err := s.Store.Get(ctx, storage.KindMembership, project, memberID(project, subject))
-	if err != nil {
+	if storage.IsNotFound(err) {
 		return "", domain.ErrNotFound
+	}
+	if err != nil {
+		return "", err
 	}
 	return Role(rec.Status), nil
 }
@@ -274,8 +355,8 @@ func (s *Service) Authorize(ctx context.Context, p *Principal, project string, a
 	if p == nil {
 		return domain.E(domain.CodeUnauthenticated, "unauthenticated")
 	}
-	if p.Revoked {
-		return domain.E(domain.CodeUnauthenticated, "revoked")
+	if err := s.current(ctx, p); err != nil {
+		return err
 	}
 	if p.Kind == "service" {
 		if p.Project != project {

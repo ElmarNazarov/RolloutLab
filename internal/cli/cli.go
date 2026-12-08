@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -29,6 +30,7 @@ import (
 	"github.com/rolloutlab/rolloutlab/internal/domain"
 	"github.com/rolloutlab/rolloutlab/internal/integrations"
 	"github.com/rolloutlab/rolloutlab/internal/inventory"
+	"github.com/rolloutlab/rolloutlab/internal/lab"
 	"github.com/rolloutlab/rolloutlab/internal/plugins"
 	"github.com/rolloutlab/rolloutlab/internal/policy"
 	"github.com/rolloutlab/rolloutlab/internal/releases"
@@ -128,7 +130,7 @@ func NewRoot(out io.Writer) *cobra.Command {
 	pf.StringVarP(&g.output, "output", "o", "text", "output format: text|json")
 	pf.StringVar(&g.dataDir, "data-dir", "", "local data directory (default $ROLLOUTLAB_HOME or ~/.rolloutlab)")
 	pf.StringVarP(&g.project, "project", "p", "", "project id (defaults to the registry's project or a unique match)")
-	pf.StringVar(&g.server, "server", os.Getenv("ROLLOUTLAB_SERVER"), "API server URL for remote mode (status, gate, matrix, cancel, export)")
+	pf.StringVar(&g.server, "server", os.Getenv("ROLLOUTLAB_SERVER"), "API server URL for remote mode; only status, matrix, gate, recover-check, report, cancel, export and token use it (other commands always use the local data dir)")
 	pf.StringVar(&g.token, "token", "", "API token for remote mode (default $ROLLOUTLAB_TOKEN)")
 	pf.BoolVar(&g.noLab, "no-lab", false, "never use a container runtime (model-only)")
 	root.AddCommand(initCmd(g), doctorCmd(g), releaseCmd(g), planCmd(g), rehearseCmd(g), approveCmd(g), statusCmd(g), matrixCmd(g),
@@ -189,6 +191,7 @@ type check struct {
 
 func doctorCmd(g *globals) *cobra.Command {
 	var dir string
+	var requireLab bool
 	c := &cobra.Command{
 		Use:   "doctor",
 		Short: "Check planner, container runtime, data dir, pinned digests and permissions",
@@ -201,6 +204,12 @@ func doctorCmd(g *globals) *cobra.Command {
 			}
 			defer p.Close()
 			checks = append(checks, check{"data-dir", true, p.Cfg.DataDir, true})
+			// RL-NFR-20, RL-T-30: team installs must run on PostgreSQL; the compose smoke asserts this.
+			store := "file (state.json)"
+			if p.Cfg.DatabaseURL != "" {
+				store = "postgres"
+			}
+			checks = append(checks, check{"metadata-store", true, store, false})
 			if p.Engine.Planner.Binary == "" {
 				checks = append(checks, check{"planner", false, "rolloutlab-planner not found (ROLLOUTLAB_PLANNER)", true})
 			} else {
@@ -208,7 +217,7 @@ func doctorCmd(g *globals) *cobra.Command {
 				checks = append(checks, check{"planner", err == nil, strings.TrimSpace(v + errText(err)), true})
 			}
 			ok, detail := p.LabStatus()
-			checks = append(checks, check{"lab-runtime", ok, detail, false})
+			checks = append(checks, check{"lab-runtime", ok, detail, requireLab})
 			if dir != "" {
 				reg, err := releases.LoadDir(dir)
 				if err != nil {
@@ -256,6 +265,7 @@ func doctorCmd(g *globals) *cobra.Command {
 		},
 	}
 	c.Flags().StringVar(&dir, "dir", "", "registry directory to check pins for")
+	c.Flags().BoolVar(&requireLab, "require-lab", false, "fail (exit 5) when no isolated lab runtime is reachable (use for lab installs)")
 	return c
 }
 
@@ -441,26 +451,24 @@ func (g *globals) startLocal(cmd *cobra.Command, o *runOpts, mode string) error 
 	if !g.json() {
 		fmt.Fprintf(os.Stderr, "campaign %s queued; running locally (Ctrl-C cancels)\n", c.ID)
 	}
+	// Personal mode has no separate worker: the reaper runs next to the in-process engine so labs
+	// of finished, cancelled or abandoned campaigns never outlive this process (RL-NFR-10, RL-FR-34).
+	reapCtx, stopReaper := context.WithCancel(ctx)
+	defer stopReaper()
+	startLocalReaper(reapCtx, p)
 	rctx, cancel := context.WithTimeout(ctx, o.timeout)
 	defer cancel()
-	stopWatch := watchEvents(rctx, p, project, c.ID, g.json())
-	c, err = p.Engine.RunToCompletion(rctx, project, c.ID)
+	id := c.ID
+	stopWatch := watchEvents(rctx, p, project, id, g.json())
+	c, err = p.Engine.RunToCompletion(rctx, project, id)
 	stopWatch()
 	if err != nil {
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-			_, _ = p.Engine.Cancel(context.WithoutCancel(ctx), project, c0(c, o), "local-cli")
-			return &ExitError{ExitCancelled, fmt.Errorf("cancelled; lab resources are reaped by the worker")}
+			return cancelLocal(ctx, p, project, id)
 		}
 		return err
 	}
 	return g.report(ctx, p, c)
-}
-
-func c0(c *campaign.Campaign, _ *runOpts) string {
-	if c == nil {
-		return ""
-	}
-	return c.ID
 }
 
 func watchEvents(ctx context.Context, p *boot.Plane, project, id string, quiet bool) func() {
@@ -506,6 +514,13 @@ func (g *globals) report(ctx context.Context, p *boot.Plane, c *campaign.Campaig
 			return &ExitError{ExitCancelled, fmt.Errorf("campaign cancelled")}
 		}
 		return exitf(ExitInfra, "campaign %s ended %s without a result", c.ID, c.State)
+	}
+	res.State, res.Verdict = c.State, c.Verdict
+	// A stored passing gate counts only for a COMPLETED TESTED_PASS campaign (RL-FR-22, RL-FR-28);
+	// a blocking or advisory decision keeps its recorded exit code.
+	if passed, code := policy.CampaignGate(c.State, c.Verdict, &res.Gate); res.Gate.Passed && !passed {
+		res.Gate = policy.GateDecision{Passed: false, ExitCode: code, Mode: res.Gate.Mode, Outcome: "CAMPAIGN_NOT_PASSED",
+			Reason: fmt.Sprintf("the stored gate passed but the campaign is %s with verdict %s", c.State, c.Verdict)}
 	}
 	g.emit(res, func(w io.Writer) { printCampaign(w, c); printMatrix(w, res) })
 	return gateExit(res.Gate)
@@ -653,6 +668,33 @@ func (g *globals) result(cmd *cobra.Command, id string) (*campaign.Result, func(
 	}
 	r, err := p.App.Result(ctx, project, id)
 	return r, func() { p.Close() }, err
+}
+
+// gateResult loads a campaign result for the gate. In local mode it also reports whether the
+// forward-only exception holds (policy allowForwardOnly AND a recorded approval bound to the release
+// spec digest), read from the local store. Remote results never carry that proof, so in --server mode
+// forwardOK is always false and the builtin rollback floor applies (fail closed).
+func (g *globals) gateResult(cmd *cobra.Command, id string) (res *campaign.Result, forwardOK bool, done func(), err error) {
+	if g.server != "" {
+		res, done, err = g.result(cmd, id)
+		return res, false, done, err
+	}
+	p, ctx, err := g.open(cmd.Context())
+	if p == nil {
+		return nil, false, func() {}, &ExitError{ExitInfra, err}
+	}
+	done = func() { p.Close() }
+	project, c, err := g.campaign(ctx, p, id)
+	if err != nil {
+		return nil, false, done, err
+	}
+	if res, err = p.App.Result(ctx, project, id); err != nil {
+		return nil, false, done, err
+	}
+	if _, in, perr := p.Engine.CampaignGateInput(ctx, c, res); perr == nil {
+		forwardOK = in.ForwardOnlyOK
+	}
+	return res, forwardOK, done, nil
 }
 
 func matrixCmd(g *globals) *cobra.Command {
@@ -947,19 +989,122 @@ func replayCmd(g *globals) *cobra.Command {
 	return c
 }
 
+// gateEvidence is what the CLI gate decides on. Stored is the gate the engine computed when the
+// campaign finished, with the campaign's own (project) policy; when it is nil or incomplete the
+// gate fails closed with NO_GATE_DECISION (never a fallback to builtin rules).
+type gateEvidence struct {
+	SignatureValid bool
+	ScopeProblem   string // non-empty: the evidence is not bound to the release under review
+	Verdict        domain.Verdict
+	Recovery       []domain.RecoveryVerdict
+	Stored         *policy.GateDecision
+	// ForwardOnlyOK is true only when the campaign's policy sets recovery.allowForwardOnly AND a human
+	// approval of forward-only risk is recorded for exactly this release spec digest. It is read from
+	// the local store (campaign.Engine.CampaignGateInput), never from a flag, a bundle or a server reply.
+	ForwardOnlyOK bool
+}
+
+// outcomeExit maps a gate outcome to its documented exit code (used when a stored decision was
+// recorded in advisory mode, whose exit code is always 0).
+func outcomeExit(outcome string) int {
+	switch outcome {
+	case "INVALID_EVIDENCE", "INVALID_POLICY":
+		return ExitPolicy
+	case string(domain.VerdictModelUnsafe), string(domain.VerdictObservedUnsafe), "RECOVERY_UNSAFE":
+		return ExitUnsafe
+	case string(domain.VerdictInfraError):
+		return ExitInfra
+	default:
+		return ExitInconclusive
+	}
+}
+
+// decideGate is the CLI gate (RL-FR-28). It is never weaker than the stored gate computed with the
+// campaign's policy, and it applies the builtin policy as a floor that no registry policy and no CLI
+// input can relax: the verdict must be TESTED_PASS, an UNSAFE or UNKNOWN recovery experiment never
+// passes, and a passing rollback experiment is required (builtin recovery.requireRollbackTested). The
+// registry policy is author input, so a policy with requireRollbackTested:false does not waive that
+// floor. Only a recorded, digest-bound forward-only approval under a policy that sets allowForwardOnly
+// (ev.ForwardOnlyOK) waives the rollback requirement (RL-FR-22, §8.4); it never waives UNSAFE/UNKNOWN.
+func decideGate(mode string, ev gateEvidence) policy.GateDecision {
+	pol := policy.Builtin()
+	if mode != "strict" && mode != "advisory" {
+		return policy.GateDecision{Mode: mode, ExitCode: ExitPolicy, Outcome: "INVALID_POLICY", Reason: "gate --policy must be strict or advisory"}
+	}
+	pol.Gate.Mode = mode
+	fail := func(code int, outcome, reason string) policy.GateDecision {
+		d := policy.GateDecision{Mode: mode, ExitCode: code, Outcome: outcome, Reason: reason}
+		if mode == "advisory" {
+			d.ExitCode, d.Outcome = ExitOK, "ADVISORY_"+outcome
+		}
+		return d
+	}
+	if !ev.SignatureValid {
+		return fail(ExitPolicy, "INVALID_EVIDENCE", "bundle signature is invalid, untrusted or the evidence is unreadable")
+	}
+	if ev.ScopeProblem != "" {
+		return fail(ExitPolicy, "INVALID_EVIDENCE", ev.ScopeProblem)
+	}
+	in := policy.GateInput{Verdict: ev.Verdict, Recovery: ev.Recovery, ForwardOnlyOK: ev.ForwardOnlyOK, SignatureValid: true, ScopeMatches: true}
+	stored := policy.GateDecision{} // no recorded gate: fails closed below (NO_GATE_DECISION), never builtin rules
+	if ev.Stored != nil {
+		stored = *ev.Stored
+	}
+	// Floor: the builtin recovery rules (rollback tested; UNSAFE and UNKNOWN block). The forward-only
+	// waiver applies only with a recorded approval; stricter campaign rules (e.g. restore) come from
+	// the stored decision.
+	floor := pol
+	floor.Recovery.AllowForwardOnly = ev.ForwardOnlyOK
+	t := true
+	floor.Gate.UnknownIsFailure = &t
+	d := floor.Decide(in)
+	if !d.Passed {
+		return d
+	}
+	st := stored.FailClosed() // an incomplete stored decision blocks (NO_GATE_DECISION)
+	if st.Mode != "strict" && st.Mode != "advisory" {
+		return fail(ExitInconclusive, "NO_GATE_DECISION", fmt.Sprintf("the recorded gate decision has an unknown mode %q", st.Mode))
+	}
+	// policy.Decide reports Passed=true only when every check of the campaign policy passed, also in
+	// advisory mode (advisory failures are ADVISORY_* with Passed=false), so a consistent stored pass
+	// in either mode is a pass of the campaign policy.
+	if st.Passed && st.ExitCode == ExitOK && st.Outcome == "TESTED_PASS" {
+		return d
+	}
+	outcome := strings.TrimPrefix(st.Outcome, "ADVISORY_")
+	if outcome == "TESTED_PASS" {
+		return fail(ExitInconclusive, "NO_GATE_DECISION", "the recorded gate decision is inconsistent (TESTED_PASS without passed=true and exit 0)")
+	}
+	code := st.ExitCode
+	if code == ExitOK {
+		code = outcomeExit(outcome)
+	}
+	reason := st.Reason
+	if reason == "" {
+		reason = "blocked by the campaign policy"
+	}
+	return fail(code, outcome, "campaign policy: "+reason)
+}
+
 func gateCmd(g *globals) *cobra.Command {
 	var mode, bundlePath, expectDigest string
 	var forwardOnly bool
 	c := &cobra.Command{
 		Use:   "gate [campaign]",
 		Short: "Deterministic CI gate: exit 0 only for a tested pass that satisfies the policy",
-		Long: "Decides from a campaign result or a signed bundle. UNKNOWN, INCONCLUSIVE, MODEL_ONLY and NO_TESTED_PLAN never pass.\n" +
+		Long: "Decides from a campaign result or a signed bundle, using the gate the engine recorded with the campaign's policy.\n" +
+			"UNKNOWN, INCONCLUSIVE, MODEL_ONLY, NO_TESTED_PLAN and UNSAFE/UNKNOWN recovery never pass. Forward-only risk is\n" +
+			"accepted only when approved inside RolloutLab under policy, never by a CLI flag; the builtin rollback-tested\n" +
+			"floor applies whatever the registry policy says, and only a recorded forward-only approval in the local data\n" +
+			"dir waives it (never in --bundle or --server mode).\n" +
+			"--bundle requires --expect-spec-digest (and checks --project when given).\n" +
 			"Exit codes: 0 pass, 2 invalid evidence/policy, 3 unsafe, 4 inconclusive/untested, 5 infrastructure error.",
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			pol := policy.Builtin()
-			pol.Gate.Mode = mode
-			in := policy.GateInput{SignatureValid: true, ScopeMatches: true, ForwardOnlyOK: forwardOnly}
+			if forwardOnly {
+				return exitf(ExitPolicy, "--forward-only-approved was removed: forward-only risk must be approved in RolloutLab under policy (allowForwardOnly), not by a CLI flag")
+			}
+			ev := gateEvidence{SignatureValid: true}
 			var subject string
 			if bundlePath != "" {
 				b, err := readBundle(bundlePath)
@@ -967,54 +1112,80 @@ func gateCmd(g *globals) *cobra.Command {
 					return err
 				}
 				rep := bundle.Inspect(b, g.trusted(cmd.Context()), domain.Now())
-				in.SignatureValid = rep.Valid && rep.Trusted
-				if rep.Manifest == nil {
-					in.SignatureValid = false
-				} else {
-					in.Verdict = domain.Verdict(rep.Manifest.Verdict)
-					in.ScopeMatches = expectDigest == "" || expectDigest == rep.Manifest.ReleaseSpecDigest
-					for _, r := range rep.Manifest.Recovery {
-						in.Recovery = append(in.Recovery, domain.RecoveryVerdict(r.Verdict))
+				ev.SignatureValid = rep.Valid && rep.Trusted && rep.Manifest != nil
+				if rep.Manifest != nil {
+					m := rep.Manifest
+					ev.Verdict = domain.Verdict(m.Verdict)
+					for _, r := range m.Recovery {
+						ev.Recovery = append(ev.Recovery, domain.RecoveryVerdict(r.Verdict))
 					}
-					subject = rep.Manifest.BundleID
+					switch {
+					case expectDigest == "":
+						ev.ScopeProblem = "--expect-spec-digest is required with --bundle: a bundle must be bound to the release under review"
+					case expectDigest != m.ReleaseSpecDigest:
+						ev.ScopeProblem = "bundle release spec digest does not match the release under review"
+					case g.project != "" && g.project != m.Project:
+						ev.ScopeProblem = fmt.Sprintf("bundle project %q does not match --project %q", m.Project, g.project)
+					}
+					// result.json is covered by the signed manifest's file digests. A bundle without it
+					// carries no recorded gate and fails closed (NO_GATE_DECISION).
+					ev.Stored = &policy.GateDecision{}
+					if rb, ok := rep.Files["result.json"]; ok {
+						var res struct {
+							Verdict domain.Verdict       `json:"verdict"`
+							Gate    *policy.GateDecision `json:"gate"`
+						}
+						if err := json.Unmarshal(rb, &res); err != nil || res.Gate == nil || res.Verdict != ev.Verdict {
+							ev.Stored = &policy.GateDecision{} // unreadable or inconsistent: never a pass
+						} else {
+							ev.Stored = res.Gate
+						}
+					}
+					subject = m.BundleID
 				}
 			} else {
 				if len(args) != 1 {
 					return exitf(ExitPolicy, "give a campaign id or --bundle")
 				}
-				res, done, err := g.result(cmd, args[0])
+				res, forwardOK, done, err := g.gateResult(cmd, args[0])
 				defer done()
 				if err != nil {
 					return err
 				}
-				in.Verdict = res.Verdict
-				in.ScopeMatches = expectDigest == "" || expectDigest == res.Digests["releaseSpec"]
+				ev.ForwardOnlyOK = forwardOK
+				ev.Verdict = res.Verdict
+				if expectDigest != "" && expectDigest != res.Digests["releaseSpec"] {
+					ev.ScopeProblem = "campaign release spec digest does not match the release under review"
+				}
 				if res.SelectedCandidate != nil {
 					for _, cr := range res.Candidates {
 						if cr.ID == *res.SelectedCandidate {
 							for _, rv := range cr.Recovery {
-								in.Recovery = append(in.Recovery, rv.Verdict)
+								ev.Recovery = append(ev.Recovery, rv.Verdict)
 							}
 						}
 					}
 				}
+				st := res.Gate
+				ev.Stored = &st
 				subject = res.CampaignID
 			}
-			d := pol.Decide(in)
-			g.emit(map[string]any{"subject": subject, "verdict": in.Verdict, "decision": d}, func(w io.Writer) {
+			d := decideGate(mode, ev)
+			g.emit(map[string]any{"subject": subject, "verdict": ev.Verdict, "decision": d}, func(w io.Writer) {
 				state := "BLOCK"
 				if d.Passed {
 					state = "PASS"
 				}
-				fmt.Fprintf(w, "gate %s (%s): %s — verdict %s, outcome %s\n%s\n", state, d.Mode, subject, in.Verdict, d.Outcome, d.Reason)
+				fmt.Fprintf(w, "gate %s (%s): %s — verdict %s, outcome %s\n%s\n", state, d.Mode, subject, ev.Verdict, d.Outcome, d.Reason)
 			})
 			return gateExit(d)
 		},
 	}
 	c.Flags().StringVar(&mode, "policy", "strict", "strict|advisory (advisory never blocks and never reports pass)")
-	c.Flags().StringVar(&bundlePath, "bundle", "", "decide from a signed bundle instead of a campaign")
+	c.Flags().StringVar(&bundlePath, "bundle", "", "decide from a signed bundle instead of a campaign (requires --expect-spec-digest)")
 	c.Flags().StringVar(&expectDigest, "expect-spec-digest", "", "require evidence for exactly this release spec digest")
-	c.Flags().BoolVar(&forwardOnly, "forward-only-approved", false, "an approved forward-only risk exception exists")
+	c.Flags().BoolVar(&forwardOnly, "forward-only-approved", false, "removed: forward-only must be approved in RolloutLab under policy")
+	_ = c.Flags().MarkHidden("forward-only-approved")
 	return c
 }
 
@@ -1022,36 +1193,117 @@ func tokenCmd(g *globals) *cobra.Command {
 	var name string
 	var scopes []string
 	var ttl time.Duration
+	const usage = "usage: rolloutlab token create|list|revoke --project p [principal-id]"
 	c := &cobra.Command{
-		Use:   "token create",
-		Short: "Create a project-bound service token for CI (local data dir; shown once)",
-		Args:  cobra.ExactArgs(1),
+		Use:   "token create|list|revoke [principal-id]",
+		Short: "Create (shown once), list or revoke project-bound service tokens for CI (local data dir, or the server with --server)",
+		Args:  cobra.RangeArgs(1, 2),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if args[0] != "create" {
-				return exitf(ExitPolicy, "usage: rolloutlab token create --project p --name ci")
+			sub := args[0]
+			switch {
+			case sub == "create" || sub == "list":
+				if len(args) != 1 {
+					return exitf(ExitPolicy, "%s", usage)
+				}
+			case sub == "revoke":
+				if len(args) != 2 || strings.TrimSpace(args[1]) == "" {
+					return exitf(ExitPolicy, "usage: rolloutlab token revoke --project p <principal-id>")
+				}
+			default:
+				return exitf(ExitPolicy, "%s", usage)
 			}
 			if g.project == "" {
 				return exitf(ExitPolicy, "--project is required")
+			}
+			if g.server != "" {
+				// Remote mode (RL-FR-28): tokens live in the server's store and are managed by a
+				// project admin through /v1/projects/{p}/tokens.
+				rc := g.remote(cmd.Context())
+				switch sub {
+				case "create":
+					var out map[string]any
+					body := map[string]any{"name": name, "scopes": scopes, "ttlSeconds": int(ttl.Seconds())}
+					if err := rc.post("/tokens", body, &out); err != nil {
+						return err
+					}
+					g.emit(out, func(w io.Writer) {
+						fmt.Fprintf(w, "%v\n(store it in your CI secret manager; it is not shown again)\n", out["token"])
+					})
+				case "list":
+					var out struct {
+						Items []auth.Principal `json:"items"`
+					}
+					if err := rc.get("/tokens", &out); err != nil {
+						return err
+					}
+					g.emitTokens(out.Items)
+				case "revoke":
+					if _, err := rc.raw("DELETE", "/tokens/"+url.PathEscape(args[1]), nil); err != nil {
+						return err
+					}
+					g.emitRevoked(args[1])
+				}
+				return nil
 			}
 			p, ctx, err := g.open(cmd.Context())
 			if p == nil {
 				return &ExitError{ExitInfra, err}
 			}
 			defer p.Close()
-			tok, sp, err := p.App.CreateServiceToken(ctx, g.project, name, scopes, ttl)
-			if err != nil {
-				return err
+			switch sub {
+			case "create":
+				tok, sp, err := p.App.CreateServiceToken(ctx, g.project, name, scopes, ttl)
+				if err != nil {
+					return err
+				}
+				g.emit(map[string]any{"token": tok, "principal": sp}, func(w io.Writer) {
+					fmt.Fprintf(w, "%s\n(store it in your CI secret manager; it is not shown again)\n", tok)
+				})
+			case "list":
+				items, err := p.App.ListServiceTokens(ctx, g.project)
+				if err != nil {
+					return err
+				}
+				g.emitTokens(items)
+			case "revoke":
+				if err := p.App.RevokeServiceToken(ctx, g.project, args[1]); err != nil {
+					return err
+				}
+				g.emitRevoked(args[1])
 			}
-			g.emit(map[string]any{"token": tok, "principal": sp}, func(w io.Writer) {
-				fmt.Fprintf(w, "%s\n(store it in your CI secret manager; it is not shown again)\n", tok)
-			})
 			return nil
 		},
 	}
-	c.Flags().StringVar(&name, "name", "ci", "token name")
-	c.Flags().StringSliceVar(&scopes, "scope", []string{"read", "start"}, "scopes: read,start,webhook")
-	c.Flags().DurationVar(&ttl, "ttl", 30*24*time.Hour, "lifetime")
+	c.Flags().StringVar(&name, "name", "ci", "token name (create)")
+	c.Flags().StringSliceVar(&scopes, "scope", []string{"read", "start"}, "scopes: read,start,webhook (create)")
+	c.Flags().DurationVar(&ttl, "ttl", 30*24*time.Hour, "lifetime (create)")
 	return c
+}
+
+// emitTokens prints service principals. auth.Principal carries no token material, so the list
+// never shows a secret (RL-FR-01).
+func (g *globals) emitTokens(items []auth.Principal) {
+	if items == nil {
+		items = []auth.Principal{}
+	}
+	g.emit(items, func(w io.Writer) {
+		tw := tabwriter.NewWriter(w, 0, 2, 2, ' ', 0)
+		fmt.Fprintln(tw, "ID\tNAME\tSCOPES\tREVOKED\tEXPIRES")
+		for _, sp := range items {
+			exp := "-"
+			if sp.ExpiresAt != nil {
+				exp = sp.ExpiresAt.UTC().Format(time.RFC3339)
+			}
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%v\t%s\n", sp.ID, sp.Name, strings.Join(sp.Scopes, ","), sp.Revoked, exp)
+		}
+		_ = tw.Flush()
+	})
+}
+
+func (g *globals) emitRevoked(id string) {
+	g.emit(map[string]any{"principal": id, "revoked": true}, func(w io.Writer) {
+		fmt.Fprintf(w, "service token %s revoked\n", id)
+	})
 }
 
 // pluginCmd manages administrator-installed extensions (RL-FR-33). There is no remote install,
@@ -1214,4 +1466,52 @@ func reportCmd(g *globals) *cobra.Command {
 			return nil
 		},
 	}
+}
+
+// localReapTimeout bounds the reap pass a cancelled local campaign runs before the CLI exits.
+const localReapTimeout = 2 * time.Minute
+
+// startLocalReaper and reapLocalOnce are the lab-reaper hooks of a local (personal mode) campaign.
+// They are variables so unit tests, which have no container runtime, can observe them.
+var (
+	startLocalReaper = func(ctx context.Context, p *boot.Plane) { startReaper(ctx, p, logger()) }
+	reapLocalOnce    = reapLabsOnce
+)
+
+// reapLabsOnce runs one reaper pass with the campaign store as ownership oracle (RL-NFR-10). The
+// store snapshot is taken after the runtime listed its lab objects, as lab.Reaper requires.
+func reapLabsOnce(ctx context.Context, p *boot.Plane) error {
+	if p == nil || p.Docker == nil {
+		return nil
+	}
+	log := logger()
+	var owner func(string) lab.Ownership
+	_, err := p.Docker.ReapOwned(ctx, domain.Now(), func(id string) lab.Ownership {
+		if owner == nil {
+			o, err := lab.StoreOwnership(ctx, p.Store, domain.Now())
+			if err != nil {
+				log.Warn("reaper: campaign store unavailable; reaping expired leases only", "err", err)
+				o = func(string) lab.Ownership { return lab.OwnerUnknown }
+			}
+			owner = o
+		}
+		return owner(id)
+	})
+	return err
+}
+
+// cancelLocal cancels a local campaign after Ctrl-C or the --timeout and, because personal mode
+// has no separate worker, runs one bounded reap pass for its lab before the CLI exits
+// (RL-NFR-10, RL-FR-34).
+func cancelLocal(ctx context.Context, p *boot.Plane, project, id string) error {
+	bg := context.WithoutCancel(ctx)
+	if id != "" {
+		_, _ = p.Engine.Cancel(bg, project, id, "local-cli")
+	}
+	fctx, fcancel := context.WithTimeout(bg, localReapTimeout)
+	defer fcancel()
+	if err := reapLocalOnce(fctx, p); err != nil {
+		return &ExitError{ExitCancelled, fmt.Errorf("cancelled; removing this campaign's lab resources failed (%v); a later rolloutlab run, worker or serve process reaps it", err)}
+	}
+	return &ExitError{ExitCancelled, fmt.Errorf("cancelled; lab resources of this campaign were removed")}
 }

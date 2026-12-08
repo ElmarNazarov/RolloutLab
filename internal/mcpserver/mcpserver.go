@@ -7,6 +7,7 @@ package mcpserver
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"regexp"
@@ -20,6 +21,7 @@ import (
 	"github.com/rolloutlab/rolloutlab/internal/campaign"
 	"github.com/rolloutlab/rolloutlab/internal/compiler"
 	"github.com/rolloutlab/rolloutlab/internal/domain"
+	"github.com/rolloutlab/rolloutlab/internal/policy"
 	"github.com/rolloutlab/rolloutlab/internal/rehearsal"
 	"github.com/rolloutlab/rolloutlab/internal/releases"
 )
@@ -85,28 +87,52 @@ type ReplayIn struct {
 }
 
 type RunStatus struct {
-	ProjectID         string                  `json:"project_id"`
-	RunID             string                  `json:"run_id"`
-	State             string                  `json:"state"`
-	Verdict           string                  `json:"verdict"`
-	Mode              string                  `json:"mode"`
-	SelectedCandidate string                  `json:"selected_candidate,omitempty"`
-	GateOutcome       string                  `json:"gate_outcome,omitempty"`
-	GateExitCode      int                     `json:"gate_exit_code"`
-	PendingApprovals  []releases.Approvable   `json:"pending_approvals,omitempty"`
-	WaitingFor        []releases.MissingInput `json:"waiting_for,omitempty"`
-	BundleID          string                  `json:"bundle_id,omitempty"`
-	SummaryURI        string                  `json:"summary_uri"`
-	Note              string                  `json:"note"`
+	ProjectID         string `json:"project_id"`
+	RunID             string `json:"run_id"`
+	State             string `json:"state"`
+	Verdict           string `json:"verdict"`
+	Mode              string `json:"mode"`
+	SelectedCandidate string `json:"selected_candidate,omitempty"`
+	GateOutcome       string `json:"gate_outcome,omitempty"`
+	// GateMode is the mode the gate was recorded in (strict or advisory); empty without a decision.
+	GateMode string `json:"gate_mode,omitempty"`
+	// GatePassed is true only for a complete recorded gate decision that passed (passed=true, exit 0).
+	// It is the field to read for "did the run pass"; an advisory failure is never a pass.
+	GatePassed bool `json:"gate_passed"`
+	// GateExitCode is the documented strict CI exit code, the one `rolloutlab gate --policy strict`
+	// returns: 0 only when gate_passed is true. A failure recorded in advisory mode (stored exit 0,
+	// outcome ADVISORY_*) is mapped from its outcome: 2 invalid evidence/policy, 3 unsafe, 5
+	// infrastructure, 4 otherwise. Without a complete gate decision (running, failed, policy denied,
+	// cancelled) it is derived from state/verdict and is never 0.
+	GateExitCode     int                     `json:"gate_exit_code"`
+	GateDecided      bool                    `json:"gate_decided"`
+	PendingApprovals []releases.Approvable   `json:"pending_approvals,omitempty"`
+	WaitingFor       []releases.MissingInput `json:"waiting_for,omitempty"`
+	BundleID         string                  `json:"bundle_id,omitempty"`
+	SummaryURI       string                  `json:"summary_uri"`
+	Note             string                  `json:"note"`
 }
 
 func status(c *campaign.Campaign) RunStatus {
 	s := RunStatus{ProjectID: c.Project, RunID: c.ID, State: string(c.State), Verdict: string(c.Verdict), Mode: c.Mode,
 		PendingApprovals: c.PendingApproval, WaitingFor: c.WaitingFor, BundleID: c.BundleID,
 		SummaryURI: fmt.Sprintf("rolloutlab://project/%s/run/%s/summary", c.Project, c.ID)}
+	var stored *policy.GateDecision
 	if c.Summary != nil {
-		s.SelectedCandidate, s.GateOutcome, s.GateExitCode = c.Summary.SelectedCandidate, c.Summary.Gate.Outcome, c.Summary.Gate.ExitCode
+		s.SelectedCandidate = c.Summary.SelectedCandidate
+		if g := c.Summary.Gate; g.Mode != "" && g.Outcome != "" {
+			s.GateOutcome, s.GateMode, s.GateDecided = g.Outcome, g.Mode, true
+			stored = &g
+		} else {
+			// Incomplete gate: report the fail-closed outcome but keep the state-derived code
+			// (2 policy denied, 5 infrastructure, 4 otherwise); it is never 0.
+			s.GateOutcome = g.FailClosed().Outcome
+		}
 	}
+	// Shared strict reading (RL-FR-22, RL-FR-26, RL-FR-28, RL-FR-29): a stored passing gate counts only
+	// for a COMPLETED campaign with verdict TESTED_PASS, so a run read during PACKAGING or left over
+	// from an interrupted attempt never reports gate_passed=true or exit 0.
+	s.GatePassed, s.GateExitCode = policy.CampaignGate(c.State, c.Verdict, stored)
 	switch {
 	case len(c.PendingApproval) > 0:
 		s.Note = "waiting for an authenticated human reviewer to approve the listed digests in the RolloutLab UI, API or CLI; agents cannot approve"
@@ -193,7 +219,9 @@ type ExportOut struct {
 	KeyID       string `json:"key_id"`
 	DownloadAPI string `json:"download_api"`
 	Verified    bool   `json:"verified"`
-	Note        string `json:"note"`
+	// Revoked, when set, is why the bundle no longer represents the run; it is not served (RL-FR-26).
+	Revoked string `json:"revoked,omitempty"`
+	Note    string `json:"note"`
 }
 
 // New builds a server whose tools act as principal p.
@@ -339,7 +367,7 @@ func New(a *app.App, p *auth.Principal, version string) *mcp.Server {
 		})
 
 	mcp.AddTool(s, &mcp.Tool{Name: "export_verified_plan", Annotations: readOnly,
-		Description: "Read-only. Signed bundle metadata of a finished run; download it through the authenticated API. Says whether it is a tested pass."},
+		Description: "Read-only. Signed bundle metadata of a finished run; download it through the authenticated API. Says whether it is a tested pass, and whether the bundle was revoked (revoked bundles are never verified or served)."},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in ProjectRun) (*mcp.CallToolResult, ExportOut, error) {
 			if err := ids(in.ProjectID, in.RunID); err != nil {
 				return nil, ExportOut{}, err
@@ -353,11 +381,17 @@ func New(a *app.App, p *auth.Principal, version string) *mcp.Server {
 				return nil, ExportOut{}, domain.E(domain.CodeConflict, "run %s has no bundle (state %s)", c.ID, c.State)
 			}
 			br, _, err := a.GetBundle(ctx, in.ProjectID, c.BundleID, false)
+			var de *domain.Error
+			if errors.As(err, &de) && de.Code == domain.CodeConflict && de.Fields["revoked"] != "" {
+				// A revoked bundle is reported explicitly, never verified and never downloadable.
+				return nil, ExportOut{BundleID: c.BundleID, Verdict: string(c.Verdict), Revoked: de.Fields["revoked"],
+					Note: "bundle revoked: " + de.Fields["revoked"] + "; not a verified plan and not served"}, nil
+			}
 			if err != nil {
 				return nil, ExportOut{}, err
 			}
 			out := ExportOut{BundleID: br.ID, Digest: br.Digest, Verdict: br.Manifest.Verdict, CandidateID: br.Candidate, KeyID: br.KeyID,
-				DownloadAPI: fmt.Sprintf("/v1/projects/%s/bundles/%s/download", in.ProjectID, br.ID), Verified: br.Manifest.Verdict == string(domain.VerdictTestedPass) && c.Summary != nil && c.Summary.Gate.Passed}
+				DownloadAPI: fmt.Sprintf("/v1/projects/%s/bundles/%s/download", in.ProjectID, br.ID), Verified: br.Manifest.Verdict == string(domain.VerdictTestedPass) && campaignGatePassed(c)}
 			if out.Verified {
 				out.Note = "tested pass within the stated scope; not a guarantee for production"
 			} else {
@@ -458,4 +492,15 @@ func HTTPHandler(a *app.App, version string) http.Handler {
 		}
 		h.ServeHTTP(w, r.WithContext(auth.WithPrincipal(r.Context(), p)))
 	})
+}
+
+// campaignGatePassed is the strict gate of a campaign (policy.CampaignGate): true only for a COMPLETED
+// TESTED_PASS campaign whose stored gate decision is a complete, consistent pass (RL-FR-22, RL-FR-30).
+func campaignGatePassed(c *campaign.Campaign) bool {
+	if c == nil || c.Summary == nil {
+		return false
+	}
+	g := c.Summary.Gate
+	passed, _ := policy.CampaignGate(c.State, c.Verdict, &g)
+	return passed
 }

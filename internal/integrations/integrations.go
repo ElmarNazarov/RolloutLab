@@ -186,14 +186,15 @@ func (r *Receiver) receive(w http.ResponseWriter, req *http.Request) {
 		reply(w, 400, map[string]string{"code": "INVALID_INPUT", "detail": "missing delivery id"})
 		return
 	}
-	// Replay protection: one delivery id is processed once (at-least-once senders, dedup here).
-	receipt, _ := storage.NewRecord(storage.KindWebhookReceipt, project, domain.NewID("whr"), map[string]any{"integration": id, "delivery": delivery, "at": domain.Now()})
-	receipt.Key = in.ID + ":" + delivery
-	if err := r.Store.Put(ctx, receipt); err != nil {
-		if storage.IsConflict(err) {
-			reply(w, 200, map[string]string{"status": "duplicate"})
-			return
-		}
+	// Replay protection: a delivery id whose campaign was accepted is acknowledged as a duplicate.
+	// The receipt is written only after success, so a provider redelivery of a delivery that failed
+	// (transient store or registry error) is processed again (at-least-once senders, RL-FR-28).
+	// Concurrent duplicates converge on one campaign through the StartCampaign idempotency key.
+	receiptKey := in.ID + ":" + delivery
+	if _, err := r.Store.GetByKey(ctx, storage.KindWebhookReceipt, project, receiptKey); err == nil {
+		reply(w, 200, map[string]string{"status": "duplicate"})
+		return
+	} else if !storage.IsNotFound(err) {
 		reply(w, 500, map[string]string{"code": "INTERNAL_ERROR"})
 		return
 	}
@@ -233,11 +234,29 @@ func (r *Receiver) receive(w http.ResponseWriter, req *http.Request) {
 		reply(w, 422, map[string]string{"code": string(domain.CodeOf(err))})
 		return
 	}
-	c, _, err := r.App.StartCampaign(sctx, project, rel.ID, campaign.Options{Mode: in.Mode,
-		IdempotencyKey: fmt.Sprintf("%s:%s#%d@%s:%s", in.Provider, repo, num, sha, rel.Resolved.Digest)})
+	// The key binds the integration mode: after a mode change the same PR head starts a new campaign
+	// instead of being acknowledged as a duplicate of the old-mode one.
+	idem := fmt.Sprintf("%s:%s#%d@%s:%s:%s", in.Provider, repo, num, sha, rel.Resolved.Digest, in.Mode)
+	c, _, err := r.App.StartCampaign(sctx, project, rel.ID, campaign.Options{Mode: in.Mode, IdempotencyKey: idem})
+	if domain.CodeOf(err) == domain.CodeConflict {
+		// A concurrent or earlier delivery of the same PR head already started the campaign
+		// (from its own release import): acknowledge it instead of failing.
+		if prev, gerr := r.Store.GetByKey(ctx, storage.KindCampaign, project, idem); gerr == nil {
+			reply(w, 200, map[string]any{"status": "duplicate", "campaign": prev.ID, "pr": num, "head": sha})
+			return
+		}
+	}
 	if err != nil {
+		r.Log.Warn("webhook campaign start failed", "project", project, "integration", id, "err", err)
 		reply(w, 422, map[string]string{"code": string(domain.CodeOf(err))})
 		return
+	}
+	receipt, _ := storage.NewRecord(storage.KindWebhookReceipt, project, domain.NewID("whr"),
+		map[string]any{"integration": id, "delivery": delivery, "campaign": c.ID, "at": domain.Now()})
+	receipt.Key = receiptKey
+	if err := r.Store.Put(ctx, receipt); err != nil && !storage.IsConflict(err) {
+		// The campaign exists; a redelivery finds it again through the idempotency key.
+		r.Log.Warn("webhook receipt not recorded", "project", project, "integration", id, "err", err)
 	}
 	reply(w, 202, map[string]any{"status": "accepted", "campaign": c.ID, "state": c.State, "release": rel.ID, "pr": num, "head": sha})
 }
