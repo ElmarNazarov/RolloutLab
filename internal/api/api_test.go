@@ -10,9 +10,13 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/go-chi/chi/v5"
+	"go.yaml.in/yaml/v3"
 
 	"github.com/rolloutlab/rolloutlab/internal/app"
 	"github.com/rolloutlab/rolloutlab/internal/auth"
@@ -25,6 +29,7 @@ import (
 type env struct {
 	srv    *httptest.Server
 	eng    *campaign.Engine
+	app    *app.App
 	tokens map[string]string
 }
 
@@ -40,8 +45,8 @@ func setup(t *testing.T) *env {
 	eng := &campaign.Engine{Store: st, CAS: cas, Planner: &compiler.Planner{Binary: bin, Timeout: time.Minute}, Signer: signer, Worker: "w", WorkDir: t.TempDir(), Version: "test"}
 	as := &auth.Service{Store: st}
 	a := &app.App{Auth: as, Engine: eng, Store: st, RegistryRoots: []string{"../../examples"}, Version: "test"}
-	s := &Server{App: a, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
-	e := &env{srv: httptest.NewServer(s.Handler()), eng: eng, tokens: map[string]string{}}
+	s := &Server{App: a, Log: slog.New(slog.NewTextHandler(io.Discard, nil)), SSEPoll: 50 * time.Millisecond}
+	e := &env{srv: httptest.NewServer(s.Handler()), eng: eng, app: a, tokens: map[string]string{}}
 	t.Cleanup(e.srv.Close)
 	for _, u := range []string{"owner", "dev", "reviewer", "stranger"} {
 		tok, _, err := as.CreatePrincipal(context.Background(), auth.Principal{Kind: "user", Subject: u + "@example.test", Name: u}, time.Hour)
@@ -148,7 +153,8 @@ func TestAPIFlow(t *testing.T) {
 	}
 	resp, m = e.do(t, "dev", "GET", "/v1/projects/demo-order/campaigns/"+cid+"/gate", nil)
 	expect(t, resp, m, 200)
-	if m["verdict"] != "MODEL_ONLY" || m["gate"].(map[string]any)["exitCode"].(float64) != 4 {
+	if m["verdict"] != "MODEL_ONLY" || m["gate"].(map[string]any)["exitCode"].(float64) != 4 ||
+		m["passed"] != false || m["exitCode"].(float64) != 4 || m["state"] == nil {
 		t.Fatalf("gate: %v", m)
 	}
 	for _, p := range []string{"graph", "candidates", "coverage", "results"} {
@@ -208,4 +214,217 @@ func TestAPIFlow(t *testing.T) {
 	expect(t, resp, m, 200)
 	resp, m = e.do(t, "", "GET", "/v1/openapi.yaml", nil)
 	expect(t, resp, m, 200)
+}
+
+// sse opens an event stream and returns a channel of its lines (closed when the stream ends).
+func (e *env) sse(t *testing.T, base, who, path string) <-chan string {
+	t.Helper()
+	req, _ := http.NewRequest("GET", base+path, nil)
+	req.Header.Set("Authorization", "Bearer "+e.tokens[who])
+	req.Header.Set("Accept", "text/event-stream")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != 200 {
+		t.Fatalf("stream: %d", resp.StatusCode)
+	}
+	lines := make(chan string, 1024)
+	go func() {
+		defer close(lines)
+		defer resp.Body.Close()
+		sc := bufio.NewScanner(resp.Body)
+		for sc.Scan() {
+			lines <- sc.Text()
+		}
+	}()
+	return lines
+}
+
+// waitEnd drains a stream until it closes and returns all lines; it fails after d.
+func waitEnd(t *testing.T, lines <-chan string, d time.Duration) []string {
+	t.Helper()
+	var got []string
+	timeout := time.After(d)
+	for {
+		select {
+		case l, ok := <-lines:
+			if !ok {
+				return got
+			}
+			got = append(got, l)
+		case <-timeout:
+			t.Fatalf("stream still open after %s: %v", d, got)
+		}
+	}
+}
+
+// RL-FR-01, RL-T-01, SD-11: service tokens are listed and revoked over REST by member managers;
+// revocation ends open SSE streams and denies downloads at once; streams have a bounded lifetime.
+func TestTokenRevocationEndsAccess(t *testing.T) {
+	e := setup(t)
+	resp, m := e.do(t, "owner", "POST", "/v1/projects", map[string]any{"id": "demo-order", "name": "Demo", "registryPath": "../../examples/warehouse"})
+	expect(t, resp, m, 201)
+	resp, m = e.do(t, "owner", "PUT", "/v1/projects/demo-order/members/dev@example.test", map[string]any{"role": "developer"})
+	expect(t, resp, m, 200)
+	resp, m = e.do(t, "dev", "POST", "/v1/projects/demo-order/releases", map[string]any{"specFile": "release.yaml"})
+	expect(t, resp, m, 201)
+	rel := m["id"].(string)
+	resp, m = e.do(t, "dev", "POST", "/v1/projects/demo-order/releases/"+rel+"/campaigns", map[string]any{"mode": "model"})
+	expect(t, resp, m, 201)
+	cid := m["id"].(string) // waits for approval: its stream stays open
+	resp, m = e.do(t, "owner", "POST", "/v1/projects/demo-order/tokens", map[string]any{"name": "ci", "scopes": []string{"read"}})
+	expect(t, resp, m, 201)
+	e.tokens["ci"] = m["token"].(string)
+	prn := m["principal"].(map[string]any)["id"].(string)
+
+	resp, m = e.do(t, "owner", "GET", "/v1/projects/demo-order/tokens", nil)
+	expect(t, resp, m, 200)
+	if items := m["items"].([]any); len(items) != 1 || items[0].(map[string]any)["id"] != prn {
+		t.Fatalf("tokens: %v", m)
+	}
+	resp, m = e.do(t, "dev", "GET", "/v1/projects/demo-order/tokens", nil)
+	expect(t, resp, m, 403)
+	resp, m = e.do(t, "dev", "DELETE", "/v1/projects/demo-order/tokens/"+prn, nil)
+	expect(t, resp, m, 403)
+	resp, m = e.do(t, "stranger", "DELETE", "/v1/projects/demo-order/tokens/"+prn, nil)
+	expect(t, resp, m, 404)
+
+	stream := e.sse(t, e.srv.URL, "ci", "/v1/projects/demo-order/campaigns/"+cid+"/events")
+	select {
+	case l := <-stream:
+		if l == "" {
+			t.Fatal("empty first line")
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("no events on stream")
+	}
+	resp, m = e.do(t, "owner", "DELETE", "/v1/projects/demo-order/tokens/"+prn, nil)
+	expect(t, resp, m, 204)
+	got := waitEnd(t, stream, 10*time.Second)
+	if !slices.Contains(got, "event: error") || !slices.Contains(got, `data: "UNAUTHENTICATED"`) {
+		t.Fatalf("revoked stream did not end with an authentication error: %v", got)
+	}
+	// Per-request authentication also rejects the revoked token on new requests.
+	resp, m = e.do(t, "ci", "GET", "/v1/projects/demo-order/bundles/bdl_any/download", nil)
+	expect(t, resp, m, 401)
+	resp, m = e.do(t, "ci", "GET", "/v1/projects/demo-order/campaigns/"+cid, nil)
+	expect(t, resp, m, 401)
+
+	// RL-FR-01: a token that expires while its stream is open loses the stream too (the stream
+	// re-authorizes against the stored principal on every poll, not only at connect time).
+	resp, m = e.do(t, "owner", "POST", "/v1/projects/demo-order/tokens", map[string]any{"name": "short", "scopes": []string{"read"}, "ttlSeconds": 2})
+	expect(t, resp, m, 201)
+	e.tokens["short"] = m["token"].(string)
+	stream = e.sse(t, e.srv.URL, "short", "/v1/projects/demo-order/campaigns/"+cid+"/events")
+	select {
+	case l := <-stream:
+		if l == "" {
+			t.Fatal("empty first line")
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("no events on stream")
+	}
+	got = waitEnd(t, stream, 15*time.Second)
+	if !slices.Contains(got, "event: error") || !slices.Contains(got, `data: "UNAUTHENTICATED"`) {
+		t.Fatalf("expired token's stream did not end with an authentication error: %v", got)
+	}
+
+	// Policies and sources (§9) are readable by members, invisible to strangers.
+	for _, p := range []string{"policies", "sources"} {
+		resp, m = e.do(t, "dev", "GET", "/v1/projects/demo-order/"+p, nil)
+		expect(t, resp, m, 200)
+		if len(m["items"].([]any)) == 0 {
+			t.Fatalf("%s: empty", p)
+		}
+		resp, m = e.do(t, "stranger", "GET", "/v1/projects/demo-order/"+p, nil)
+		expect(t, resp, m, 404)
+	}
+
+	// Bounded stream lifetime.
+	short := &Server{App: e.app, Log: slog.New(slog.NewTextHandler(io.Discard, nil)), SSEPoll: 20 * time.Millisecond, SSEMaxDuration: 200 * time.Millisecond}
+	srv := httptest.NewServer(short.Handler())
+	defer srv.Close()
+	got = waitEnd(t, e.sse(t, srv.URL, "dev", "/v1/projects/demo-order/campaigns/"+cid+"/events"), 10*time.Second)
+	if !slices.Contains(got, "event: reconnect") {
+		t.Fatalf("stream lifetime not enforced: %v", got)
+	}
+}
+
+// RL-FR-29: every routed /v1 operation is documented in openapi.yaml.
+func TestRoutesDocumented(t *testing.T) {
+	var spec struct {
+		Paths map[string]map[string]any `yaml:"paths"`
+	}
+	if err := yaml.Unmarshal(OpenAPI, &spec); err != nil {
+		t.Fatal(err)
+	}
+	s := &Server{App: &app.App{}, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	h := s.Handler().(chi.Routes)
+	walked := 0
+	err := chi.Walk(h, func(method, route string, _ http.Handler, _ ...func(http.Handler) http.Handler) error {
+		p, ok := strings.CutPrefix(route, "/v1")
+		if !ok || p == "/openapi.yaml" {
+			return nil
+		}
+		if p != "/" {
+			p = strings.TrimSuffix(p, "/")
+		}
+		walked++
+		if _, ok := spec.Paths[p][strings.ToLower(method)]; !ok {
+			t.Errorf("route %s %s is not in openapi.yaml", method, p)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if walked < 40 {
+		t.Fatalf("walked only %d routes", walked)
+	}
+}
+
+// RL-FR-26, RL-FR-27, RL-FR-29: a revoked bundle is never served. Metadata, manifest and download
+// answer 409 CONFLICT whose problem keeps the revocation reason (detail and fields.revoked), and
+// openapi.yaml documents that 409 for each of these operations.
+func TestRevokedBundleNotServed(t *testing.T) {
+	e := setup(t)
+	resp, m := e.do(t, "owner", "POST", "/v1/projects", map[string]any{"id": "demo-order", "name": "Demo", "registryPath": "../../examples/warehouse"})
+	expect(t, resp, m, 201)
+	resp, m = e.do(t, "owner", "PUT", "/v1/projects/demo-order/members/dev@example.test", map[string]any{"role": "developer"})
+	expect(t, resp, m, 200)
+	const reason = "campaign verdict changed to INCONCLUSIVE after packaging"
+	br := campaign.BundleRecord{ID: "bdl_revoked", Campaign: "cmp_x", Candidate: "c1", Digest: "sha256:" + strings.Repeat("0", 64),
+		Manifest: bundle.Manifest{Verdict: "TESTED_PASS"}, Revoked: reason}
+	rec, err := storage.NewRecord(storage.KindBundle, "demo-order", br.ID, br)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.app.Store.Put(context.Background(), rec); err != nil {
+		t.Fatal(err)
+	}
+	for _, suffix := range []string{"", "/manifest", "/download"} {
+		resp, m = e.do(t, "dev", "GET", "/v1/projects/demo-order/bundles/"+br.ID+suffix, nil)
+		expect(t, resp, m, 409)
+		if m["code"] != "CONFLICT" || !strings.Contains(m["detail"].(string), "revoked") || !strings.Contains(m["detail"].(string), reason) {
+			t.Fatalf("%s: problem lost the revocation reason: %v", suffix, m)
+		}
+		if f, _ := m["fields"].(map[string]any); f == nil || f["revoked"] != reason {
+			t.Fatalf("%s: fields.revoked missing: %v", suffix, m)
+		}
+	}
+
+	var spec struct {
+		Paths map[string]map[string]struct {
+			Responses map[string]any `yaml:"responses"`
+		} `yaml:"paths"`
+	}
+	if err := yaml.Unmarshal(OpenAPI, &spec); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{"/projects/{project}/bundles/{bundle}", "/projects/{project}/bundles/{bundle}/manifest", "/projects/{project}/bundles/{bundle}/download"} {
+		if _, ok := spec.Paths[p]["get"].Responses["409"]; !ok {
+			t.Errorf("openapi.yaml: GET %s does not document the 409 revoked response", p)
+		}
+	}
 }

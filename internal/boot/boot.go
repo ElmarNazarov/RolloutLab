@@ -6,9 +6,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"os/user"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -38,7 +40,13 @@ type Config struct {
 	Worker        string
 	OIDCIssuer    string
 	OIDCClientID  string
+
+	// envErr records a configuration error found by FromEnv; Open refuses to start with it.
+	envErr error
 }
+
+// Err reports a configuration error found by FromEnv (for example an unreadable DSN file).
+func (c *Config) Err() error { return c.envErr }
 
 // FromEnv fills unset fields from the environment.
 func (c *Config) FromEnv() {
@@ -57,8 +65,17 @@ func (c *Config) FromEnv() {
 	}
 	if c.DatabaseURL == "" {
 		// Secret-manager style: the DSN is read from a mounted file, not an environment dump.
+		// If the file is named but unreadable or empty, fail loudly: silently falling back to
+		// the file-backed store would hide that team mode never uses PostgreSQL (RL-NFR-20).
 		if f := os.Getenv("ROLLOUTLAB_DATABASE_URL_FILE"); f != "" {
-			if b, err := os.ReadFile(f); err == nil {
+			b, err := os.ReadFile(f)
+			switch {
+			case err != nil:
+				c.envErr = domain.Wrap(domain.CodeInternal, err,
+					"ROLLOUTLAB_DATABASE_URL_FILE %s is set but cannot be read by uid %d (check the secret's owner and mode)", f, os.Getuid())
+			case strings.TrimSpace(string(b)) == "":
+				c.envErr = domain.E(domain.CodeInternal, "ROLLOUTLAB_DATABASE_URL_FILE %s is set but empty", f)
+			default:
 				c.DatabaseURL = strings.TrimSpace(string(b))
 			}
 		}
@@ -103,6 +120,13 @@ type Plane struct {
 // Open wires everything. Lab runtime problems never fail Open: they surface as coverage gaps.
 func Open(ctx context.Context, cfg Config) (*Plane, error) {
 	cfg.FromEnv()
+	if err := cfg.Err(); err != nil {
+		return nil, err
+	}
+	// Trust anchors must be full fingerprints; a truncated id is refused, not ignored (RL-FR-27).
+	if err := bundle.ValidateTrustAnchors(cfg.TrustedKeys); err != nil {
+		return nil, err
+	}
 	if err := os.MkdirAll(filepath.Join(cfg.DataDir, "work"), 0o700); err != nil {
 		return nil, domain.Wrap(domain.CodeInternal, err, "data dir")
 	}
@@ -121,6 +145,15 @@ func Open(ctx context.Context, cfg Config) (*Plane, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Every error return below must release the store: a MemStore holds the data-dir lock, and
+	// leaking it would make an in-process retry fail with CONFLICT "in use by another rolloutlab
+	// process" (RL-NFR-09, RL-NFR-20).
+	opened := false
+	defer func() {
+		if !opened {
+			_ = st.Close()
+		}
+	}()
 	cas, err := storage.NewFSCAS(filepath.Join(cfg.DataDir, "cas"))
 	if err != nil {
 		return nil, err
@@ -154,8 +187,14 @@ func Open(ctx context.Context, cfg Config) (*Plane, error) {
 	p.Engine = &campaign.Engine{Store: st, CAS: cas, Planner: &compiler.Planner{Binary: bin, Timeout: 5 * time.Minute}, Signer: signer,
 		Worker: cfg.Worker, LeaseTTL: time.Minute, WorkDir: filepath.Join(cfg.DataDir, "work"), Version: Version}
 	p.Engine.Runtime = p.labRuntime
+	// Retrying or resuming a replay campaign re-checks the bundle signer against the same trust
+	// anchors as import (RL-FR-27, RL-NFR-14).
+	trustedKeys := slices.Clone(cfg.TrustedKeys)
+	p.Engine.TrustedKeys = func() []string { return trustedKeys }
 	p.App = &app.App{Auth: p.Auth, Engine: p.Engine, Store: st, RegistryRoots: cfg.RegistryRoots, TrustedKeys: cfg.TrustedKeys,
-		Version: Version, LabAvailable: func() bool { _, err := p.labRuntime(); return err == nil }}
+		Version: Version, LabAvailable: func() bool { _, err := p.labRuntime(); return err == nil },
+		// Non-nil so ValidateRelease and registry errors are logged; planes (cli/serve) may override it.
+		Log: slog.Default()}
 	p.App.ImageID = func(ctx context.Context, name string) (string, bool) {
 		if p.Docker == nil {
 			return "", false
@@ -166,6 +205,8 @@ func Open(ctx context.Context, cfg Config) (*Plane, error) {
 		}
 		return ii.ID, true
 	}
+	// From here the plane is returned to the caller, who owns Close (also with the planner error).
+	opened = true
 	if bin == "" {
 		return p, domain.E(domain.CodeInternal, "rolloutlab-planner binary not found (set ROLLOUTLAB_PLANNER or install it next to rolloutlab)")
 	}
@@ -175,7 +216,7 @@ func Open(ctx context.Context, cfg Config) (*Plane, error) {
 // ErrLabOutsideContainer explains why a host-run worker cannot drive a lab: lab networks are
 // internal (no published ports), so traffic and oracle queries must come from a container
 // attached to the lab network.
-var ErrLabOutsideContainer = errors.New("the lab worker must run inside a container attached to the lab network; use the compose profile (deploy/compose) or `scripts/rolloutlab-docker.sh`")
+var ErrLabOutsideContainer = errors.New("the lab worker must run inside a container attached to the lab network; use the compose profile (deploy/compose) or `scripts/rolloutlab-docker.sh`; run `rolloutlab doctor --require-lab` to diagnose")
 
 func (p *Plane) labRuntime() (lab.Runtime, error) {
 	if p.Cfg.NoLab {

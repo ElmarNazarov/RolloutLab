@@ -36,6 +36,10 @@ type Server struct {
 	App     *app.App
 	Log     *slog.Logger
 	Webhook http.Handler // optional integrations receiver
+	// SSEMaxDuration caps one event stream; clients reconnect with Last-Event-ID (0: 30 minutes).
+	SSEMaxDuration time.Duration
+	// SSEPoll is the event poll (and credential re-check) interval (0: 1 second).
+	SSEPoll time.Duration
 }
 
 type ctxKey string
@@ -144,7 +148,11 @@ func (s *Server) Handler() http.Handler {
 			r.Get("/members", s.listMembers)
 			r.Put("/members/{subject}", s.setMember)
 			r.Delete("/members/{subject}", s.removeMember)
+			r.Get("/tokens", s.listTokens)
 			r.Post("/tokens", s.createToken)
+			r.Delete("/tokens/{principal}", s.revokeToken)
+			r.Get("/policies", s.listPolicies)
+			r.Get("/sources", s.listSources)
 			r.Post("/integrations", s.createIntegration)
 			r.Get("/audit", s.audit)
 			r.Get("/releases", s.listReleases)
@@ -330,6 +338,41 @@ func (s *Server) createToken(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 201, map[string]any{"token": tok, "principal": p, "note": "shown once; store it in your CI secret manager"})
 }
 
+func (s *Server) listTokens(w http.ResponseWriter, r *http.Request) {
+	items, err := s.App.ListServiceTokens(r.Context(), pid(r))
+	if err != nil {
+		s.problem(w, r, err)
+		return
+	}
+	page(w, items, "")
+}
+
+func (s *Server) revokeToken(w http.ResponseWriter, r *http.Request) {
+	if err := s.App.RevokeServiceToken(r.Context(), pid(r), chi.URLParam(r, "principal")); err != nil {
+		s.problem(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) listPolicies(w http.ResponseWriter, r *http.Request) {
+	items, err := s.App.ListPolicies(r.Context(), pid(r))
+	if err != nil {
+		s.problem(w, r, err)
+		return
+	}
+	page(w, items, "")
+}
+
+func (s *Server) listSources(w http.ResponseWriter, r *http.Request) {
+	items, err := s.App.ListSources(r.Context(), pid(r))
+	if err != nil {
+		s.problem(w, r, err)
+		return
+	}
+	page(w, items, "")
+}
+
 func (s *Server) audit(w http.ResponseWriter, r *http.Request) {
 	items, next, err := s.App.Audit(r.Context(), pid(r), r.URL.Query().Get("cursor"))
 	if err != nil {
@@ -459,11 +502,21 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("X-Accel-Buffering", "no")
 	w.WriteHeader(200)
-	tick := time.NewTicker(time.Second)
+	poll, maxDur := s.SSEPoll, s.SSEMaxDuration
+	if poll <= 0 {
+		poll = time.Second
+	}
+	if maxDur <= 0 {
+		maxDur = 30 * time.Minute
+	}
+	tick := time.NewTicker(poll)
 	defer tick.Stop()
+	deadline := time.NewTimer(maxDur)
+	defer deadline.Stop()
 	idle := 0
 	for {
-		// Authorization is re-checked on every poll (revocation applies to open streams).
+		// Authorization is re-checked on every poll: App.Events -> Auth.Authorize re-reads the
+		// principal record, so revocation and token expiry end open streams (RL-FR-01).
 		evs, err := s.App.Events(ctx, project, id, after, 200)
 		if err != nil {
 			fmt.Fprintf(w, "event: error\ndata: %q\n\n", domain.CodeOf(err))
@@ -488,6 +541,11 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 		fl.Flush()
 		select {
 		case <-ctx.Done():
+			return
+		case <-deadline.C:
+			// Bounded stream lifetime: the client reconnects with Last-Event-ID and is re-authenticated.
+			fmt.Fprint(w, "event: reconnect\ndata: \"stream lifetime reached\"\n\n")
+			fl.Flush()
 			return
 		case <-tick.C:
 		}
@@ -531,10 +589,16 @@ func (s *Server) results(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// gate reports the strict gate of a campaign (app.Gate): passed only for a COMPLETED TESTED_PASS
+// campaign with a passing stored gate (RL-FR-22, RL-FR-28).
 func (s *Server) gate(w http.ResponseWriter, r *http.Request) {
-	if res, ok := s.result(w, r); ok {
-		writeJSON(w, 200, map[string]any{"verdict": res.Verdict, "gate": res.Gate, "selectedCandidate": res.SelectedCandidate, "resultVersion": res.ResultVersion})
+	g, err := s.App.Gate(r.Context(), pid(r), chi.URLParam(r, "campaign"))
+	if err != nil {
+		s.problem(w, r, err)
+		return
 	}
+	writeJSON(w, 200, map[string]any{"state": g.State, "verdict": g.Verdict, "passed": g.Passed, "exitCode": g.ExitCode,
+		"gate": g.Gate, "selectedCandidate": g.SelectedCandidate, "resultVersion": g.ResultVersion})
 }
 
 func (s *Server) candidatePart(part string) http.HandlerFunc {

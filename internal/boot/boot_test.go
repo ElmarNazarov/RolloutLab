@@ -1,0 +1,128 @@
+package boot
+
+import (
+	"context"
+	"crypto/ed25519"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/rolloutlab/rolloutlab/internal/bundle"
+	"github.com/rolloutlab/rolloutlab/internal/domain"
+)
+
+// RL-NFR-20, RL-FR-36, RL-NFR-09: when the metadata DSN is supplied
+// through ROLLOUTLAB_DATABASE_URL_FILE but cannot be read (or is empty), startup fails loudly
+// instead of silently falling back to the file-backed store.
+func TestDatabaseURLFileUnreadableFailsLoudly(t *testing.T) {
+	empty := filepath.Join(t.TempDir(), "empty-dsn")
+	if err := os.WriteFile(empty, []byte("  \n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for name, f := range map[string]string{
+		"missing": filepath.Join(t.TempDir(), "no-such-secret"),
+		"empty":   empty,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("ROLLOUTLAB_DATABASE_URL", "")
+			t.Setenv("ROLLOUTLAB_DATABASE_URL_FILE", f)
+			t.Setenv("ROLLOUTLAB_TRUSTED_KEYS", "")
+			data := t.TempDir()
+			p, err := Open(context.Background(), Config{DataDir: data, NoLab: true, PlannerPath: "/nonexistent"})
+			if p != nil {
+				_ = p.Close()
+			}
+			if err == nil || !strings.Contains(err.Error(), "ROLLOUTLAB_DATABASE_URL_FILE") {
+				t.Fatalf("expected a loud DSN file error, got %v", err)
+			}
+			if _, serr := os.Stat(filepath.Join(data, "state.json")); serr == nil {
+				t.Fatal("fell back to the file-backed store")
+			}
+		})
+	}
+}
+
+// RL-FR-27: a truncated (64-bit) trusted key id is refused at
+// startup rather than silently never matching.
+func TestTruncatedTrustedKeyRefused(t *testing.T) {
+	t.Setenv("ROLLOUTLAB_DATABASE_URL", "")
+	t.Setenv("ROLLOUTLAB_DATABASE_URL_FILE", "")
+	t.Setenv("ROLLOUTLAB_TRUSTED_KEYS", "ed25519:0123456789abcdef")
+	p, err := Open(context.Background(), Config{DataDir: t.TempDir(), NoLab: true, PlannerPath: "/nonexistent"})
+	if p != nil {
+		_ = p.Close()
+	}
+	if err == nil || !strings.Contains(err.Error(), "fingerprint") {
+		t.Fatalf("expected a trust-anchor error, got %v", err)
+	}
+}
+
+// RL-NFR-09, RL-NFR-20: a failure after the metadata store is opened (here the signer step)
+// releases the store, so the data-dir lock is not held until process exit and an in-process
+// retry with a fixed configuration succeeds instead of reporting CONFLICT "in use by another
+// rolloutlab process".
+func TestOpenReleasesStoreLockOnLaterFailure(t *testing.T) {
+	t.Setenv("ROLLOUTLAB_DATABASE_URL", "")
+	t.Setenv("ROLLOUTLAB_DATABASE_URL_FILE", "")
+	t.Setenv("ROLLOUTLAB_TRUSTED_KEYS", "")
+	t.Setenv("ROLLOUTLAB_OIDC_ISSUER", "")
+	data := t.TempDir()
+	keyPath := filepath.Join(data, "signing.key")
+	// A directory at the signing-key path makes LoadOrCreateSigner fail on every platform.
+	if err := os.MkdirAll(keyPath, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cfg := Config{DataDir: data, NoLab: true, PlannerPath: "/nonexistent"}
+	p, err := Open(context.Background(), cfg)
+	if err == nil {
+		_ = p.Close()
+		t.Fatal("Open succeeded with a directory at the signing-key path")
+	}
+	if domain.CodeOf(err) == domain.CodeConflict {
+		t.Fatalf("first Open: unexpected CONFLICT: %v", err)
+	}
+	if err := os.Remove(keyPath); err != nil {
+		t.Fatal(err)
+	}
+	p, err = Open(context.Background(), cfg)
+	if err != nil {
+		t.Fatalf("retry after fixing the signing key: %v", err)
+	}
+	defer p.Close()
+	if p.App.Log == nil {
+		t.Fatal("App.Log must be a non-nil logger")
+	}
+}
+
+// The host-worker lab error points to the doctor diagnosis.
+func TestErrLabOutsideContainerPointsToDoctor(t *testing.T) {
+	if !strings.Contains(ErrLabOutsideContainer.Error(), "rolloutlab doctor --require-lab") {
+		t.Fatalf("message does not mention the doctor check: %v", ErrLabOutsideContainer)
+	}
+}
+
+// RL-FR-27, RL-NFR-14: keys trusted through ROLLOUTLAB_TRUSTED_KEYS are also trusted by the engine
+// when it retries or resumes a replay campaign, not only by import.
+func TestEngineTrustsConfiguredKeys(t *testing.T) {
+	pub, _, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := bundle.KeyID(pub)
+	t.Setenv("ROLLOUTLAB_DATABASE_URL", "")
+	t.Setenv("ROLLOUTLAB_DATABASE_URL_FILE", "")
+	t.Setenv("ROLLOUTLAB_TRUSTED_KEYS", key)
+	p, err := Open(context.Background(), Config{DataDir: t.TempDir(), NoLab: true, PlannerPath: "/nonexistent"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Close()
+	if p.Engine.TrustedKeys == nil || !slices.Contains(p.Engine.TrustedKeys(), key) {
+		t.Fatalf("engine does not trust the configured key %s", key)
+	}
+	if !slices.Contains(p.App.TrustedKeys, key) {
+		t.Fatalf("app does not trust the configured key %s", key)
+	}
+}
