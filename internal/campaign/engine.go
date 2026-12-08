@@ -37,8 +37,64 @@ type Engine struct {
 	WorkDir  string
 	Version  string
 
+	// TrustedKeys lists the bundle signing keys trusted besides this engine's own signing key (the
+	// ROLLOUTLAB_TRUSTED_KEYS of the plane). Retry of a replay campaign re-checks its bundle's key
+	// against it (RL-NFR-14). nil trusts only the engine's own key.
+	TrustedKeys func() []string
+	// StopGrace bounds how long RunToCompletion waits for a running campaign to settle after its
+	// context ended before it returns anyway (default 10s).
+	StopGrace time.Duration
+
 	mu      sync.Mutex
 	running map[string]context.CancelFunc
+
+	// testHookAfterPending runs in revalidate after pending approvals were computed (tests only).
+	testHookAfterPending func()
+	// testHookClaimCounted runs in claim after the project's running campaigns were counted (tests only).
+	testHookClaimCounted func()
+	// testHookPipelineStart runs first in the pipeline; an error ends the pipeline (tests only).
+	testHookPipelineStart func() error
+	// testHookBundleStored runs in packageBundle after the bundle record was stored (tests only).
+	testHookBundleStored func()
+}
+
+// MaxAttempts caps lease expiries (Campaign.Crashes) of one campaign; a campaign that keeps killing its
+// worker is failed as INFRA_ERROR instead of crash-looping (RL-NFR-10). Leases released by a graceful
+// shutdown and new Retry campaigns do not count.
+const MaxAttempts = 3
+
+// LabRuntimes are the runtime profiles the lab actually implements. Full campaigns naming any other
+// profile are UNSUPPORTED: evidence must never claim a profile that did not run.
+var LabRuntimes = []string{"compose-pg"}
+
+// ForwardOnlyResource is the approval resource for a forward-only risk exception. The approval is bound
+// to the release spec digest: Approve(project, ForwardOnlyResource, specDigest, ...).
+const ForwardOnlyResource = "forward-only"
+
+// stale reports whether a non-running record has not been touched for longer than a lease TTL.
+func (e *Engine) stale(c *Campaign) bool {
+	return domain.Now().Sub(c.UpdatedAt) > e.leaseTTL()
+}
+
+// fence identifies one execution attempt. Writes made on behalf of a run are refused once the run no
+// longer holds the campaign lease, so a worker that lost its lease cannot touch another worker's run.
+type fence struct {
+	worker  string
+	attempt int
+}
+
+var errLeaseLost = errors.New("campaign lease lost to another worker or attempt")
+
+var errAlreadyTerminal = errors.New("campaign already terminal")
+
+func (f fence) check(x *Campaign) error {
+	if f.worker == "" {
+		return nil
+	}
+	if x.Lease == nil || x.Lease.Worker != f.worker || x.Attempt != f.attempt {
+		return errLeaseLost
+	}
+	return nil
 }
 
 func (e *Engine) leaseTTL() time.Duration {
@@ -53,33 +109,38 @@ func (e *Engine) leaseTTL() time.Duration {
 // ImportRelease loads a registry directory, resolves the named spec, builds the inventory (which
 // reads source trees) and snapshots every input into the CAS so the release is immutable.
 func (e *Engine) ImportRelease(ctx context.Context, project, dir, specFile, by string, imageIDs func(string) (string, bool)) (*Release, error) {
-	reg, err := releases.LoadDir(dir)
+	rel, reg, err := e.loadRelease(project, dir, specFile, by, imageIDs)
 	if err != nil {
 		return nil, err
 	}
+	if err := e.storeRelease(ctx, rel, reg); err != nil {
+		return nil, err
+	}
+	return rel, nil
+}
+
+// loadRelease resolves a registry directory into a Release without persisting anything.
+func (e *Engine) loadRelease(project, dir, specFile, by string, imageIDs func(string) (string, bool)) (*Release, *releases.Registry, error) {
+	reg, err := releases.LoadDir(dir)
+	if err != nil {
+		return nil, nil, err
+	}
 	if reg.Project.ID != project {
-		return nil, domain.E(domain.CodeInvalidInput, "registry declares project %q, not %q", reg.Project.ID, project)
+		return nil, nil, domain.E(domain.CodeInvalidInput, "registry declares project %q, not %q", reg.Project.ID, project)
 	}
 	spec, ok := reg.Releases[specFile]
 	if !ok {
-		return nil, domain.E(domain.CodeNotFound, "release spec %s is not listed in rolloutlab.yaml releases", specFile)
+		return nil, nil, domain.E(domain.CodeNotFound, "release spec %s is not listed in rolloutlab.yaml releases", specFile)
 	}
 	res, missing, err := releases.Resolve(spec, reg)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if _, err := inventory.Build(reg, spec, inventory.Options{}); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	rel := &Release{ID: domain.NewID("rel"), Project: project, SpecFile: specFile, Source: reg.Root, Snapshot: map[string]string{},
 		Resolved: res, Missing: missing, Images: map[string]string{}, CreatedBy: by, CreatedAt: domain.Now()}
-	for p, f := range reg.Files {
-		d, err := storage.PutBytes(ctx, e.CAS, f.Data)
-		if err != nil {
-			return nil, err
-		}
-		rel.Snapshot[p] = d
-	}
 	for _, im := range reg.Images {
 		if im.Digest != "" {
 			rel.Images[im.Image] = im.Digest
@@ -92,15 +153,24 @@ func (e *Engine) ImportRelease(ctx context.Context, project, dir, specFile, by s
 			}
 		}
 	}
-	rec, err := storage.NewRecord(storage.KindRelease, project, rel.ID, rel)
+	return rel, reg, nil
+}
+
+// storeRelease snapshots every input into the CAS and persists the release record.
+func (e *Engine) storeRelease(ctx context.Context, rel *Release, reg *releases.Registry) error {
+	for p, f := range reg.Files {
+		d, err := storage.PutBytes(ctx, e.CAS, f.Data)
+		if err != nil {
+			return err
+		}
+		rel.Snapshot[p] = d
+	}
+	rec, err := storage.NewRecord(storage.KindRelease, rel.Project, rel.ID, rel)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	rec.Hash = res.Digest
-	if err := e.Store.Put(ctx, rec); err != nil {
-		return nil, err
-	}
-	return rel, nil
+	rec.Hash = rel.Resolved.Digest
+	return e.Store.Put(ctx, rec)
 }
 
 func (e *Engine) GetRelease(ctx context.Context, project, id string) (*Release, error) {
@@ -110,6 +180,13 @@ func (e *Engine) GetRelease(ctx context.Context, project, id string) (*Release, 
 	}
 	var rel Release
 	return &rel, r.Decode(&rel)
+}
+
+// MaterializeRelease writes the release snapshot into a fresh directory and loads it as a registry.
+// The caller removes the returned directory. Use it to re-resolve releases whose Source is not a live
+// directory (for example replay imports, Source "bundle:<id>").
+func (e *Engine) MaterializeRelease(ctx context.Context, rel *Release) (*releases.Registry, string, error) {
+	return e.materialize(ctx, rel)
 }
 
 // materialize writes the release snapshot into a fresh directory and loads it as a registry.
@@ -170,14 +247,42 @@ func (e *Engine) Approve(ctx context.Context, project, resource, digest, by, com
 		return err
 	}
 	_ = e.audit(ctx, project, by, "approve", resource+" "+digest)
-	cs, _, err := e.Store.List(ctx, storage.KindCampaign, project, storage.ListQuery{Status: string(domain.StateWaitingApproval), Limit: 200})
-	if err != nil {
-		return err
+	// Collect every waiting campaign first (all pages), then revalidate: revalidating changes the status
+	// the listing filters on.
+	var ids []string
+	cursor := ""
+	for {
+		cs, next, err := e.Store.List(ctx, storage.KindCampaign, project, storage.ListQuery{Status: string(domain.StateWaitingApproval), Limit: 200, Cursor: cursor})
+		if err != nil {
+			return err
+		}
+		for _, r := range cs {
+			ids = append(ids, r.ID)
+		}
+		if next == "" || len(cs) == 0 {
+			break
+		}
+		cursor = next
 	}
-	for _, r := range cs {
-		_, _ = e.revalidate(ctx, project, r.ID)
+	for _, id := range ids {
+		_, _ = e.revalidate(ctx, project, id)
 	}
 	return nil
+}
+
+// ForwardOnlyApproved reports whether a human approved forward-only risk for exactly this release spec
+// digest. It is only one half of the exception: the policy must also set recovery.allowForwardOnly.
+func (e *Engine) ForwardOnlyApproved(ctx context.Context, project, specDigest string) bool {
+	return specDigest != "" && e.approved(ctx, project, releases.Approvable{Resource: ForwardOnlyResource, Digest: specDigest})
+}
+
+func (e *Engine) allApproved(ctx context.Context, project string, as []releases.Approvable) bool {
+	for _, a := range as {
+		if !e.approved(ctx, project, a) {
+			return false
+		}
+	}
+	return true
 }
 
 func (e *Engine) approved(ctx context.Context, project string, a releases.Approvable) bool {
@@ -222,6 +327,16 @@ func (e *Engine) save(ctx context.Context, c *Campaign, version int64) (int64, e
 	return out.Version, err
 }
 
+// mutateF is mutate guarded by a run fence: it fails with errLeaseLost when the run no longer owns the campaign.
+func (e *Engine) mutateF(ctx context.Context, project, id string, f fence, fn func(c *Campaign) error) (*Campaign, error) {
+	return e.mutate(ctx, project, id, func(x *Campaign) error {
+		if err := f.check(x); err != nil {
+			return err
+		}
+		return fn(x)
+	})
+}
+
 // mutate applies fn under optimistic concurrency, retrying on conflict.
 func (e *Engine) mutate(ctx context.Context, project, id string, fn func(c *Campaign) error) (*Campaign, error) {
 	for i := 0; i < 20; i++ {
@@ -262,7 +377,12 @@ func (e *Engine) transition(ctx context.Context, c *Campaign, to domain.Campaign
 
 // setState persists a transition and emits an event.
 func (e *Engine) setState(ctx context.Context, c *Campaign, to domain.CampaignState, reason string) (*Campaign, error) {
-	out, err := e.mutate(ctx, c.Project, c.ID, func(x *Campaign) error {
+	return e.setStateF(ctx, c, to, reason, fence{})
+}
+
+// setStateF is setState fenced to one execution attempt.
+func (e *Engine) setStateF(ctx context.Context, c *Campaign, to domain.CampaignState, reason string, f fence) (*Campaign, error) {
+	out, err := e.mutateF(ctx, c.Project, c.ID, f, func(x *Campaign) error {
 		if x.CancelRequested && to != domain.StateCancelled && to != domain.StateCancelling && !to.Terminal() {
 			return errCancelled
 		}
@@ -288,6 +408,11 @@ func (e *Engine) Start(ctx context.Context, project, releaseID string, opt Optio
 			if c.Release != releaseID || c.Mode != modeOf(opt) {
 				return nil, false, domain.E(domain.CodeConflict, "idempotency key reused with different parameters")
 			}
+			if (c.State == domain.StateDraft || c.State == domain.StateValidating) && e.stale(&c) {
+				// The creating request crashed mid-validation: finish validating it now.
+				out, err := e.revalidate(ctx, project, c.ID)
+				return out, false, err
+			}
 			return &c, false, nil
 		}
 	}
@@ -297,8 +422,8 @@ func (e *Engine) Start(ctx context.Context, project, releaseID string, opt Optio
 	}
 	now := domain.Now()
 	c := &Campaign{ID: domain.NewID("cmp"), Project: project, Release: rel.ID, State: domain.StateDraft, Verdict: domain.VerdictPending,
-		Mode: modeOf(opt), IdempotencyKey: opt.IdempotencyKey, Replay: opt.Replay, CreatedBy: by, Attempt: 1, PolicyID: rel.Resolved.Spec.PolicyRef,
-		History: []Transition{}, CreatedAt: now, UpdatedAt: now}
+		Mode: modeOf(opt), IdempotencyKey: opt.IdempotencyKey, Replay: opt.Replay, CreatedBy: by, Attempt: max(opt.attempt, 1), RetryOf: opt.retryOf,
+		PolicyID: rel.Resolved.Spec.PolicyRef, History: []Transition{}, CreatedAt: now, UpdatedAt: now}
 	rec, err := storage.NewRecord(storage.KindCampaign, project, c.ID, c)
 	if err != nil {
 		return nil, false, err
@@ -330,13 +455,56 @@ func (e *Engine) policyFor(reg *releases.Registry, id string) policy.Policy {
 	return policy.Builtin()
 }
 
+// CampaignPolicy returns the policy a campaign is decided with: the policy its release snapshot names
+// (policyRef), or the builtin policy when the release names none. CI gates use this instead of Builtin.
+func (e *Engine) CampaignPolicy(ctx context.Context, c *Campaign) (policy.Policy, error) {
+	rel, err := e.GetRelease(ctx, c.Project, c.Release)
+	if err != nil {
+		return policy.Policy{}, err
+	}
+	reg, dir, err := e.materialize(ctx, rel)
+	if dir != "" {
+		defer os.RemoveAll(dir)
+	}
+	if err != nil {
+		return policy.Policy{}, err
+	}
+	return e.policyFor(reg, rel.Resolved.Spec.PolicyRef), nil
+}
+
+// CampaignGateInput builds the gate input for a stored campaign result with the campaign's stored policy
+// and the recorded forward-only approval (never a caller-supplied flag). Callers may narrow
+// ScopeMatches (e.g. an expected spec digest) and then call pol.Decide(in).
+func (e *Engine) CampaignGateInput(ctx context.Context, c *Campaign, res *Result) (policy.Policy, policy.GateInput, error) {
+	pol, err := e.CampaignPolicy(ctx, c)
+	if err != nil {
+		return policy.Policy{}, policy.GateInput{}, err
+	}
+	in := policy.GateInput{Verdict: res.Verdict, SignatureValid: true, ScopeMatches: true}
+	if res.SelectedCandidate != nil {
+		for _, cr := range res.Candidates {
+			if cr.ID == *res.SelectedCandidate {
+				for _, rv := range cr.Recovery {
+					in.Recovery = append(in.Recovery, rv.Verdict)
+				}
+			}
+		}
+	}
+	in.ForwardOnlyOK = pol.Recovery.AllowForwardOnly && e.ForwardOnlyApproved(ctx, c.Project, res.Digests["releaseSpec"])
+	return pol, in, nil
+}
+
 // revalidate moves DRAFT/WAITING_* campaigns to QUEUED, WAITING_* or POLICY_DENIED.
 func (e *Engine) revalidate(ctx context.Context, project, id string) (*Campaign, error) {
 	c, _, err := e.Get(ctx, project, id)
 	if err != nil {
 		return nil, err
 	}
-	if c.State != domain.StateDraft && c.State != domain.StateWaitingApproval && c.State != domain.StateWaitingInput {
+	switch {
+	case c.State == domain.StateDraft, c.State == domain.StateWaitingApproval, c.State == domain.StateWaitingInput:
+	case c.State == domain.StateValidating && e.stale(c):
+		// A previous validation crashed or errored mid-way: re-enter VALIDATING idempotently.
+	default:
 		return c, nil
 	}
 	if c, err = e.setState(ctx, c, domain.StateValidating, "validate inputs"); err != nil {
@@ -344,7 +512,11 @@ func (e *Engine) revalidate(ctx context.Context, project, id string) (*Campaign,
 	}
 	rel, err := e.GetRelease(ctx, project, c.Release)
 	if err != nil {
-		return nil, err
+		if storage.IsNotFound(err) {
+			// Permanent: never leave the campaign in VALIDATING for the reaper to retry forever.
+			return e.fail(ctx, c, err)
+		}
+		return nil, err // transient: the reaper revalidates the stale VALIDATING record later
 	}
 	reg, dir, err := e.materialize(ctx, rel)
 	if dir != "" {
@@ -360,6 +532,10 @@ func (e *Engine) revalidate(ctx context.Context, project, id string) (*Campaign,
 	}
 	if err := pol.Validate(); err != nil {
 		return e.finish(ctx, c, domain.StatePolicyDenied, domain.VerdictUnsupported, &ErrorInfo{Code: domain.CodePolicyDenied, Message: err.Error()})
+	}
+	if c.Mode != "model" && !slices.Contains(LabRuntimes, spec.Runtime) {
+		return e.finish(ctx, c, domain.StatePolicyDenied, domain.VerdictUnsupported, &ErrorInfo{Code: domain.CodeUnsupported,
+			Message: fmt.Sprintf("runtime profile %s has no lab implementation (implemented: %v); run a model-only campaign or use an implemented profile", spec.Runtime, LabRuntimes)})
 	}
 	budget := pol.Effective(policy.Budget{MaxPlans: spec.Budget.MaxPlans, MaxStates: spec.Budget.MaxStates, MaxTransitions: spec.Budget.MaxTransitions,
 		MaxWallSeconds: spec.Budget.MaxWallSeconds, ParallelLabs: spec.Budget.ParallelLabs, MaxCandidateRuns: spec.Budget.MaxCandidateRuns, SolverTimeoutMs: spec.Budget.SolverTimeoutMs})
@@ -378,8 +554,12 @@ func (e *Engine) revalidate(ctx context.Context, project, id string) (*Campaign,
 			pending = append(pending, a)
 		}
 	}
+	if e.testHookAfterPending != nil {
+		e.testHookAfterPending()
+	}
 	c, err = e.mutate(ctx, project, id, func(x *Campaign) error {
 		x.Budget, x.PolicyID, x.WaitingFor, x.PendingApproval = budget, pol.ID, missing, pending
+		x.ConcurrencyLimit = pol.ConcurrentCampaigns()
 		return nil
 	})
 	if err != nil {
@@ -389,7 +569,15 @@ func (e *Engine) revalidate(ctx context.Context, project, id string) (*Campaign,
 	case len(missing) > 0:
 		return e.setState(ctx, c, domain.StateWaitingInput, fmt.Sprintf("%d inputs missing", len(missing)))
 	case len(pending) > 0:
-		return e.setState(ctx, c, domain.StateWaitingApproval, fmt.Sprintf("%d approvals pending", len(pending)))
+		if c, err = e.setState(ctx, c, domain.StateWaitingApproval, fmt.Sprintf("%d approvals pending", len(pending))); err != nil {
+			return nil, err
+		}
+		// An approval stored while this campaign was VALIDATING was not seen by that approval's own
+		// revalidate (it only lists WAITING_APPROVAL). Re-check now that the state is visible.
+		if e.allApproved(ctx, project, pending) {
+			return e.revalidate(ctx, project, id)
+		}
+		return c, nil
 	}
 	return e.setState(ctx, c, domain.StateQueued, "inputs valid")
 }
@@ -404,6 +592,10 @@ func excludedInvariant(rel *Release, id string) bool {
 }
 
 func (e *Engine) fail(ctx context.Context, c *Campaign, err error) (*Campaign, error) {
+	return e.failF(ctx, c, err, fence{})
+}
+
+func (e *Engine) failF(ctx context.Context, c *Campaign, err error, f fence) (*Campaign, error) {
 	code := domain.CodeOf(err)
 	if code == "" {
 		code = domain.CodeInternal
@@ -412,23 +604,62 @@ func (e *Engine) fail(ctx context.Context, c *Campaign, err error) (*Campaign, e
 	if code == domain.CodeInternal {
 		verdict = domain.VerdictInfraError
 	}
-	return e.finish(ctx, c, domain.StateFailed, verdict, &ErrorInfo{Code: code, Message: err.Error()})
+	return e.finishF(ctx, c, domain.StateFailed, verdict, &ErrorInfo{Code: code, Message: err.Error()}, f)
 }
 
 func (e *Engine) finish(ctx context.Context, c *Campaign, state domain.CampaignState, v domain.Verdict, ei *ErrorInfo) (*Campaign, error) {
+	return e.finishF(ctx, c, state, v, ei, fence{})
+}
+
+// finishF is finish fenced to one execution attempt.
+func (e *Engine) finishF(ctx context.Context, c *Campaign, state domain.CampaignState, v domain.Verdict, ei *ErrorInfo, f fence) (*Campaign, error) {
+	return e.finishWith(ctx, c, state, v, ei, f, false)
+}
+
+// finishStale finishes a campaign whose worker is gone (expired lease: cancel, poison, abandoned
+// CANCELLING). Nothing an earlier attempt stored is evidence for the final state, so its result,
+// summary and bundle link are dropped in the same write (RL-FR-22, RL-FR-26).
+func (e *Engine) finishStale(ctx context.Context, c *Campaign, state domain.CampaignState, v domain.Verdict, ei *ErrorInfo) (*Campaign, error) {
+	return e.finishWith(ctx, c, state, v, ei, fence{}, true)
+}
+
+// dropStaleResult clears the result, summary and bundle link an earlier attempt left on the record.
+func dropStaleResult(x *Campaign) {
+	x.ResultDigest, x.Summary, x.BundleID = "", nil, ""
+}
+
+func (e *Engine) finishWith(ctx context.Context, c *Campaign, state domain.CampaignState, v domain.Verdict, ei *ErrorInfo, f fence, stale bool) (*Campaign, error) {
+	// The fence is checked before the terminal shortcut, and finishing an already terminal record is a
+	// no-op that neither rewrites it nor emits events or outbox rows.
 	out, err := e.mutate(ctx, c.Project, c.ID, func(x *Campaign) error {
+		if err := f.check(x); err != nil {
+			return err
+		}
 		if x.State.Terminal() {
-			return nil
+			return errAlreadyTerminal
 		}
 		if err := e.transition(ctx, x, state, string(v)); err != nil {
 			return err
 		}
 		x.Verdict, x.Error, x.Lease = v, ei, nil
+		if stale {
+			dropStaleResult(x)
+		}
+		if state != domain.StateCompleted {
+			// Only a COMPLETED campaign is represented by a bundle (RL-FR-26).
+			x.BundleID = ""
+		}
 		return nil
 	})
+	if errors.Is(err, errAlreadyTerminal) {
+		cur, _, gerr := e.Get(ctx, c.Project, c.ID)
+		return cur, gerr
+	}
 	if err != nil {
 		return nil, err
 	}
+	e.releaseSlot(ctx, out.Project, out.ID)
+	e.revokeUnlinkedBundle(ctx, out)
 	e.event(ctx, out, "finished", map[string]any{"state": state, "verdict": v, "error": ei})
 	e.outbox(ctx, out)
 	return out, nil
@@ -468,7 +699,9 @@ func (e *Engine) Cancel(ctx context.Context, project, id, by string) (*Campaign,
 		if c, err = e.setState(ctx, c, domain.StateCancelling, "cancel requested by "+by); err != nil {
 			return nil, err
 		}
-		return e.finish(ctx, c, domain.StateCancelled, domain.VerdictInconclusive, nil)
+		// Whatever a dead worker stored (possibly a passing result in PACKAGING) is not evidence for a
+		// cancelled campaign.
+		return e.finishStale(ctx, c, domain.StateCancelled, domain.VerdictInconclusive, nil)
 	}
 	return e.setState(ctx, c, domain.StateCancelling, "cancel requested by "+by)
 }
@@ -482,22 +715,54 @@ func (e *Engine) Retry(ctx context.Context, project, id, by string) (*Campaign, 
 	if c.State != domain.StateFailed && c.State != domain.StateBudgetExhausted && c.Verdict != domain.VerdictInfraError {
 		return nil, domain.E(domain.CodeConflict, "only failed, budget-exhausted or infra-error campaigns can be retried")
 	}
-	// Terminal records are immutable: a retry is a new campaign linked to the original.
-	nc, _, err := e.Start(ctx, project, c.Release, Options{Mode: c.Mode}, by)
+	if c.Replay != nil {
+		// A retry runs the imported bundle inputs again: the bundle's signing key must still be trusted
+		// now, not only at import (RL-NFR-14, RL-T-02). A replay spec without a recorded key cannot be
+		// re-checked and is refused.
+		if c.Replay.KeyID == "" || !slices.Contains(e.trustedKeys(), c.Replay.KeyID) {
+			return nil, domain.E(domain.CodePolicyDenied, "replay campaign %s: bundle %s signing key %q is not trusted any more (or was not recorded); re-import the bundle with a trusted key",
+				c.ID, c.Replay.Bundle, c.Replay.KeyID)
+		}
+	}
+	// Terminal records are immutable: a retry is a new campaign linked to the original. The idempotency
+	// key makes repeated retries of the same campaign return the same new campaign (RL-NFR-09), and the
+	// replay spec is carried over so a resumed replay still verifies against its bundle.
+	// Attempt and RetryOf go into the new campaign's first record: mutating them after Start would race a
+	// worker that already claimed it, and would reset the attempt of a campaign that has been requeued since.
+	nc, created, err := e.Start(ctx, project, c.Release, Options{Mode: c.Mode, Replay: c.Replay, IdempotencyKey: "retry:" + c.ID,
+		attempt: c.Attempt + 1, retryOf: c.ID}, by)
 	if err != nil {
 		return nil, err
 	}
-	nc, err = e.mutate(ctx, project, nc.ID, func(x *Campaign) error { x.Attempt = c.Attempt + 1; return nil })
-	if err == nil {
+	if created {
 		e.event(ctx, nc, "retry-of", map[string]any{"campaign": c.ID})
 	}
-	return nc, err
+	return nc, nil
+}
+
+// trustedKeys is the configured trust list plus this engine's own signing key.
+func (e *Engine) trustedKeys() []string {
+	var keys []string
+	if e.TrustedKeys != nil {
+		keys = append(keys, e.TrustedKeys()...)
+	}
+	if e.Signer != nil {
+		keys = append(keys, bundle.KeyID(e.Signer.Pub))
+	}
+	return keys
 }
 
 // ---------- worker ----------
 
-// claim finds a QUEUED campaign (or one whose lease expired mid-run) and leases it.
-func (e *Engine) claim(ctx context.Context) (*Campaign, error) {
+var claimStates = []domain.CampaignState{domain.StateQueued, domain.StateModeling, domain.StatePlanning, domain.StateProvisioning,
+	domain.StateRehearsing, domain.StateRecoveryTesting, domain.StateVerifying, domain.StatePackaging, domain.StateCancelling}
+
+// claim finds a QUEUED campaign (or one whose lease expired mid-run) and leases it. When only is set,
+// just that campaign is considered. Per-project maxConcurrentCampaigns is respected (RL-NFR-01): every
+// campaign with a live lease counts (also a claimed one still QUEUED before its first stage), and the
+// claim reserves a slot in the per-project slot record with compare-and-swap first, so concurrent
+// workers cannot together exceed the cap.
+func (e *Engine) claim(ctx context.Context, only *string) (*Campaign, error) {
 	projects, err := e.Store.ListAllProjects(ctx)
 	if err != nil {
 		return nil, err
@@ -508,23 +773,67 @@ func (e *Engine) claim(ctx context.Context) (*Campaign, error) {
 	}
 	sort.Strings(ids)
 	now := domain.Now()
+nextProject:
 	for _, p := range ids {
-		for _, st := range []domain.CampaignState{domain.StateQueued, domain.StateModeling, domain.StatePlanning, domain.StateProvisioning,
-			domain.StateRehearsing, domain.StateRecoveryTesting, domain.StateVerifying, domain.StatePackaging, domain.StateCancelling} {
-			recs, _, err := e.Store.List(ctx, storage.KindCampaign, p, storage.ListQuery{Status: string(st), Limit: 50})
+		byState := map[domain.CampaignState][]storage.Record{}
+		live := map[string]bool{}
+		for _, st := range claimStates {
+			recs, _, err := e.Store.List(ctx, storage.KindCampaign, p, storage.ListQuery{Status: string(st), Limit: 200})
 			if err != nil {
 				return nil, err
 			}
+			byState[st] = recs
 			for _, r := range recs {
 				var c Campaign
+				if r.Decode(&c) == nil && c.Lease != nil && c.Lease.Until.After(now) {
+					live[c.ID] = true
+				}
+			}
+		}
+		if e.testHookClaimCounted != nil {
+			e.testHookClaimCounted()
+		}
+		for _, st := range claimStates {
+			for _, r := range byState[st] {
+				var c Campaign
 				if err := r.Decode(&c); err != nil {
+					continue
+				}
+				if only != nil && c.ID != *only {
 					continue
 				}
 				if c.Lease != nil && c.Lease.Until.After(now) {
 					continue
 				}
 				if st == domain.StateCancelling {
-					_, _ = e.finish(ctx, &c, domain.StateCancelled, domain.VerdictInconclusive, nil)
+					// The cancelling worker is gone: nothing it stored is evidence for the cancelled campaign.
+					_, _ = e.finishStale(ctx, &c, domain.StateCancelled, domain.VerdictInconclusive, nil)
+					continue
+				}
+				// A lease released by a graceful shutdown is not a crash; an expired one is, also while the
+				// campaign was still QUEUED (the worker died in GetRelease or materialize).
+				crashed := c.Lease != nil && !c.Lease.Released
+				if st != domain.StateQueued && c.Lease == nil {
+					crashed = true
+				}
+				if crashed && c.Crashes+1 >= MaxAttempts {
+					// Poison campaign: it lost its worker MaxAttempts times. Fail it instead of requeueing.
+					// A result or bundle of an earlier attempt is not evidence for the failed campaign.
+					linked := c.BundleID
+					if e.transition(ctx, &c, domain.StateFailed, string(domain.VerdictInfraError)) == nil {
+						c.Verdict, c.Lease = domain.VerdictInfraError, nil
+						c.Error = &ErrorInfo{Code: domain.CodeInternal, Message: fmt.Sprintf("worker lease expired %d times (limit %d, attempt %d); not requeued again", c.Crashes+1, MaxAttempts, c.Attempt)}
+						dropStaleResult(&c)
+						if _, err := e.save(ctx, &c, r.Version); err == nil {
+							e.releaseSlot(ctx, c.Project, c.ID)
+							if linked != "" {
+								_ = e.revokeBundle(ctx, c.Project, linked, fmt.Sprintf("campaign %s failed (%s); this bundle does not represent it", c.ID, c.Verdict))
+							}
+							e.revokeUnlinkedBundle(ctx, &c)
+							e.event(ctx, &c, "finished", map[string]any{"state": c.State, "verdict": c.Verdict, "error": c.Error})
+							e.outbox(ctx, &c)
+						}
+					}
 					continue
 				}
 				if st != domain.StateQueued {
@@ -532,11 +841,30 @@ func (e *Engine) claim(ctx context.Context) (*Campaign, error) {
 					c.History = append(c.History, Transition{From: c.State, To: domain.StateRetrying, At: now, Reason: "lease expired"})
 					c.History = append(c.History, Transition{From: domain.StateRetrying, To: domain.StateQueued, At: now, Reason: "requeued"})
 					c.State = domain.StateQueued
-					c.Attempt++
 				}
-				c.Lease = &Lease{Worker: e.Worker, Until: now.Add(e.leaseTTL())}
+				if st != domain.StateQueued || c.Lease != nil {
+					// A re-claim is a new attempt (new fence). The crashed attempt's result, summary and
+					// bundle link are dropped: they must never show while the campaign runs again, nor stay
+					// on it if the new attempt ends before it stores its own result (RL-FR-22). The bundle is
+					// only unlinked: an attempt that reaches the same verdict re-links it (RL-NFR-09), and
+					// any other end revokes it.
+					c.Attempt++
+					if crashed {
+						c.Crashes++
+					}
+					dropStaleResult(&c)
+				}
+				until := now.Add(e.leaseTTL())
+				token, ok, err := e.reserveSlot(ctx, &c, live, until)
+				if err != nil || !ok {
+					continue // project at its cap, campaign held by another worker (or slot store unavailable)
+				}
+				c.Lease = &Lease{Worker: e.Worker, Until: until}
 				if _, err := e.save(ctx, &c, r.Version); err != nil {
-					continue // another worker won
+					// Another worker won: free only this reservation, and do not reserve anything else in
+					// this project from the listing that is now stale; the next poll re-lists it.
+					e.releaseOwnSlot(ctx, c.Project, c.ID, slotHolder{Worker: e.Worker, Attempt: c.Attempt, Token: token})
+					continue nextProject
 				}
 				return &c, nil
 			}
@@ -545,23 +873,66 @@ func (e *Engine) claim(ctx context.Context) (*Campaign, error) {
 	return nil, nil
 }
 
-// heartbeat extends the lease and propagates cancellation into ctx.
+// reap revalidates DRAFT/VALIDATING campaigns left behind by a crashed or failed validation.
+func (e *Engine) reap(ctx context.Context) {
+	projects, err := e.Store.ListAllProjects(ctx)
+	if err != nil {
+		return
+	}
+	for _, p := range projects {
+		for _, st := range []domain.CampaignState{domain.StateDraft, domain.StateValidating} {
+			recs, _, err := e.Store.List(ctx, storage.KindCampaign, p.ID, storage.ListQuery{Status: string(st), Limit: 50})
+			if err != nil {
+				continue
+			}
+			for _, r := range recs {
+				var c Campaign
+				if r.Decode(&c) == nil && e.stale(&c) {
+					_, _ = e.revalidate(ctx, p.ID, c.ID)
+				}
+			}
+		}
+	}
+}
+
+// heartbeat extends the lease (and the project slot) and propagates cancellation into ctx. Only a lost
+// lease (fence conflict, record gone) cancels at once; a transient store error is retried at the next
+// tick and cancels the run only once the lease it still holds has actually expired (RL-NFR-10).
 func (e *Engine) heartbeat(ctx context.Context, c *Campaign, cancel context.CancelFunc) {
 	t := time.NewTicker(e.leaseTTL() / 3)
 	defer t.Stop()
+	f := fence{worker: e.Worker, attempt: c.Attempt}
+	until := domain.Now().Add(e.leaseTTL())
+	if c.Lease != nil {
+		until = c.Lease.Until
+	}
+	bg := context.WithoutCancel(ctx)
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			x, err := e.mutate(context.WithoutCancel(ctx), c.Project, c.ID, func(x *Campaign) error {
-				if x.Lease == nil || x.Lease.Worker != e.Worker {
-					return domain.E(domain.CodeConflict, "lease lost")
+			x, err := e.mutate(bg, c.Project, c.ID, func(x *Campaign) error {
+				if f.check(x) != nil {
+					return errLeaseLost
 				}
 				x.Lease.Until = domain.Now().Add(e.leaseTTL())
 				return nil
 			})
-			if err != nil || x.CancelRequested {
+			switch {
+			case errors.Is(err, errLeaseLost) || storage.IsNotFound(err):
+				cancel()
+				return
+			case err != nil:
+				if !domain.Now().Before(until) {
+					cancel()
+					return
+				}
+				continue
+			}
+			until = x.Lease.Until
+			e.extendSlot(bg, x, until)
+			if x.CancelRequested {
 				cancel()
 				return
 			}
@@ -571,7 +942,12 @@ func (e *Engine) heartbeat(ctx context.Context, c *Campaign, cancel context.Canc
 
 // RunOnce claims and executes one campaign. It reports whether work was found.
 func (e *Engine) RunOnce(ctx context.Context) (bool, error) {
-	c, err := e.claim(ctx)
+	return e.runOnce(ctx, nil)
+}
+
+func (e *Engine) runOnce(ctx context.Context, only *string) (bool, error) {
+	e.reap(ctx)
+	c, err := e.claim(ctx, only)
 	if err != nil || c == nil {
 		return false, err
 	}

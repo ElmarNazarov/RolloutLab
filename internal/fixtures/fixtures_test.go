@@ -71,3 +71,35 @@ func TestRejectsHostileProfile(t *testing.T) {
 		t.Fatal("quoting")
 	}
 }
+
+// RL-FR-06: forcing missing edge classes is deterministic (byte-identical SQL for the same profile
+// and seed, independent of map iteration order) and honours the effective (overridden) row count.
+func TestEnsureEdgeClassesDeterministic(t *testing.T) {
+	mk := func() *Profile {
+		p := &Profile{ID: "p", Tables: []Table{{Name: "t", Rows: 0, Columns: map[string]Column{}}}}
+		for _, c := range []string{"a", "b", "c", "d", "e", "f", "g", "h"} {
+			p.Tables[0].Columns[c] = Column{Gen: "const", Value: "v", EdgeClass: "edge-" + c}
+		}
+		return p
+	}
+	var first string
+	for i := 0; i < 20; i++ {
+		p := mk()
+		g, err := Generate(p, 1, 3)
+		if err != nil {
+			t.Fatal(err)
+		}
+		missing := EnsureEdgeClasses(p, g)
+		if len(missing) != 8 {
+			t.Fatalf("rowsOverride ignored: missing=%v", missing)
+		}
+		if i == 0 {
+			first = g.SQL
+		} else if g.SQL != first {
+			t.Fatal("edge-class SQL depends on map iteration order")
+		}
+	}
+	if !strings.Contains(first, `SET "a" = NULL`) || strings.Index(first, `SET "a"`) > strings.Index(first, `SET "h"`) {
+		t.Fatalf("columns not in sorted order:\n%s", first)
+	}
+}

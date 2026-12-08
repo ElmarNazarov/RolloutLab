@@ -59,7 +59,7 @@ func TestReconcile(t *testing.T) {
 			_, _ = w.Write([]byte(`{"id":"cmp_1","state":"QUEUED","verdict":"PENDING"}`))
 		case r.Method == "GET":
 			_ = json.NewEncoder(w).Encode(map[string]any{"id": "cmp_1", "state": state, "verdict": map[bool]string{true: "TESTED_PASS", false: "PENDING"}[state == "COMPLETED"],
-				"resultDigest": "sha256:ev", "summary": map[string]any{"gate": map[string]any{"passed": state == "COMPLETED", "exitCode": 0}}})
+				"resultDigest": "sha256:ev", "summary": map[string]any{"gate": map[string]any{"passed": state == "COMPLETED", "exitCode": 0, "mode": "strict", "outcome": "TESTED_PASS"}}})
 		}
 	}))
 	defer rl.Close()
@@ -90,5 +90,74 @@ func TestInClusterOnly(t *testing.T) {
 	t.Setenv("KUBERNETES_SERVICE_HOST", "")
 	if _, err := InCluster(); err == nil {
 		t.Fatal("operator must refuse to run outside a cluster")
+	}
+}
+
+// RL-FR-35, RL-T-09, RL-FR-22: a campaign without a complete stored passing gate, or whose passing gate
+// is not backed by state COMPLETED and verdict TESTED_PASS, is never mirrored as exit 0. The exit code
+// comes from policy.CampaignGate (shared with mcpserver and cli): an incomplete stored gate fails closed
+// (4), a blocking stored gate keeps its strict code (advisory outcomes mapped), and otherwise
+// POLICY_DENIED gives 2, FAILED or INFRA_ERROR gives 5, anything else 4. GatePassed stays false.
+func TestReconcileNoGateDecisionNeverExitsZero(t *testing.T) {
+	cases := []struct {
+		name, body string
+		want       int
+	}{
+		{"completed-summary-null", `{"id":"cmp_1","state":"COMPLETED","verdict":"TESTED_PASS","summary":null}`, 4},
+		{"completed-no-summary", `{"id":"cmp_1","state":"COMPLETED","verdict":"INCONCLUSIVE"}`, 4},
+		{"completed-incomplete-gate", `{"id":"cmp_1","state":"COMPLETED","verdict":"TESTED_PASS","summary":{"gate":{"passed":true,"exitCode":0}}}`, 4},
+		{"completed-gate-mode-only", `{"id":"cmp_1","state":"COMPLETED","verdict":"TESTED_PASS","summary":{"gate":{"passed":true,"exitCode":0,"mode":"strict"}}}`, 4},
+		{"policy-denied-no-summary", `{"id":"cmp_1","state":"POLICY_DENIED","verdict":"INCONCLUSIVE","summary":null}`, 2},
+		{"failed-no-summary", `{"id":"cmp_1","state":"FAILED","verdict":"INCONCLUSIVE"}`, 5},
+		{"infra-error-no-summary", `{"id":"cmp_1","state":"COMPLETED","verdict":"INFRA_ERROR"}`, 5},
+		{"running-no-summary", `{"id":"cmp_1","state":"REHEARSING","verdict":"PENDING"}`, 4},
+		{"complete-blocking-gate", `{"id":"cmp_1","state":"COMPLETED","verdict":"NO_TESTED_PLAN","summary":{"gate":{"passed":false,"exitCode":0,"mode":"strict","outcome":"NO_TESTED_PLAN"}}}`, 4},
+		// A passing gate left over from an interrupted attempt, or read before the campaign completed, never passes.
+		{"failed-stale-pass", `{"id":"cmp_1","state":"FAILED","verdict":"INFRA_ERROR","summary":{"gate":{"passed":true,"exitCode":0,"mode":"strict","outcome":"TESTED_PASS"}}}`, 5},
+		{"cancelled-stale-pass", `{"id":"cmp_1","state":"CANCELLED","verdict":"INCONCLUSIVE","summary":{"gate":{"passed":true,"exitCode":0,"mode":"strict","outcome":"TESTED_PASS"}}}`, 4},
+		{"packaging-pass", `{"id":"cmp_1","state":"PACKAGING","verdict":"PENDING","summary":{"gate":{"passed":true,"exitCode":0,"mode":"strict","outcome":"TESTED_PASS"}}}`, 4},
+		// A stored advisory decision maps to the strict code of its outcome, like the CLI gate and MCP.
+		{"advisory-observed-unsafe", `{"id":"cmp_1","state":"COMPLETED","verdict":"OBSERVED_UNSAFE","summary":{"gate":{"passed":false,"exitCode":0,"mode":"advisory","outcome":"ADVISORY_OBSERVED_UNSAFE"}}}`, 3},
+		{"advisory-infra", `{"id":"cmp_1","state":"FAILED","verdict":"INFRA_ERROR","summary":{"gate":{"passed":false,"exitCode":0,"mode":"advisory","outcome":"ADVISORY_INFRA_ERROR"}}}`, 5},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rl := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			defer rl.Close()
+			o := &Operator{RL: &RolloutLab{Base: rl.URL, Token: "svc", HTTP: rl.Client()}, Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Now: time.Now}
+			var run Run
+			run.Spec = RunSpec{Project: "demo", ReleaseID: "rel_1", SpecDigest: "sha256:aa"}
+			run.Status = RunStatus{Phase: "Running", CampaignID: "cmp_1"}
+			st := o.reconcileOne(context.Background(), run)
+			if st.GatePassed || st.GateExitCode == 0 || st.GateExitCode != tc.want {
+				t.Fatalf("gatePassed=%v exit=%d, want blocking exit %d", st.GatePassed, st.GateExitCode, tc.want)
+			}
+			// Advisory keeps exit 0 but never reports a pass.
+			run.Spec.Policy = "advisory"
+			st = o.reconcileOne(context.Background(), run)
+			if st.GatePassed || st.GateExitCode != 0 {
+				t.Fatalf("advisory: gatePassed=%v exit=%d", st.GatePassed, st.GateExitCode)
+			}
+		})
+	}
+}
+
+// RL-FR-35: an advisory RehearsalRun always reports gateExitCode 0, and gatePassed is true only for a
+// COMPLETED campaign with a complete passing gate; a strict run of the same campaign reports exit 0 too.
+func TestAdvisoryPassMirrored(t *testing.T) {
+	body := `{"id":"cmp_1","state":"COMPLETED","verdict":"TESTED_PASS","summary":{"gate":{"passed":true,"exitCode":0,"mode":"strict","outcome":"TESTED_PASS"}}}`
+	rl := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte(body)) }))
+	defer rl.Close()
+	o := &Operator{RL: &RolloutLab{Base: rl.URL, Token: "svc", HTTP: rl.Client()}, Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Now: time.Now}
+	for _, pol := range []string{"strict", "advisory"} {
+		var run Run
+		run.Spec = RunSpec{Project: "demo", ReleaseID: "rel_1", SpecDigest: "sha256:aa", Policy: pol}
+		run.Status = RunStatus{Phase: "Running", CampaignID: "cmp_1"}
+		st := o.reconcileOne(context.Background(), run)
+		if !st.GatePassed || st.GateExitCode != 0 {
+			t.Fatalf("%s: gatePassed=%v exit=%d", pol, st.GatePassed, st.GateExitCode)
+		}
 	}
 }

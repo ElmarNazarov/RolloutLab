@@ -18,6 +18,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
 	"strings"
 	"time"
@@ -84,29 +85,67 @@ type Signer struct {
 	Pub  ed25519.PublicKey
 }
 
+// KeyID is the full SHA-256 fingerprint of an ed25519 public key ("ed25519:" + 64 hex). Trust
+// decisions compare this whole value, never a truncated id (RL-FR-27, RL-T-24).
 func KeyID(pub ed25519.PublicKey) string {
+	h := sha256.Sum256(pub)
+	return "ed25519:" + hex.EncodeToString(h[:])
+}
+
+// ShortKeyID is a 64-bit display id. It is for humans only and never establishes trust.
+func ShortKeyID(pub ed25519.PublicKey) string {
 	h := sha256.Sum256(pub)
 	return "ed25519:" + hex.EncodeToString(h[:8])
 }
 
+var fullKeyID = regexp.MustCompile(`^ed25519:[0-9a-f]{64}$`)
+
+// ValidateTrustAnchors refuses trust anchors that are not full fingerprints (for example the
+// legacy truncated 16-hex ids), so a weak or mistyped anchor fails loudly instead of silently.
+func ValidateTrustAnchors(keys []string) error {
+	for _, k := range keys {
+		if !fullKeyID.MatchString(k) {
+			return domain.E(domain.CodeInvalidInput,
+				"trusted key %q is not a full ed25519 SHA-256 fingerprint (ed25519:<64 hex>) or a base64 ed25519 public key", k)
+		}
+	}
+	return nil
+}
+
 // LoadOrCreateSigner reads an ed25519 seed (hex) from path, creating it with 0600 if absent.
+// Creation is atomic (a fully written temp file is hard-linked into place; on filesystems
+// without hard links an exclusive create is used instead), so concurrent first starts converge
+// on one key. On POSIX hosts a key readable by group or other is refused.
 func LoadOrCreateSigner(p string) (*Signer, error) {
 	b, err := os.ReadFile(p)
 	if os.IsNotExist(err) {
-		_, priv, gerr := ed25519.GenerateKey(rand.Reader)
-		if gerr != nil {
-			return nil, gerr
-		}
-		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+		if err := createSigningKey(p); err != nil {
 			return nil, err
 		}
-		if err := os.WriteFile(p, []byte(hex.EncodeToString(priv.Seed())), 0o600); err != nil {
-			return nil, err
+		b, err = os.ReadFile(p)
+	}
+	if err == nil && len(strings.TrimSpace(string(b))) < 2*ed25519.SeedSize {
+		// Possibly another process mid-way through the no-hard-link fallback; wait for it.
+		if err = waitForCompleteKey(p, 2*ed25519.SeedSize); err == nil {
+			b, err = os.ReadFile(p)
 		}
-		return &Signer{Priv: priv, Pub: priv.Public().(ed25519.PublicKey)}, nil
 	}
 	if err != nil {
 		return nil, err
+	}
+	// Known deployment constraint: volumes that add group/other bits to every file (Kubernetes
+	// pod securityContext.fsGroup on the data PVC, Docker Desktop bind mounts showing 0777) make
+	// this check refuse the key. Do not set fsGroup on the data volume and do not bind-mount
+	// ROLLOUTLAB_HOME from such a filesystem.
+	if runtime.GOOS != "windows" {
+		fi, err := os.Stat(p)
+		if err != nil {
+			return nil, err
+		}
+		if fi.Mode().Perm()&0o077 != 0 {
+			return nil, domain.E(domain.CodePolicyDenied,
+				"signing key %s has permissions %o; it must not be accessible by group or other (chmod 600)", p, fi.Mode().Perm())
+		}
 	}
 	seed, err := hex.DecodeString(strings.TrimSpace(string(b)))
 	if err != nil || len(seed) != ed25519.SeedSize {
@@ -114,6 +153,84 @@ func LoadOrCreateSigner(p string) (*Signer, error) {
 	}
 	priv := ed25519.NewKeyFromSeed(seed)
 	return &Signer{Priv: priv, Pub: priv.Public().(ed25519.PublicKey)}, nil
+}
+
+// createSigningKey writes a new seed to a private temp file and links it to p. If another process
+// won the race, its key is kept and ours is discarded.
+func createSigningKey(p string) error {
+	_, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		return err
+	}
+	dir := filepath.Dir(p)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(dir, ".signing.key-*")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	defer os.Remove(tmpName)
+	if err := tmp.Chmod(0o600); err != nil && runtime.GOOS != "windows" {
+		tmp.Close()
+		return err
+	}
+	if _, err := tmp.WriteString(hex.EncodeToString(priv.Seed())); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	err = linkFile(tmpName, p)
+	if err == nil || os.IsExist(err) {
+		return nil
+	}
+	// The filesystem may not support hard links (vfat, some FUSE/SMB-backed volumes): fall back to
+	// an exclusive create. Readers racing this path may briefly see a partial file, so a loser of
+	// the race waits for the winner's seed to be complete.
+	return createSigningKeyExclusive(p, hex.EncodeToString(priv.Seed()))
+}
+
+// linkFile is os.Link; a variable so tests can simulate filesystems without hard-link support.
+var linkFile = os.Link
+
+func createSigningKeyExclusive(p, seedHex string) error {
+	f, err := os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if os.IsExist(err) {
+		return waitForCompleteKey(p, len(seedHex))
+	}
+	if err != nil {
+		return err
+	}
+	if _, err := f.WriteString(seedHex); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		f.Close()
+		return err
+	}
+	return f.Close()
+}
+
+func waitForCompleteKey(p string, n int) error {
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		b, err := os.ReadFile(p)
+		if err == nil && len(strings.TrimSpace(string(b))) >= n {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return domain.E(domain.CodeInvalidInput, "signing key %s is incomplete", p)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 }
 
 var safePath = regexp.MustCompile(`^[A-Za-z0-9._/-]{1,256}$`)
@@ -136,6 +253,9 @@ func Build(m Manifest, files map[string][]byte, s *Signer) ([]byte, *Manifest, e
 	if m.CreatedAt == "" {
 		m.CreatedAt = domain.Now().Format(time.RFC3339)
 	}
+	if err := checkTimes(&m); err != nil {
+		return nil, nil, err
+	}
 	names := make([]string, 0, len(files))
 	for n := range files {
 		if !validPath(n) || n == "manifest.json" || n == "signature.json" {
@@ -145,10 +265,8 @@ func Build(m Manifest, files map[string][]byte, s *Signer) ([]byte, *Manifest, e
 	}
 	sort.Strings(names)
 	m.Files = nil
-	var checks strings.Builder
 	for _, n := range names {
 		m.Files = append(m.Files, FileRef{Path: n, SHA256: sum(files[n]), Size: int64(len(files[n]))})
-		fmt.Fprintf(&checks, "%s  %s\n", sum(files[n]), n)
 	}
 	if err := releases.ValidateJSON(schemas.Bundle, m); err != nil {
 		return nil, nil, err
@@ -177,7 +295,7 @@ func Build(m Manifest, files map[string][]byte, s *Signer) ([]byte, *Manifest, e
 	if err := write("signature.json", sb); err != nil {
 		return nil, nil, err
 	}
-	if err := write("checksums.sha256", []byte(checks.String())); err != nil {
+	if err := write("checksums.sha256", checksums(m.Files)); err != nil {
 		return nil, nil, err
 	}
 	for _, n := range names {
@@ -189,6 +307,30 @@ func Build(m Manifest, files map[string][]byte, s *Signer) ([]byte, *Manifest, e
 		return nil, nil, err
 	}
 	return buf.Bytes(), &m, nil
+}
+
+// checksums renders checksums.sha256 (sha256sum format) from the signed file list. Inspect
+// requires byte equality, so the file is effectively covered by the manifest signature.
+func checksums(files []FileRef) []byte {
+	var b strings.Builder
+	for _, f := range files {
+		fmt.Fprintf(&b, "%s  %s\n", f.SHA256, f.Path)
+	}
+	return []byte(b.String())
+}
+
+// checkTimes requires createdAt and (when present) expiresAt to be RFC 3339 timestamps: an
+// unparsable expiry must never mean "does not expire" (RL-FR-27).
+func checkTimes(m *Manifest) error {
+	if _, err := time.Parse(time.RFC3339, m.CreatedAt); err != nil {
+		return domain.E(domain.CodeInvalidInput, "createdAt %q is not an RFC 3339 timestamp", m.CreatedAt)
+	}
+	if m.ExpiresAt != "" {
+		if _, err := time.Parse(time.RFC3339, m.ExpiresAt); err != nil {
+			return domain.E(domain.CodeInvalidInput, "expiresAt %q is not an RFC 3339 timestamp", m.ExpiresAt)
+		}
+	}
+	return nil
 }
 
 // Report is the result of inspecting an untrusted bundle.
@@ -292,6 +434,11 @@ func Inspect(data []byte, trusted []string, now time.Time) *Report {
 			bad("unlisted file %s", name)
 		}
 	}
+	if cb, ok := r.Files["checksums.sha256"]; !ok {
+		bad("checksums.sha256 missing")
+	} else if !bytes.Equal(cb, checksums(m.Files)) {
+		bad("checksums.sha256 does not match the signed manifest file list")
+	}
 	var sig Signature
 	if sb, ok := r.Files["signature.json"]; !ok {
 		bad("signature.json missing")
@@ -304,19 +451,32 @@ func Inspect(data []byte, trusted []string, now time.Time) *Report {
 			bad("signature encoding invalid")
 		} else {
 			r.KeyID = KeyID(pub)
-			r.SignatureValid = ed25519.Verify(pub, mb, val) && sig.KeyID == r.KeyID
+			// keyId is a label; bundles from before full fingerprints carry the short form.
+			labelOK := sig.KeyID == r.KeyID || sig.KeyID == ShortKeyID(pub)
+			r.SignatureValid = ed25519.Verify(pub, mb, val) && labelOK
 			if !r.SignatureValid {
 				bad("signature does not verify")
-			}
-			for _, t := range trusted {
-				if t == r.KeyID {
-					r.Trusted = true
+			} else {
+				// Trust compares the full fingerprint and only for a verified signature.
+				for _, t := range trusted {
+					if t == r.KeyID {
+						r.Trusted = true
+					}
 				}
 			}
 		}
 	}
+	if _, err := time.Parse(time.RFC3339, m.CreatedAt); err != nil {
+		bad("createdAt %q is not an RFC 3339 timestamp", m.CreatedAt)
+	}
 	if m.ExpiresAt != "" {
-		if t, err := time.Parse(time.RFC3339, m.ExpiresAt); err == nil && now.After(t) {
+		t, err := time.Parse(time.RFC3339, m.ExpiresAt)
+		switch {
+		case err != nil:
+			// Unknown expiry is treated as expired: never as "valid forever".
+			r.Expired = true
+			bad("expiresAt %q is not an RFC 3339 timestamp", m.ExpiresAt)
+		case now.After(t):
 			r.Expired = true
 			bad("bundle expired at %s", m.ExpiresAt)
 		}
@@ -325,13 +485,21 @@ func Inspect(data []byte, trusted []string, now time.Time) *Report {
 	return r
 }
 
-// TrustedKeys parses a comma-separated key id list (ROLLOUTLAB_TRUSTED_KEYS).
+// TrustedKeys parses ROLLOUTLAB_TRUSTED_KEYS: comma-separated full fingerprints
+// (ed25519:<64 hex>) or base64 ed25519 public keys, which are normalized to their fingerprint.
+// Other entries are kept verbatim so ValidateTrustAnchors can reject them loudly; they never match.
 func TrustedKeys(s string) []string {
 	var out []string
 	for _, k := range strings.Split(s, ",") {
-		if k = strings.TrimSpace(k); k != "" {
-			out = append(out, k)
+		if k = strings.TrimSpace(k); k == "" {
+			continue
 		}
+		if !strings.HasPrefix(k, "ed25519:") {
+			if pub, err := base64.StdEncoding.DecodeString(k); err == nil && len(pub) == ed25519.PublicKeySize {
+				k = KeyID(pub)
+			}
+		}
+		out = append(out, k)
 	}
 	return out
 }

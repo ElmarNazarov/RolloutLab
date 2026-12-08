@@ -189,8 +189,15 @@ func value(c Column, r *rng, row int) string {
 func EnsureEdgeClasses(p *Profile, g *Generated) []string {
 	var missing []string
 	for _, t := range p.Tables {
-		for c, col := range t.Columns {
-			if col.EdgeClass != "" && g.EdgeClasses[col.EdgeClass] == 0 && t.Rows > 0 {
+		cols := make([]string, 0, len(t.Columns))
+		for c := range t.Columns {
+			cols = append(cols, c)
+		}
+		sort.Strings(cols) // deterministic SQL and digest (RL-FR-06)
+		for _, c := range cols {
+			col := t.Columns[c]
+			// g.Rows holds the effective row count (rowsOverride included).
+			if col.EdgeClass != "" && g.EdgeClasses[col.EdgeClass] == 0 && g.Rows[t.Name] > 0 {
 				missing = append(missing, col.EdgeClass)
 				g.SQL += fmt.Sprintf("UPDATE %s SET %s = NULL WHERE ctid = (SELECT ctid FROM %s LIMIT 1);\n",
 					QuoteIdent(t.Name), QuoteIdent(c), QuoteIdent(t.Name))

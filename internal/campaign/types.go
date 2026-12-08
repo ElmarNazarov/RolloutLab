@@ -4,6 +4,8 @@
 package campaign
 
 import (
+	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/rolloutlab/rolloutlab/internal/compiler"
@@ -20,7 +22,7 @@ type Release struct {
 	ID        string                  `json:"id"`
 	Project   string                  `json:"project"`
 	SpecFile  string                  `json:"specFile"`
-	Source    string                  `json:"source"`   // registry directory it was imported from
+	Source    string                  `json:"source"`   // registry directory it was imported from, or ReplaySourcePrefix+bundle id
 	Snapshot  map[string]string       `json:"snapshot"` // path -> CAS digest
 	Resolved  *releases.Resolved      `json:"resolved"`
 	Missing   []releases.MissingInput `json:"missing,omitempty"`
@@ -29,9 +31,27 @@ type Release struct {
 	CreatedAt time.Time               `json:"createdAt"`
 }
 
+// ReplaySourcePrefix marks Release.Source of a release imported from a replay bundle. It is a stable,
+// non-path marker (the extraction temp dir is deleted after import). It keeps the "rl-replay-" prefix so
+// checks keyed on the old temp-dir base name keep recognising replay releases.
+const ReplaySourcePrefix = "rl-replay-bundle:"
+
+// IsReplay reports whether the release was imported from a replay bundle. Such releases are started only
+// through the replay path (after the bundle signer was checked). Old records whose Source is the deleted
+// rl-replay-* temp directory are recognised too.
+func (r *Release) IsReplay() bool {
+	if r == nil {
+		return false
+	}
+	return strings.HasPrefix(r.Source, ReplaySourcePrefix) || strings.HasPrefix(filepath.Base(r.Source), "rl-replay-")
+}
+
 type Lease struct {
 	Worker string    `json:"worker"`
 	Until  time.Time `json:"until"`
+	// Released marks a lease given up by a graceful worker shutdown (not a crash): requeueing it does
+	// not count toward the poison cap (RL-NFR-10).
+	Released bool `json:"released,omitempty"`
 }
 
 type Transition struct {
@@ -51,6 +71,10 @@ type Options struct {
 	Mode           string      `json:"mode"` // full | model
 	IdempotencyKey string      `json:"idempotencyKey,omitempty"`
 	Replay         *ReplaySpec `json:"replay,omitempty"`
+	// attempt and retryOf are set only by Retry (never by API callers) and are written in the campaign's
+	// first record, so no later write can race a worker's (worker, attempt) fence (RL-NFR-10).
+	attempt int
+	retryOf string
 }
 
 // ReplaySpec is what a replay must reproduce (taken from a verified bundle).
@@ -59,6 +83,11 @@ type ReplaySpec struct {
 	Verdict  string   `json:"verdict"`
 	IRDigest string   `json:"irDigest"`
 	Actions  []string `json:"actions,omitempty"`
+	// Digests the signed manifest binds the bundle to; the replayed release must reproduce them.
+	ReleaseSpecDigest string `json:"releaseSpecDigest,omitempty"`
+	ReleaseDigest     string `json:"releaseDigest,omitempty"`
+	// KeyID is the bundle's signing key; Retry re-checks that it is still trusted (RL-NFR-14).
+	KeyID string `json:"keyId,omitempty"`
 }
 
 // ReplayReport compares a fresh replay with the bundle it came from.
@@ -67,36 +96,42 @@ type ReplayReport struct {
 	IRDigestMatch bool     `json:"irDigestMatch"`
 	PlanMatch     bool     `json:"planMatch"`
 	VerdictMatch  bool     `json:"verdictMatch"`
+	InputsMatch   bool     `json:"inputsMatch"`
 	Matches       bool     `json:"matches"`
 	Differences   []string `json:"differences,omitempty"`
 }
 
 type Campaign struct {
-	ID              string                  `json:"id"`
-	Project         string                  `json:"project"`
-	Release         string                  `json:"release"`
-	State           domain.CampaignState    `json:"state"`
-	Verdict         domain.Verdict          `json:"verdict"`
-	Mode            string                  `json:"mode"`
-	IdempotencyKey  string                  `json:"idempotencyKey,omitempty"`
-	Replay          *ReplaySpec             `json:"replay,omitempty"`
-	CreatedBy       string                  `json:"createdBy"`
-	Attempt         int                     `json:"attempt"`
-	Budget          policy.Budget           `json:"budget"`
-	PolicyID        string                  `json:"policyId"`
-	Lease           *Lease                  `json:"lease,omitempty"`
-	CancelRequested bool                    `json:"cancelRequested,omitempty"`
-	Error           *ErrorInfo              `json:"error,omitempty"`
-	WaitingFor      []releases.MissingInput `json:"waitingFor,omitempty"`
-	PendingApproval []releases.Approvable   `json:"pendingApproval,omitempty"`
-	ResultDigest    string                  `json:"resultDigest,omitempty"`
-	PlanDigest      string                  `json:"planDigest,omitempty"`
-	GraphDigest     string                  `json:"graphDigest,omitempty"`
-	BundleID        string                  `json:"bundleId,omitempty"`
-	Summary         *Summary                `json:"summary,omitempty"`
-	History         []Transition            `json:"history"`
-	CreatedAt       time.Time               `json:"createdAt"`
-	UpdatedAt       time.Time               `json:"updatedAt"`
+	ID             string               `json:"id"`
+	Project        string               `json:"project"`
+	Release        string               `json:"release"`
+	State          domain.CampaignState `json:"state"`
+	Verdict        domain.Verdict       `json:"verdict"`
+	Mode           string               `json:"mode"`
+	IdempotencyKey string               `json:"idempotencyKey,omitempty"`
+	Replay         *ReplaySpec          `json:"replay,omitempty"`
+	CreatedBy      string               `json:"createdBy"`
+	Attempt        int                  `json:"attempt"`
+	RetryOf        string               `json:"retryOf,omitempty"`
+	// Crashes counts lease expiries (worker lost without releasing the lease); MaxAttempts caps it.
+	Crashes int `json:"crashes,omitempty"`
+	// ConcurrencyLimit is the policy's effective per-project maxConcurrentCampaigns (0 = not set).
+	ConcurrencyLimit int                     `json:"concurrencyLimit,omitempty"`
+	Budget           policy.Budget           `json:"budget"`
+	PolicyID         string                  `json:"policyId"`
+	Lease            *Lease                  `json:"lease,omitempty"`
+	CancelRequested  bool                    `json:"cancelRequested,omitempty"`
+	Error            *ErrorInfo              `json:"error,omitempty"`
+	WaitingFor       []releases.MissingInput `json:"waitingFor,omitempty"`
+	PendingApproval  []releases.Approvable   `json:"pendingApproval,omitempty"`
+	ResultDigest     string                  `json:"resultDigest,omitempty"`
+	PlanDigest       string                  `json:"planDigest,omitempty"`
+	GraphDigest      string                  `json:"graphDigest,omitempty"`
+	BundleID         string                  `json:"bundleId,omitempty"`
+	Summary          *Summary                `json:"summary,omitempty"`
+	History          []Transition            `json:"history"`
+	CreatedAt        time.Time               `json:"createdAt"`
+	UpdatedAt        time.Time               `json:"updatedAt"`
 }
 
 // Summary is the small denormalised view shown in lists.

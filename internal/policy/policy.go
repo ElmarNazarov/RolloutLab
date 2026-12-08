@@ -5,6 +5,7 @@ package policy
 import (
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/rolloutlab/rolloutlab/internal/domain"
 )
@@ -56,7 +57,18 @@ const (
 	DefaultWallSeconds   = 1800
 	DefaultCandidateRuns = 3
 	DefaultParallelLabs  = 2
+
+	HardMaxConcurrentCampaigns = 8
+	DefaultConcurrentCampaigns = 2
 )
+
+// ConcurrentCampaigns is the effective per-project cap on campaigns running at the same time (RL-NFR-01).
+func (p Policy) ConcurrentCampaigns() int {
+	if p.Limits.MaxConcurrentCampaigns <= 0 {
+		return DefaultConcurrentCampaigns
+	}
+	return min(p.Limits.MaxConcurrentCampaigns, HardMaxConcurrentCampaigns)
+}
 
 // Builtin returns the default local policy "test-only-v1".
 func Builtin() Policy {
@@ -85,6 +97,10 @@ func (p Policy) Validate() error {
 	}
 	if p.Gate.Mode != "strict" && p.Gate.Mode != "advisory" {
 		return domain.E(domain.CodeInvalidInput, "policy %s: gate.mode must be strict or advisory", p.ID)
+	}
+	// §8.4: "Unknown tests block strict gate"; a strict gate can never treat UNKNOWN as pass.
+	if p.Gate.Mode == "strict" && p.Gate.UnknownIsFailure != nil && !*p.Gate.UnknownIsFailure {
+		return domain.E(domain.CodePolicyDenied, "policy %s: gate.unknownIsFailure:false is not allowed with gate.mode strict", p.ID)
 	}
 	switch p.AI.Provider {
 	case "", "off", "local", "openai", "anthropic":
@@ -169,9 +185,12 @@ const (
 
 // GateInput is what the deterministic gate decides on.
 type GateInput struct {
-	Verdict        domain.Verdict
-	Recovery       []domain.RecoveryVerdict
-	ForwardOnlyOK  bool // explicit, approved forward-only risk
+	Verdict  domain.Verdict
+	Recovery []domain.RecoveryVerdict
+	// ForwardOnlyOK reports a recorded, digest-bound human approval of forward-only risk. It only has
+	// effect when the policy itself sets recovery.allowForwardOnly, and it only waives the
+	// rollback-tested requirement: UNSAFE and UNKNOWN recovery still block.
+	ForwardOnlyOK  bool
 	SignatureValid bool
 	ScopeMatches   bool
 }
@@ -183,6 +202,83 @@ type GateDecision struct {
 	Mode     string `json:"mode"`
 	Outcome  string `json:"outcome"`
 	Reason   string `json:"reason"`
+}
+
+// FailClosed turns an incomplete decision (zero value, or missing mode/outcome, e.g. a result stored
+// before the gate ran) into a blocking INCONCLUSIVE decision. Complete decisions are returned unchanged.
+func (d GateDecision) FailClosed() GateDecision {
+	if d.Mode != "" && d.Outcome != "" {
+		return d
+	}
+	return GateDecision{Passed: false, ExitCode: ExitInconclusive, Mode: "strict", Outcome: "NO_GATE_DECISION",
+		Reason: "no complete gate decision was recorded; nothing is treated as passed"}
+}
+
+// OutcomeExit maps a gate outcome to its strict CI exit code. An ADVISORY_ prefix is ignored, so an
+// advisory decision maps to the code the same outcome has in strict mode. Unknown outcomes are 4.
+func OutcomeExit(outcome string) int {
+	switch strings.TrimPrefix(outcome, "ADVISORY_") {
+	case "TESTED_PASS":
+		return ExitOK
+	case "INVALID_EVIDENCE", "INVALID_POLICY":
+		return ExitPolicy
+	case string(domain.VerdictModelUnsafe), string(domain.VerdictObservedUnsafe), "RECOVERY_UNSAFE":
+		return ExitUnsafe
+	case string(domain.VerdictInfraError):
+		return ExitInfra
+	default:
+		return ExitInconclusive
+	}
+}
+
+// StrictResult is the strict reading of a stored decision, shared by every surface that mirrors a gate
+// (CLI, MCP, operator; RL-FR-22, RL-FR-35). It passes only a complete, consistent TESTED_PASS (passed,
+// exit 0) recorded in strict or advisory mode. Anything else is blocking with a non-zero exit code: the
+// recorded one, or, for an advisory decision (recorded exit 0), the strict code of its outcome, so an
+// ADVISORY_OBSERVED_UNSAFE decision is 3 everywhere. Never (false, 0).
+func (d GateDecision) StrictResult() (passed bool, exitCode int) {
+	d = d.FailClosed()
+	if d.Mode != "strict" && d.Mode != "advisory" {
+		return false, ExitInconclusive
+	}
+	if d.Passed && d.ExitCode == ExitOK && d.Outcome == "TESTED_PASS" {
+		return true, ExitOK
+	}
+	if strings.TrimPrefix(d.Outcome, "ADVISORY_") == "TESTED_PASS" {
+		return false, ExitInconclusive // inconsistent: TESTED_PASS without passed=true and exit 0
+	}
+	if d.ExitCode != ExitOK {
+		return false, d.ExitCode
+	}
+	if code := OutcomeExit(d.Outcome); code != ExitOK {
+		return false, code
+	}
+	return false, ExitInconclusive
+}
+
+// CampaignGate derives the mirrored strict gate of a campaign from its state, verdict and stored gate.
+// A stored passing gate counts only when the campaign is COMPLETED with verdict TESTED_PASS: a gate left
+// over from an interrupted attempt (FAILED, CANCELLED, requeued) or read during PACKAGING never passes
+// (RL-FR-22, RL-FR-26). A stored blocking gate keeps its strict exit code. Otherwise the code comes from
+// the campaign: POLICY_DENIED 2, FAILED or INFRA_ERROR 5, anything else 4. Never (false, 0).
+func CampaignGate(state domain.CampaignState, verdict domain.Verdict, stored *GateDecision) (passed bool, exitCode int) {
+	if stored != nil {
+		p, code := stored.StrictResult()
+		if p && state == domain.StateCompleted && verdict == domain.VerdictTestedPass {
+			return true, ExitOK
+		}
+		if !p {
+			return false, code
+		}
+	}
+	switch {
+	case state == domain.StatePolicyDenied:
+		return false, ExitPolicy
+	case state == domain.StateFailed || verdict == domain.VerdictInfraError:
+		return false, ExitInfra
+	default:
+		return false, ExitInconclusive
+	}
 }
 
 // Decide is the strict/advisory CI gate decision. Unknown is never pass.
@@ -214,20 +310,23 @@ func (p Policy) Decide(in GateInput) GateDecision {
 	default:
 		return fail(ExitInconclusive, string(in.Verdict), fmt.Sprintf("%s is not a tested pass", in.Verdict))
 	}
-	if p.Recovery.RequireRollbackTested && !in.ForwardOnlyOK {
-		ok := slices.Contains(in.Recovery, domain.RecoveryRollbackTested)
-		if !ok {
-			return fail(ExitInconclusive, "RECOVERY_NOT_TESTED", "policy requires a passing rollback experiment")
-		}
-	}
+	// A forward-only exception counts only when the policy permits it AND a human approved it.
+	forward := in.ForwardOnlyOK && p.Recovery.AllowForwardOnly
 	for _, r := range in.Recovery {
-		if r == domain.RecoveryUnsafe && !in.ForwardOnlyOK {
+		if r == domain.RecoveryUnsafe {
 			return fail(ExitUnsafe, "RECOVERY_UNSAFE", "a recovery experiment at a required checkpoint failed")
 		}
 	}
+	// UNKNOWN always blocks: unknownIsFailure:false is rejected for strict gates by Validate, and an
+	// advisory gate never reports pass anyway.
 	for _, r := range in.Recovery {
-		if r == domain.RecoveryUnknown && (p.Gate.UnknownIsFailure == nil || *p.Gate.UnknownIsFailure) && !in.ForwardOnlyOK {
+		if r == domain.RecoveryUnknown {
 			return fail(ExitInconclusive, "RECOVERY_UNKNOWN", "a required recovery checkpoint is UNKNOWN")
+		}
+	}
+	if p.Recovery.RequireRollbackTested && !forward {
+		if !slices.Contains(in.Recovery, domain.RecoveryRollbackTested) {
+			return fail(ExitInconclusive, "RECOVERY_NOT_TESTED", "policy requires a passing rollback experiment")
 		}
 	}
 	if p.Recovery.RequireRestoreTested && !slices.Contains(in.Recovery, domain.RecoveryRestoreTestedWithLoss) {
@@ -235,5 +334,8 @@ func (p Policy) Decide(in GateInput) GateDecision {
 	}
 	d.Passed, d.ExitCode, d.Outcome = true, ExitOK, "TESTED_PASS"
 	d.Reason = "tested candidate, guards and profile only; not a production guarantee"
+	if forward && !slices.Contains(in.Recovery, domain.RecoveryRollbackTested) {
+		d.Reason += "; rollback not tested: approved forward-only exception"
+	}
 	return d
 }
