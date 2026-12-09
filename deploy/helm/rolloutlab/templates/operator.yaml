@@ -38,10 +38,23 @@ spec:
         - name: operator
           image: {{ include "rl.image" . }}
           command: ["/usr/local/bin/rolloutlab-operator"]
+          {{- $inCluster := not .Values.operator.serverURL }}
           env:
-            - {name: ROLLOUTLAB_SERVER, value: {{ .Values.operator.serverURL | quote }}}
+            - {name: ROLLOUTLAB_SERVER, value: {{ .Values.operator.serverURL | default (include "rl.apiURL" .) | quote }}}
             - {name: ROLLOUTLAB_TOKEN_FILE, value: /secrets/token/token}
+            {{- if and $inCluster .Values.api.tls.secretName }}
+            # Trust the in-cluster API's CA (the Kubernetes API client uses the service-account CA).
+            - {name: SSL_CERT_FILE, value: /secrets/api-ca/ca.crt}
+            {{- end }}
           securityContext: {{- include "rl.securityContext" . | nindent 12 }}
-          volumeMounts: [{name: token, mountPath: /secrets/token, readOnly: true}]
-      volumes: [{name: token, secret: {secretName: {{ .Values.operator.tokenSecret }}}}]
+          volumeMounts:
+            - {name: token, mountPath: /secrets/token, readOnly: true}
+            {{- if and $inCluster .Values.api.tls.secretName }}
+            - {name: api-ca, mountPath: /secrets/api-ca, readOnly: true}
+            {{- end }}
+      volumes:
+        - {name: token, secret: {secretName: {{ .Values.operator.tokenSecret }}}}
+        {{- if and $inCluster .Values.api.tls.secretName }}
+        - {name: api-ca, secret: {secretName: {{ .Values.api.tls.secretName }}, items: [{key: {{ .Values.api.tls.caKey | default "ca.crt" }}, path: ca.crt}]}}
+        {{- end }}
 {{- end }}

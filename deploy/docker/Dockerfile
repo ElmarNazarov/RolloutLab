@@ -28,5 +28,8 @@ ENV ROLLOUTLAB_HOME=/var/lib/rolloutlab ROLLOUTLAB_PLANNER=/usr/local/bin/rollou
 USER 10001
 VOLUME /var/lib/rolloutlab
 EXPOSE 8480
+# With a Docker socket, `serve` (in-process worker) expands the wildcard listen address to the
+# container's non-lab interface addresses at start-up, so lab guests on the lab networks the worker
+# joins cannot reach the API, /mcp or the webhook receiver (RL-FR-11, RL-NFR-12).
 ENTRYPOINT ["/usr/local/bin/rolloutlab"]
 CMD ["serve", "--listen", "0.0.0.0:8480", "--plaintext-behind-proxy"]
