@@ -14,7 +14,11 @@ spec:
       containers:
         - name: web
           image: {{ .Values.web.image.repository }}:{{ .Values.web.image.tag }}
-          env: [{name: ROLLOUTLAB_API_URL, value: "http://rolloutlab-api:8480"}]
+          env:
+            - {name: ROLLOUTLAB_API_URL, value: {{ include "rl.apiURL" . | quote }}}
+            {{- if .Values.api.tls.secretName }}
+            - {name: NODE_EXTRA_CA_CERTS, value: /secrets/api-ca/ca.crt}
+            {{- end }}
           ports: [{name: http, containerPort: 3000}]
           securityContext:
             runAsNonRoot: true
@@ -22,8 +26,16 @@ spec:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
             capabilities: {drop: [ALL]}
-          volumeMounts: [{name: tmp, mountPath: /tmp}]
-      volumes: [{name: tmp, emptyDir: {}}]
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+            {{- if .Values.api.tls.secretName }}
+            - {name: api-ca, mountPath: /secrets/api-ca, readOnly: true}
+            {{- end }}
+      volumes:
+        - {name: tmp, emptyDir: {}}
+        {{- if .Values.api.tls.secretName }}
+        - {name: api-ca, secret: {secretName: {{ .Values.api.tls.secretName }}, items: [{key: {{ .Values.api.tls.caKey | default "ca.crt" }}, path: ca.crt}]}}
+        {{- end }}
 ---
 apiVersion: v1
 kind: Service

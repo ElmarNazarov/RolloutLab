@@ -33,7 +33,11 @@ spec:
         - name: api
           image: {{ include "rl.image" . }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
+          {{- if .Values.api.tls.secretName }}
+          args: ["serve", "--listen", "0.0.0.0:8480", "--tls-cert", "/secrets/tls/tls.crt", "--tls-key", "/secrets/tls/tls.key", "--worker=false"]
+          {{- else }}
           args: ["serve", "--listen", "0.0.0.0:8480", "--plaintext-behind-proxy", "--worker=false"]
+          {{- end }}
           env:
             - {name: ROLLOUTLAB_DATABASE_URL_FILE, value: /secrets/metadata/DATABASE_URL}
             - {name: ROLLOUTLAB_REGISTRY_ROOTS, value: {{ .Values.api.registryRoots | quote }}}
@@ -41,18 +45,24 @@ spec:
             - {name: ROLLOUTLAB_OIDC_ISSUER, value: {{ .Values.api.oidc.issuer | quote }}}
             - {name: ROLLOUTLAB_OIDC_CLIENT_ID, value: {{ .Values.api.oidc.clientId | quote }}}
           ports: [{name: http, containerPort: 8480}]
-          readinessProbe: {httpGet: {path: /healthz, port: http}, periodSeconds: 5}
-          livenessProbe: {httpGet: {path: /healthz, port: http}, periodSeconds: 20}
+          readinessProbe: {httpGet: {path: /healthz, port: http, scheme: {{ if .Values.api.tls.secretName }}HTTPS{{ else }}HTTP{{ end }}}, periodSeconds: 5}
+          livenessProbe: {httpGet: {path: /healthz, port: http, scheme: {{ if .Values.api.tls.secretName }}HTTPS{{ else }}HTTP{{ end }}}, periodSeconds: 20}
           resources: {{- toYaml .Values.resources.api | nindent 12 }}
           securityContext: {{- include "rl.securityContext" . | nindent 12 }}
           volumeMounts:
             - {name: state, mountPath: /var/lib/rolloutlab}
             - {name: metadata, mountPath: /secrets/metadata, readOnly: true}
             - {name: tmp, mountPath: /tmp}
+            {{- if .Values.api.tls.secretName }}
+            - {name: tls, mountPath: /secrets/tls, readOnly: true}
+            {{- end }}
       volumes:
         - {name: state, persistentVolumeClaim: {claimName: rolloutlab-state}}
         - {name: metadata, secret: {secretName: {{ .Values.api.databaseSecret }}}}
         - {name: tmp, emptyDir: {}}
+        {{- if .Values.api.tls.secretName }}
+        - {name: tls, secret: {secretName: {{ .Values.api.tls.secretName }}}}
+        {{- end }}
 ---
 apiVersion: v1
 kind: Service
@@ -92,9 +102,10 @@ spec:
           args: ["worker"]
           env:
             - {name: ROLLOUTLAB_DATABASE_URL_FILE, value: /secrets/metadata/DATABASE_URL}
-            {{- if eq .Values.worker.labMode "model-only" }}
-            - {name: ROLLOUTLAB_NO_LAB, value: "1"}
+            {{- if ne .Values.worker.labMode "model-only" }}
+            {{- fail "worker.labMode: only model-only is supported in the Helm profile (no in-cluster lab runtime); run rehearsals on a Compose or single-binary install" }}
             {{- end }}
+            - {name: ROLLOUTLAB_NO_LAB, value: "1"}
           resources: {{- toYaml .Values.resources.worker | nindent 12 }}
           securityContext: {{- include "rl.securityContext" . | nindent 12 }}
           volumeMounts:
@@ -119,3 +130,28 @@ spec:
   egress:
     - to: [{podSelector: {matchLabels: {app.kubernetes.io/part-of: rolloutlab}}}]
     - ports: [{port: 53, protocol: UDP}, {port: 53, protocol: TCP}, {port: 5432}]
+{{- if .Values.api.oidc.issuer }}
+{{- if not .Values.api.oidc.egressCIDRs }}
+{{- fail "api.oidc.issuer is set: api.oidc.egressCIDRs must list the IdP's address ranges explicitly (no open default)" }}
+{{- end }}
+{{- range .Values.api.oidc.egressCIDRs }}
+{{- if or (eq (toString .) "0.0.0.0/0") (eq (toString .) "::/0") }}
+{{- fail "api.oidc.egressCIDRs must name the IdP's address ranges, not 0.0.0.0/0 or ::/0" }}
+{{- end }}
+{{- end }}
+---
+# OIDC discovery and JWKS: the API pods may reach the issuer over HTTPS (RL-FR-35). Policies are
+# additive, so this only widens egress for the API pods and only on 443.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: rolloutlab-api-oidc-egress}
+spec:
+  podSelector: {matchLabels: {app.kubernetes.io/name: rolloutlab-api}}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        {{- range .Values.api.oidc.egressCIDRs }}
+        - ipBlock: {cidr: {{ . | quote }}}
+        {{- end }}
+      ports: [{port: 443, protocol: TCP}]
+{{- end }}

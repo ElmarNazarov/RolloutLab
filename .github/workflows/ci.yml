@@ -17,6 +17,7 @@ jobs:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
         with: {python-version: "3.13"}
+      - run: python3 -m unittest -q scripts/spec/test_check.py
       - run: python3 scripts/spec/check.py
 
   rust:
@@ -67,6 +68,7 @@ jobs:
         run: |
           docker build -q -t rolloutlab-example/warehouse-api:v1 examples/warehouse/app/v1
           docker build -q -t rolloutlab-example/warehouse-api:v2 examples/warehouse/app/v2
+          docker pull -q postgres:17.6-bookworm
           # Lab workers must share the lab network, so the tests run inside a container.
           docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "$PWD:/src" -w /src \
             -e ROLLOUTLAB_PLANNER=/src/bin/rolloutlab-planner -e ROLLOUTLAB_TEST_DOCKER=1 -e CGO_ENABLED=0 \
@@ -118,3 +120,13 @@ jobs:
       - uses: azure/setup-helm@v4
         with: {version: v3.19.0}
       - run: helm lint deploy/helm/rolloutlab && helm template t deploy/helm/rolloutlab --set operator.enabled=true > /dev/null
+
+  # RL-NFR-20, RL-T-30: boot the compose reference install, wait for /healthz, assert the metadata
+  # store is PostgreSQL and the worker reaches the lab runtime, then `docker compose down -v`.
+  compose-smoke:
+    runs-on: ubuntu-24.04
+    needs: deploy-config
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - run: bash scripts/compose-smoke.sh

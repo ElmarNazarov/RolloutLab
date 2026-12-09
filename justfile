@@ -35,13 +35,23 @@ test-ts:
     cd sdk/typescript && npm ci --no-audit --no-fund && npx vitest run
     cd apps/web && npm ci --no-audit --no-fund && npx vitest run
 
-# Lab tests against the local Docker engine (isolated internal networks, no egress).
-test-lab: build-planner example-images
-    ROLLOUTLAB_PLANNER={{planner}} ROLLOUTLAB_TEST_DOCKER=1 go test -count=1 ./internal/lab/ ./internal/rehearsal/ ./internal/campaign/
+# Lab tests against the local Docker engine (isolated internal networks, no egress). Lab workers
+# must share the internal lab network, so the tests run inside a container, exactly as in CI
+# (.github/workflows/ci.yml); on the host they could not reach lab services (RL-FR-11, SD-12).
+# The tests run in a Linux container, so the planner is built in the Rust container as a Linux
+# binary (bin/linux/), whatever the host OS; the host build in bin/ is left untouched.
+test-lab: example-images
+    RUST_IMAGE="${RUST_IMAGE:-rust:1.100.1-bookworm}" scripts/dev/build-planner.sh bin/linux/rolloutlab-planner
+    docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "{{justfile_directory()}}:/src" -w /src \
+      -v rl-gomod:/go/pkg/mod -v rl-gocache:/root/.cache/go-build \
+      -e ROLLOUTLAB_PLANNER=/src/bin/linux/rolloutlab-planner -e ROLLOUTLAB_TEST_DOCKER=1 -e CGO_ENABLED=0 -e GOFLAGS=-buildvcs=false \
+      golang:1.27.5-bookworm go test -count=1 ./internal/lab/ ./internal/rehearsal/ ./internal/campaign/
 
+# Images the warehouse example declares; `rolloutlab release pin` needs all of them locally.
 example-images:
     docker build -q -t rolloutlab-example/warehouse-api:v1 examples/warehouse/app/v1
     docker build -q -t rolloutlab-example/warehouse-api:v2 examples/warehouse/app/v2
+    docker pull -q postgres:17.6-bookworm
 
 lint:
     cargo fmt --all --check
@@ -53,9 +63,22 @@ lint:
     cd sdk/typescript && npx tsc --noEmit
     cd apps/web && npx tsc --noEmit
 
-# Requirements <-> traceability <-> repository consistency (SD-02, SD-07).
+# Requirements/traceability/repository consistency, schema meta check, stale evidence (SD-02, SD-07).
 spec-check:
+    python3 -m unittest -q scripts/spec/test_check.py
     python3 scripts/spec/check.py
+
+# Requirement -> status / tests / gaps table (Master §16.4).
+spec-trace:
+    python3 scripts/spec/check.py --trace
+
+# JSON Schema contracts only: 2020-12 structural meta check, unique $id, resolvable $ref.
+spec-contract-check:
+    python3 scripts/spec/check.py --contracts
+
+# Release gate: all checks, and fails while any requirement is partial or awaiting-owner.
+spec-release-check:
+    python3 scripts/spec/check.py --release
 
 spec-extract:
     python3 scripts/spec/extract_requirements.py
@@ -64,12 +87,18 @@ spec-extract:
 bench:
     cargo run -q --release --locked -p rolloutlab-planner --bin rolloutbench > benchmarks/results/rolloutbench-model-v0.json
 
+# NFR-02 planner p95; writes benchmarks/results/nfr02-planner-p95.json (override with
+# ROLLOUTLAB_NFR02_OUT; label the host with ROLLOUTLAB_NFR02_HOST).
 bench-nfr02:
-    cargo test --release --locked -p rolloutlab-planner --test nfr02_bench -- --ignored --nocapture
+    ROLLOUTLAB_NFR02_OUT="${ROLLOUTLAB_NFR02_OUT:-{{justfile_directory()}}/benchmarks/results/nfr02-planner-p95.json}" \
+        cargo test --release --locked -p rolloutlab-planner --test nfr02_bench -- --ignored --nocapture
 
 images:
     docker build -f deploy/docker/Dockerfile -t rolloutlab/rolloutlab:dev .
     docker build -t rolloutlab/web:dev apps/web
+
+compose-smoke:
+    bash scripts/compose-smoke.sh
 
 compose-up:
     scripts/compose-init.sh

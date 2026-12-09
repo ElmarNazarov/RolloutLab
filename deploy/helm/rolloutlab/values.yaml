@@ -9,19 +9,31 @@ api:
   replicas: 1   # >1 needs a ReadWriteMany volume (persistence.accessMode) for the shared CAS
   # Existing Secret with key DATABASE_URL (team profile uses PostgreSQL metadata).
   databaseSecret: rolloutlab-metadata
-  oidc: {issuer: "", clientId: ""}
+  oidc:
+    issuer: ""      # when set, the API pods may reach the issuer over HTTPS for discovery/JWKS
+    clientId: ""
+    # Egress allowed to the issuer on 443 when issuer is set: your IdP's address ranges only (e.g.
+    # ["203.0.113.0/24"]). Required when issuer is set; the chart fails to render without it. There is
+    # no open default: 0.0.0.0/0 would let the API pods reach any 443 endpoint, in-cluster included.
+    egressCIDRs: []
   registryRoots: /registries
-  tls: {secretName: ""}   # terminate TLS here or at the ingress; plaintext only behind a TLS proxy
+  # Name of a kubernetes.io/tls Secret (keys tls.crt, tls.key). When set, the API serves HTTPS
+  # itself; when empty it runs --plaintext-behind-proxy and TLS must terminate at the ingress.
+  # With TLS the in-cluster clients (web UI, operator) use https://rolloutlab-api:8480 and trust the
+  # CA read from key caKey of the same Secret (cert-manager writes ca.crt; for a self-signed
+  # certificate use tls.crt). The certificate must include the DNS name rolloutlab-api.
+  tls: {secretName: "", caKey: ca.crt}
 worker:
-  # Cluster workers run model-only unless a dedicated, isolated lab runner is configured.
+  # Cluster workers always run model-only (verdict MODEL_ONLY at best). There is no in-cluster lab
+  # runtime yet: rehearsals run on a Compose/single-binary install with a local Docker engine.
   # Labs never run on control-plane nodes and never with cluster credentials.
   replicas: 1
-  labMode: model-only   # model-only | dedicated-runner
+  labMode: model-only   # only model-only is supported; any other value fails the install
   nodeSelector: {}
   tolerations: []
 operator:
   enabled: false
-  serverURL: http://rolloutlab-api:8480
+  serverURL: ""   # empty: the in-cluster API (https when api.tls.secretName is set, with its CA)
   tokenSecret: rolloutlab-operator-token   # key: token (project service token with read,start scopes)
 resources:
   api: {requests: {cpu: 200m, memory: 256Mi}, limits: {cpu: "2", memory: 1Gi}}
