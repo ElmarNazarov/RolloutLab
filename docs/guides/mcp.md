@@ -21,3 +21,6 @@ Example client configuration (stdio):
 ```json
 {"mcpServers": {"rolloutlab": {"command": "rolloutlab", "args": ["mcp"]}}}
 ```
+
+`export_verified_plan` on a revoked bundle returns a normal result with `revoked: <reason>`,
+`verified: false` and no download link; a revoked bundle is never a verified plan.

@@ -7,15 +7,41 @@ RolloutLab is a lab: every profile keeps the lab away from production credential
 `rolloutlab serve` with the default memory store (`$ROLLOUTLAB_HOME/state.json`) and the local
 CAS. Loopback only unless TLS (`--tls-cert/--tls-key`) or `--plaintext-behind-proxy`.
 
+* **Single process per data dir.** The memory store holds an exclusive lock on
+  `state.json.lock`. A second `serve`, `mcp`, `worker` or local CLI command (anything without
+  `--server`) on the same `ROLLOUTLAB_HOME` fails with `CONFLICT` "data dir ... is in use by
+  another rolloutlab process". Only `status`, `matrix`, `gate`, `recover-check`, `report`, `cancel`,
+  `export` and `token` honour `--server`; send those to the running server with
+  `--server http://127.0.0.1:8480 --token "$(cat $ROLLOUTLAB_HOME/bootstrap-token)"` (the bootstrap
+  admin token that the first `serve` prints and stores 0600 in the data dir, or a token from
+  `token create --server`). `plan`, `rehearse`, `approve`, `release`, `replay` and `inspect`
+  always open the local data dir: use the web UI, REST API or SDK for them while the
+  server runs, stop the server, or use PostgreSQL (`ROLLOUTLAB_DATABASE_URL`) for several processes. A filesystem that cannot lock
+  (some network shares) fails closed with `INTERNAL` "cannot lock data dir". On platforms other
+  than unix and windows the lock is a no-op, so do not share a data dir there.
+* `serve` resolves its control listen addresses once, at start-up. When a lab runtime is
+  configured but the Docker lab network list fails, `serve` refuses to start with exit `5`
+  (`ExitInfra`) instead of running without lab isolation checks.
+* Lab runtime: a full campaign (`mode: full`) needs the `compose-pg` runtime. Any other runtime
+  profile is `UNSUPPORTED`, both at start and when a worker picks up a queued or re-queued campaign.
+
 ## Personal / small team: Compose
 
 ```bash
-scripts/compose-init.sh          # generates secrets, builds and starts the stack
+scripts/compose-init.sh          # generates secrets, detects DOCKER_GID, builds, starts, runs doctor --require-lab
 ```
 
 Services: PostgreSQL 17 metadata (secrets from files), the control plane with an in-process lab
 worker (Docker socket — root-equivalent, trusted repositories only), and the web UI. Ports bind to
 `127.0.0.1`. Registries are mounted read-write from `deploy/compose/registries`.
+
+* The worker runs as uid 10001 and joins the group `DOCKER_GID`, which must own
+  `/var/run/docker.sock` *as seen inside a container* (Linux: usually the host `docker` group, e.g.
+  `stat -c %g /var/run/docker.sock`; Docker Desktop: `0`). `compose-init.sh` detects it. If it is
+  wrong, the worker cannot reach Docker and every campaign is `MODEL_ONLY`;
+  `rolloutlab doctor --require-lab` then exits 5, and `compose-init.sh` fails.
+* Secret files are bind-mounted with their host permissions, so they are `0644` inside a `0700`
+  `deploy/compose/secrets` directory (the containers run as uid 10001 and 999).
 
 ## Team: Helm
 
@@ -26,17 +52,32 @@ helm upgrade --install rolloutlab deploy/helm/rolloutlab -n rolloutlab --create-
 
 * API (with PDB and default-deny NetworkPolicy), workers, web, optional RehearsalRun operator with a
   namespaced Role (RehearsalRuns read, status patch only).
-* Workers run **model-only** in the cluster unless `worker.labMode=dedicated-runner` and a dedicated,
-  isolated runner node pool is configured. Labs never run on control-plane nodes or with cluster
-  credentials.
+* Workers run **model-only** in the cluster (verdict `MODEL_ONLY` at best, so the strict gate never
+  passes on cluster-only evidence). There is no in-cluster lab runtime yet; `worker.labMode` accepts
+  only `model-only` (`dedicated-runner` was removed) and any other value fails the install. Run rehearsals on a Compose or
+  single-binary install with a local Docker engine. Labs never run on control-plane nodes or with
+  cluster credentials.
+* TLS: `api.tls.secretName` names a `kubernetes.io/tls` Secret; the API then serves HTTPS itself
+  (`--tls-cert/--tls-key`, HTTPS probes). The in-cluster web UI and operator then use
+  `https://rolloutlab-api:8480` and trust the CA in key `api.tls.caKey` of that Secret (default
+  `ca.crt`, as cert-manager writes it; use `tls.crt` for a self-signed certificate). The certificate
+  must include the DNS name `rolloutlab-api`. Empty means `--plaintext-behind-proxy`: terminate TLS at
+  the ingress; in-cluster clients use `http://rolloutlab-api:8480`. `operator.serverURL` overrides the
+  operator's target (empty = the in-cluster API; an external HTTPS URL uses the image's system CAs).
 * Multiple API/worker pods on different nodes need a `ReadWriteMany` volume
   (`persistence.accessMode`) for the shared CAS and signing key.
-* OIDC: `api.oidc.issuer`, `api.oidc.clientId`.
+* OIDC: `api.oidc.issuer`, `api.oidc.clientId`. When the issuer is set, an extra NetworkPolicy lets
+  the API pods reach `api.oidc.egressCIDRs` on 443 for discovery and JWKS; otherwise egress is DNS
+  and PostgreSQL only. `egressCIDRs` defaults to empty and must list your IdP's address ranges when
+  the issuer is set: the chart fails to render without it, and rejects `0.0.0.0/0` and `::/0`.
 
 ## Local Kubernetes: kind
 
-`deploy/kind/up.sh` creates `kind-rolloutlab`, loads the images and installs the chart with the
-operator. Only contexts named `kind-rolloutlab*` are accepted as lab contexts.
+`deploy/kind/up.sh` creates `kind-rolloutlab`, loads the images and installs the chart. The
+RehearsalRun operator needs a project service token from the running API, so it is installed only
+when `ROLLOUTLAB_OPERATOR_TOKEN` is set (the script stores it in the `rolloutlab-operator-token`
+Secret): run the script once, create a project and a token (`POST /v1/projects/{p}/tokens`), then
+run it again with the token. Only contexts named `kind-rolloutlab*` are accepted as lab contexts.
 
 ## Configuration
 
@@ -46,8 +87,26 @@ operator. Only contexts named `kind-rolloutlab*` are accepted as lab contexts.
 | `ROLLOUTLAB_DATABASE_URL` / `_FILE` | PostgreSQL metadata DSN (file variant for mounted secrets) |
 | `ROLLOUTLAB_REGISTRY_ROOTS` | colon-separated directories projects may import from |
 | `ROLLOUTLAB_PLANNER` | path to `rolloutlab-planner` |
-| `ROLLOUTLAB_TRUSTED_KEYS` | additional bundle signer public keys |
+| `ROLLOUTLAB_TRUSTED_KEYS` | additional bundle signers: full fingerprints `ed25519:<64 hex>` (the `keyId` shown by `inspect`, `export`, the API and MCP) or base64 ed25519 public keys; legacy 16-hex short ids are refused at startup |
 | `ROLLOUTLAB_NO_LAB` | `1` = model-only |
 | `ROLLOUTLAB_OIDC_ISSUER`, `ROLLOUTLAB_OIDC_CLIENT_ID` | OIDC sign-in |
-| `ROLLOUTLAB_SERVER`, `ROLLOUTLAB_TOKEN` / `_FILE` | remote CLI and operator |
+| `ROLLOUTLAB_SERVER`, `ROLLOUTLAB_TOKEN` | remote CLI (`--server`, `--token`) |
+| `ROLLOUTLAB_SERVER`, `ROLLOUTLAB_TOKEN_FILE` | operator (token read from a mounted secret file; the CLI does not read `_FILE`) |
+| `DOCKER_GID` | Compose only: group owning the Docker socket inside containers |
 | `ROLLOUTLAB_WEBHOOK_SECRET_*` | webhook secrets referenced by integrations |
+
+## Signing key and data directory permissions
+
+`$ROLLOUTLAB_HOME/signing.key` holds the ed25519 bundle signing seed. It is created with mode
+`0600` (atomically, via a hard link from a temporary file; on filesystems without hard links key
+creation falls back to an exclusive create). On POSIX hosts start-up fails with `POLICY_DENIED`
+when the existing key has any group or other permission bits. Therefore:
+
+* Helm/Kubernetes: do not set the pod `securityContext.fsGroup` on the data PVC (it adds group bits).
+* Docker: do not bind-mount `ROLLOUTLAB_HOME` from a filesystem that adds group or other bits.
+  Docker Desktop bind mounts from the host show `0777`; use a named volume instead.
+* On Windows the key file ACL is **not** checked (only the POSIX mode is); protect the data dir
+  with filesystem ACLs yourself.
+
+An unreadable `ROLLOUTLAB_DATABASE_URL_FILE` and a truncated or malformed trusted key fail start-up
+loudly instead of falling back to the memory store or ignoring the key.

@@ -39,6 +39,11 @@ Coverage: Evidence applies only to the listed versions, workload, fixture profil
 
 ```bash
 docker build -f deploy/docker/Dockerfile -t rolloutlab/rolloutlab:dev .
+# The example declares three images; `release pin` records their local digests, so build/pull them
+# first on the host (the runtime image has no docker CLI). `just example-images` does the same.
+docker build -t rolloutlab-example/warehouse-api:v1 examples/warehouse/app/v1
+docker build -t rolloutlab-example/warehouse-api:v2 examples/warehouse/app/v2
+docker pull postgres:17.6-bookworm
 docker run --rm --user 0 -v /var/run/docker.sock:/var/run/docker.sock --entrypoint sh rolloutlab/rolloutlab:dev -c '
   cd /tmp && rolloutlab init wh && rolloutlab release pin --dir wh &&
   rolloutlab rehearse --dir wh --spec release.yaml --approve'
@@ -53,7 +58,7 @@ for the step-by-step flow (inspect, plan, approve, rehearse, export, replay, gat
 ## Interfaces
 
 * **CLI** `rolloutlab` — `init, doctor, release inspect|pin, plan, rehearse, approve, status, matrix,
-  recover-check, cancel, export, inspect, replay, gate, report, token create, plugin, serve, worker, mcp`.
+  recover-check, cancel, export, inspect, replay, gate, report, token create|list|revoke, plugin, serve, worker, mcp`.
   Exit codes: `0` ok, `2` policy/validation/approval, `3` unsafe, `4` inconclusive, `5` infrastructure, `130` cancelled.
 * **REST** `/v1/...` — [internal/api/openapi.yaml](internal/api/openapi.yaml); problem+json errors,
   idempotency keys, SSE events, per-entity authorization.

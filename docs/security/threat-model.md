@@ -23,13 +23,13 @@ author; A6 a network attacker between client and server.
 |---|---|---|---|---|---|
 | T1 | Cross-project read/write (IDOR) | REST, MCP, artifacts | per-entity authorization, not-found for non-members, project-bound tokens | RL-T-01: `TestRBACAndIsolation`, `TestMCPTools`, `TestAPIFlow`, store conformance | bugs in new endpoints; covered by the route-level authz test |
 | T2 | Guest escape / host access | lab manifests, compose files | manifests built only by the control plane; privileged, host mounts, capabilities, host network, published ports rejected | RL-T-10: `TestHostileComposeRejected`, `TestManifestRejections` | container-engine vulnerabilities; Docker socket on the personal profile is root-equivalent |
-| T3 | Egress / external side effects from the lab | guest workloads, env values | internal networks without gateway; env values pointing outside are dropped | RL-T-18: `TestDockerLabLifecycle`, `TestRewriteEnvDropsExternal` | DNS-free covert channels through the shared engine are not modeled |
+| T3 | Egress / external side effects from the lab | guest workloads, env values, health paths | internal networks without gateway; env values pointing outside are dropped; health paths stay on the instance and lab HTTP clients never follow redirects | RL-T-18: `TestDockerLabLifecycle`, `TestRewriteEnvDropsExternal`; RL-T-10: `TestHostileHealthPathRejected`, `TestRunnerDoesNotFollowRedirects` | DNS-free covert channels through the shared engine are not modeled; infra containers keep a writable rootfs and the lab database superuser can write files outside PGDATA; the credential scrubber is pattern-based |
 | T4 | Executing attacker-supplied shell | registry files, bundles, model output, plugins | no execution path for shell text; backfills and workloads are typed; plugins are data | `TestValidateRejectsExpressions`, `test_schema_rejects_unknown_fields_and_shell`, `TestHostilePluginsDenied`, `rejects_shell_like_targets` | — |
 | T5 | Prompt injection makes AI approve or run things | source snippets | AI output is untrusted typed data; suggestions are never approved; no tool to approve | RL-T-04, RL-T-28: `test_prompt_injection_in_source_cannot_approve_or_execute` | misleading suggestions still need human review |
 | T6 | Secret leakage to model, telemetry, bundles | AI redaction, exports | redaction with canaries, secrets referenced by name, lab-generated credentials | RL-NFR-13: `test_redaction_canaries_never_reach_provider` | secrets embedded in unusual encodings |
-| T7 | Tampered or forged bundle | import, replay | Ed25519 signatures over manifest and file digests, trusted signer list, path validation | RL-T-24: `TestTamperDenied` | compromise of the signing key on the host |
+| T7 | Tampered or forged bundle | import, replay | Ed25519 signatures over manifest and file digests, trusted signer list, path validation | RL-T-24: `TestTamperDenied`, `TestTrustUsesFullFingerprint`, `TestTruncatedTrustedKeyRefused`, `TestSigningKeyPermissionsAndCreationRace` | compromise of the signing key on the host; on Windows the key ACL is not checked |
 | T8 | Replay or duplicate webhook triggering double work | webhooks | HMAC/token verification, delivery de-duplication, idempotency keys | RL-T-25: `TestWebhook` | — |
-| T9 | Input drift after approval (confused deputy) | release inputs | digests of every input; approvals bound to digests; drift invalidates results | RL-T-02: `TestDriftDetected` | — |
+| T9 | Input drift after approval (confused deputy) | release inputs | digests of every input; approvals bound to digests; drift invalidates results | RL-T-02: `TestDriftDetected`, `TestReplayReleaseIsNotStartableDirectly` | the policy file comes from the PR-editable registry snapshot and is not an approvable class, so a PR can relax `requireRollbackTested` or `requiredApprovals` |
 | T10 | Supply chain: plugin update silently changes behaviour | plugins | explicit local install, digest pins, re-hash on load, capability-change refusal | `TestInstallUpdateAndTamper` | reviewers must read the plugin's data rules |
 | T11 | Denial of service | large inputs, planner, labs | size limits, bounded planner (states, depth, timeout), budgets clamped by server caps, lab leases and reaper | RL-T-09, `TestEffectiveBudgetClamped`, `TestPlannerTimeout`, `TestLeaseRecovery` | resource exhaustion on the shared Docker host |
 | T12 | Credential theft in the browser | web UI | token only in an HTTP-only cookie behind a same-origin proxy with Origin checks; CSP | UI code review; `apps/web/app/api/rl/[...path]/route.ts` | XSS in dependencies |
@@ -40,4 +40,12 @@ author; A6 a network attacker between client and server.
 
 A security-relevant property in its own right: `UNKNOWN`, `INCONCLUSIVE`, `NO_TESTED_PLAN`,
 `MODEL_ONLY` and infrastructure errors never map to a passing gate (`TestGateNeverPassesUnknown`,
-`TestAdvisoryNeverReportsPass`, web `never calls a result safe`).
+`TestAdvisoryNeverReportsPass`, web `never calls a result safe`). The CLI gate is never weaker
+than the gate recorded with the campaign's own policy, and no CLI flag can accept forward-only
+risk or turn `UNSAFE`/`UNKNOWN` recovery into a pass (`TestDecideGateNeverWeakerThanStoredPolicy`,
+`TestGateForwardOnlyFlagRejected`). In bundle mode the gate requires `--expect-spec-digest`, so a
+trusted passing bundle of another release cannot pass (`TestGateBundleBindsScopeAndStoredPolicy`);
+it does not compare the other `Manifest.Scope` fields. Unmodelled lab components and inventory
+gaps turn a lab pass into `INCONCLUSIVE` (`TestUnmodeledComponentBlocksTestedPass`), and the
+RehearsalRun operator never reports exit 0 without a complete passing gate
+(`TestReconcileNoGateDecisionNeverExitsZero`).

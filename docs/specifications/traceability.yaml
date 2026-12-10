@@ -1,18 +1,20 @@
 # Requirement traceability matrix (SD-02, SD-07, SD-09).
 # Checked by `just spec-check` (scripts/spec/check.py): every ID of requirements.yaml appears once,
-# artifact paths exist, tests are named `path::test` and exist, partial entries list their gaps.
+# artifact paths exist, tests are named `path::test` and declared in that file (exact name), partial
+# entries list their gaps. Items containing commas or brackets are double-quoted.
 # status: implemented | partial | awaiting-owner
 # Tests marked (docker) run with ROLLOUTLAB_TEST_DOCKER=1 and a Docker socket.
 version: 1
 entries:
   RL-FR-01:
-    status: implemented
+    status: partial
     artifacts: [internal/auth/auth.go, internal/app/app.go, internal/api/api.go, internal/policy/policy.go]
-    tests: [internal/auth/auth_test.go::TestRBACAndIsolation, internal/auth/auth_test.go::TestServicePrincipalScopes, internal/auth/auth_test.go::TestExpiredToken, internal/api/api_test.go::TestAPIFlow]
+    tests: [internal/auth/auth_test.go::TestRBACAndIsolation, internal/auth/auth_test.go::TestServicePrincipalScopes, internal/auth/auth_test.go::TestExpiredToken, internal/api/api_test.go::TestAPIFlow, internal/api/api_test.go::TestTokenRevocationEndsAccess, internal/app/app_test.go::TestServiceTokenRevocation, internal/auth/auth_test.go::TestAuthorizeRechecksStalePrincipal, internal/app/app_test.go::TestOwnerMembershipProtected, internal/cli/cli_test.go::TestTokenListAndRevokeLocal, internal/cli/cli_test.go::TestTokenUnknownSubcommand, internal/cli/cli_test.go::TestTokenListAndRevokeRemote, sdk/python/tests/test_client.py::test_service_tokens, sdk/typescript/test/client.test.ts::lists and revokes project service tokens, internal/app/app_test.go::TestConcurrentOwnerDemotionKeepsAnOwner, internal/app/app_test.go::TestOwnerGuardFailsClosedOnStoreError]
+    gaps: ["User (global) tokens such as the bootstrap token have no revocation surface; disable a user by removing its project memberships (service tokens are revoked with token revoke or DELETE /v1/projects/{p}/tokens/{principal})."]
   RL-FR-02:
     status: implemented
-    artifacts: [internal/releases/resolve.go, internal/releases/registry.go, schemas/release/release-spec.v1.schema.json]
-    tests: [internal/releases/releases_test.go::TestDriftDetected, internal/releases/releases_test.go::TestLoadWarehouseExample, internal/releases/releases_test.go::TestSymlinkRejected]
+    artifacts: [internal/releases/resolve.go, internal/releases/registry.go, schemas/release/release-spec.v1.schema.json, internal/releases/migrations.go]
+    tests: [internal/releases/releases_test.go::TestDriftDetected, internal/releases/releases_test.go::TestLoadWarehouseExample, internal/releases/releases_test.go::TestSymlinkRejected, internal/releases/releases_test.go::TestNonCanonicalPathsStillBindDigests, internal/releases/releases_test.go::TestDriftDetectsProjectOnlyChange, internal/releases/releases_test.go::TestOversizedSourceFileIsNotSilentlySkipped, internal/releases/releases_test.go::TestRejectsHostileInput, internal/releases/releases_test.go::TestMigrationDependsOnEmptySurvivesJSONRoundTrip, internal/releases/releases_test.go::TestMigrationDependencyCycleRejected, internal/releases/releases_test.go::TestMigrationDependsOnUnknownRejected, internal/app/app_test.go::TestValidateReleaseDoesNotLeakPaths, internal/app/app_test.go::TestReplayReleaseValidationUsesSnapshot, internal/releases/registry_tree_test.go::TestSourceTreeSymlinkIsRecordedAndDigested]
   RL-FR-03:
     status: implemented
     artifacts: [internal/inventory/topology.go, internal/inventory/inventory.go]
@@ -20,7 +22,7 @@ entries:
   RL-FR-04:
     status: implemented
     artifacts: [internal/inventory/sql.go, internal/inventory/inventory.go]
-    tests: [internal/inventory/inventory_test.go::TestDDLEffects, internal/inventory/inventory_test.go::TestDDLEffectsSchemaQualified, internal/inventory/inventory_test.go::TestStaticScan, internal/inventory/inventory_test.go::TestUnknownMigrationReported]
+    tests: [internal/inventory/inventory_test.go::TestDDLEffects, internal/inventory/inventory_test.go::TestDDLEffectsSchemaQualified, internal/inventory/inventory_test.go::TestStaticScan, internal/inventory/inventory_test.go::TestUnknownMigrationReported, internal/inventory/inventory_test.go::TestOversizedSourceFileReportedAsUnknown, internal/inventory/inventory_test.go::TestDestructiveEffects, internal/inventory/inventory_test.go::TestExcludedSourceEntryReportedWithReason]
   RL-FR-05:
     status: implemented
     artifacts: [schemas/release/contract.v1.schema.json, schemas/invariant/invariant.v1.schema.json, internal/releases/resolve.go, internal/app/app.go]
@@ -29,28 +31,32 @@ entries:
   RL-FR-06:
     status: implemented
     artifacts: [internal/fixtures/fixtures.go, schemas/fixture/fixture-profile.v1.schema.json, examples/warehouse/db/fixture-profile.yaml]
-    tests: [internal/fixtures/fixtures_test.go::TestDeterministic, internal/fixtures/fixtures_test.go::TestEnsureEdgeClass, internal/fixtures/fixtures_test.go::TestRejectsHostileProfile]
+    tests: [internal/fixtures/fixtures_test.go::TestDeterministic, internal/fixtures/fixtures_test.go::TestEnsureEdgeClass, internal/fixtures/fixtures_test.go::TestRejectsHostileProfile, internal/fixtures/fixtures_test.go::TestEnsureEdgeClassesDeterministic]
   RL-FR-07:
     status: implemented
     artifacts: [crates/ir/src/lib.rs, crates/ir/src/model.rs, crates/ir/src/state.rs, internal/compiler/ir.go, schemas/ir/ir.v1.schema.json]
-    tests: [crates/ir/tests/ir_properties.rs::rl_t_06_initial_state_hash_is_stable_across_runs, crates/ir/tests/ir_properties.rs::rl_t_06_ir_digest_independent_of_json_key_order, internal/compiler/compiler_test.go::TestBuildDeterministic]
+    tests: [crates/ir/tests/ir_properties.rs::rl_t_06_initial_state_hash_is_stable_across_runs, crates/ir/tests/ir_properties.rs::rl_t_06_ir_digest_independent_of_json_key_order, internal/compiler/compiler_test.go::TestBuildDeterministic, internal/compiler/compiler_test.go::TestExplicitEmptyDependsOnIsSerialized, internal/compiler/compiler_test.go::TestMigrationIrreversibilityFromInventory, internal/compiler/compiler_test.go::TestPlannerRoundTripDependsOnAndUnknownService, internal/compiler/compiler_test.go::TestPlannerRejectsInvalidIR, internal/compiler/schema_test.go::TestIRValidatesAgainstSchema, internal/compiler/schema_test.go::TestIRSchemaCapsMatchRustConstants, crates/ir/tests/schema_caps.rs::ir_schema_caps_match_validate_constants, crates/ir/tests/schema_caps.rs::ir_schema_ident_pattern_matches_ident_rule, crates/ir/tests/ir_properties.rs::validation_rejects_bad_models, crates/ir/tests/ir_properties.rs::validation_rejects_migration_dependency_cycles, crates/ir/tests/ir_properties.rs::validation_bounds_untrusted_ir_and_checks_identifiers, crates/ir/tests/ir_properties.rs::validation_rejects_zero_path_expansion_budget, crates/ir/tests/ir_properties.rs::removing_migration_cannot_claim_reversible, crates/ir/src/action.rs::roundtrip, crates/ir/src/action.rs::rejects_shell_like_targets, internal/releases/releases_test.go::TestMigrationDependencyCycleRejected]
+    notes: Irreversibility rule (Master 8.4, implementation clarification awaiting owner approval, SD-01) - a migration is an irreversible barrier if it removes anything, or it has no rollback and backfills into a pre-existing column, or it has no rollback and uses an opaque adapter (kind neither sql nor backfill) that declares no adds and no removes; non-empty removes with irreversible false is rejected by validate(). schemas/ir/ir.v1.schema.json mirrors the Rust caps and ident rule (drift tests on both sides).
   RL-FR-08:
     status: implemented
     artifacts: [crates/planner/src/lib.rs]
-    tests: [crates/planner/tests/planner_acceptance.rs::s1_produces_expand_deploy_backfill_contract, crates/planner/tests/planner_acceptance.rs::s2_consumer_must_upgrade_before_producer, internal/compiler/compiler_test.go::TestPlanWarehouse]
+    tests: [crates/planner/tests/planner_acceptance.rs::s1_produces_expand_deploy_backfill_contract, crates/planner/tests/planner_acceptance.rs::s2_consumer_must_upgrade_before_producer, internal/compiler/compiler_test.go::TestPlanWarehouse, crates/planner/tests/planner_acceptance.rs::deterministic_output_for_same_seed, crates/planner/tests/planner_acceptance.rs::supplied_candidate_is_checked_in_initial_state, crates/ir/tests/ir_properties.rs::reducer_rejects_unknown_targets_and_repeats, crates/ir/tests/ir_properties.rs::guards_for_contract_require_old_version_drained]
   RL-FR-09:
     status: implemented
     artifacts: [crates/planner/src/lib.rs, crates/solver-protocol/src/lib.rs]
-    tests: [crates/planner/tests/planner_acceptance.rs::rl_t_09_budget_truncation_is_inconclusive_not_pass, crates/planner/tests/planner_acceptance.rs::rl_t_09_depth_limit_is_reported, crates/planner/tests/planner_acceptance.rs::rl_t_07_exhaustive_small_graph_matches_bounded_planner, crates/solver-protocol/src/lib.rs::builtin_reports_unknown_above_cap]
+    tests: [crates/planner/tests/planner_acceptance.rs::rl_t_09_budget_truncation_is_inconclusive_not_pass, crates/planner/tests/planner_acceptance.rs::rl_t_09_depth_limit_is_reported, crates/planner/tests/planner_acceptance.rs::rl_t_07_exhaustive_small_graph_matches_bounded_planner, crates/solver-protocol/src/lib.rs::builtin_reports_unknown_above_cap, crates/planner/tests/planner_acceptance.rs::path_budget_exhaustion_is_inconclusive_not_no_plan, crates/planner/tests/planner_acceptance.rs::inconclusive_without_candidates_explains_itself, crates/planner/tests/planner_acceptance.rs::rollback_policy_does_not_crowd_out_compliant_plan_with_por, crates/planner/tests/planner_acceptance.rs::invalid_input_is_rejected_before_search, crates/planner/tests/planner_acceptance.rs::dependency_cycle_is_invalid_input, crates/solver-protocol/src/lib.rs::variable_names_are_injective, crates/solver-protocol/src/lib.rs::smtlib_is_well_formed, crates/solver-protocol/src/lib.rs::mixed_window_exists_for_expand_contract, crates/solver-protocol/src/lib.rs::mixed_window_absent_when_versions_conflict, crates/solver-protocol/src/lib.rs::missing_external_solver_falls_back_to_builtin]
+    notes: When no candidate survives although the goal is reachable the verdict is INCONCLUSIVE with coverage gap kind enumerationIncomplete (subject candidates), never NO_MODEL_PLAN.
   RL-FR-10:
     status: implemented
     artifacts: [internal/domain/domain.go, internal/inventory/inventory.go]
-    tests: [internal/inventory/inventory_test.go::TestUnknownMigrationReported, crates/ir/tests/ir_properties.rs::unknown_subjects_are_reported_not_passed, crates/planner/tests/planner_acceptance.rs::unknown_fact_yields_inconclusive_with_gap]
+    tests: [internal/inventory/inventory_test.go::TestUnknownMigrationReported, crates/ir/tests/ir_properties.rs::unknown_subjects_are_reported_not_passed, crates/planner/tests/planner_acceptance.rs::unknown_fact_yields_inconclusive_with_gap, internal/inventory/inventory_test.go::TestOversizedSourceFileReportedAsUnknown, internal/campaign/unmodeled_test.go::TestUnmodeledComponentBlocksTestedPass, internal/campaign/unmodeled_test.go::TestModelGapBlocksTestedPass, internal/campaign/unmodeled_test.go::TestPassingRunFixturePasses, crates/planner/tests/planner_acceptance.rs::unknown_about_unmodeled_service_is_inconclusive, crates/ir/tests/ir_properties.rs::unknowns_about_undeclared_entities_are_always_live, crates/ir/tests/ir_properties.rs::unknown_about_inactivatable_version_is_live, internal/compiler/compiler_test.go::TestUnknownsAboutUnmodeledServicesAreKept, internal/campaign/integrity_test.go::TestModelUnknownCandidates, internal/lab/hardening_test.go::TestUnmodeledNotes, "apps/web/test/views.test.tsx::shows UNKNOWN lab components and inventory from coverage.gaps as unknown, not as tested", apps/web/test/views.test.tsx::renders no gap list when coverage.gaps is empty or absent]
+    notes: Unmodelled lab components and inventory gaps are listed in result.coverage.gaps (kinds unmodeledLabComponent and unmodeledInventory, detail prefixed UNKNOWN) and turn a lab pass into INCONCLUSIVE. Source files over MaxFileBytes are reported as service unknowns, not analysed.
   RL-FR-11:
-    status: implemented
+    status: partial
     artifacts: [internal/lab/lab.go, internal/lab/kube.go, schemas/release/lab-manifest.v1.schema.json]
-    tests: [internal/lab/lab_test.go::TestBuildManifest, internal/lab/lab_test.go::TestManifestRejections, internal/lab/lab_test.go::TestRewriteEnvDropsExternal, internal/lab/lab_test.go::TestKubeContextGuard, internal/lab/lab_test.go::TestDockerLabLifecycle]
-    notes: TestDockerLabLifecycle (docker) proves the internal network has no egress and no published ports.
+    tests: [internal/lab/lab_test.go::TestBuildManifest, internal/lab/lab_test.go::TestManifestRejections, internal/lab/lab_test.go::TestRewriteEnvDropsExternal, internal/lab/lab_test.go::TestKubeContextGuard, internal/lab/lab_test.go::TestDockerLabLifecycle, internal/lab/docker_isolation_test.go::TestDockerLabIsolation, internal/lab/isolation_test.go::TestBuildOutOfScopeServices, internal/campaign/integrity_test.go::TestUnimplementedRuntimeRejected, internal/lab/hardening_test.go::TestUnmodeledNotes, internal/lab/isolation_test.go::TestRewriteEnvKeepsLabInfraURLs, internal/lab/isolation_test.go::TestKubeObjectsRestrictedAdmissible, internal/lab/lab_test.go::TestKubeObjects, internal/lab/isolation_test.go::TestExecExitCode, internal/lab/hardening_test.go::TestBrokerURLAlwaysGetsLabIdentity, internal/lab/hardening_test.go::TestRewriteEnvCredentialsInOptionsAndQueries, internal/lab/hardening_test.go::TestFixedServiceSpec, internal/lab/hardening_test.go::TestDockerUpStartsFixedService, internal/lab/hardening_test.go::TestControlListenersSkipLabSubnets, internal/lab/docker_isolation_test.go::TestDockerLabUpReplacesStale, internal/campaign/fencing_test.go::TestPipelineRechecksLabRuntime, internal/campaign/unmodeled_test.go::TestUnmodeledComponentBlocksTestedPass, internal/campaign/unmodeled_test.go::TestModelGapBlocksTestedPass, internal/campaign/unmodeled_test.go::TestPassingRunFixturePasses, internal/inventory/inventory_test.go::TestHostileHealthPathRejected, internal/rehearsal/recovery_test.go::TestHealthURLStaysOnInstance, internal/workload/workload_test.go::TestRunnerDoesNotFollowRedirects, internal/lab/isolation_test.go::TestExplicitControlAddrResolvesNames, internal/workload/workload_test.go::TestLabClientIgnoresProxyAndDialsOnlyLabHosts, internal/workload/workload_test.go::TestRunnerRefusesPathThatChangesHost]
+    notes: TestDockerLabLifecycle (docker) checks that an external name does not resolve; TestDockerLabIsolation (docker) checks that an IP-literal connection and the control-plane listener are unreachable and that no host ports are bound; TestDockerUpStartsFixedService and TestDockerLabUpReplacesStale are (docker). Only the compose-pg runtime is implemented; other runtimes are rejected at start and again when a worker picks the campaign up (UNSUPPORTED). Health paths must be absolute on-instance paths and lab HTTP clients never follow redirects.
+    gaps: ["Infra containers (database, broker, cache) keep a writable rootfs with no size cap, and the app database superuser can COPY TO or lo_export outside PGDATA.", "There is no declared writable-path list; images that write outside /tmp, /var/tmp, /run, /var/cache and their VOLUME paths fail with INFRA_ERROR, and a tmpfs over an image VOLUME hides content shipped in the image.", "The credential scrubber is pattern-based; option strings such as JAVA_OPTS -Dpassword=..., JSON values under harmless keys and opaque tokens are caught only by key name."]
   RL-FR-12:
     status: implemented
     artifacts: [internal/rehearsal/rehearsal.go, internal/workload/workload.go]
@@ -62,7 +68,7 @@ entries:
   RL-FR-14:
     status: implemented
     artifacts: [internal/backfill/backfill.go]
-    tests: [internal/backfill/backfill_test.go::TestValidateRejectsExpressions, internal/backfill/backfill_test.go::TestInterruptResume, internal/rehearsal/rehearsal_test.go::TestWarehouseNegativeNulls]
+    tests: [internal/backfill/backfill_test.go::TestValidateRejectsExpressions, internal/backfill/backfill_test.go::TestInterruptResume, internal/rehearsal/rehearsal_test.go::TestWarehouseNegativeNulls, internal/backfill/backfill_test.go::TestMultiColumnBackfillKeepsWrittenValues]
   RL-FR-15:
     status: implemented
     artifacts: [schemas/release/contract.v1.schema.json, internal/oracle/oracle.go, internal/workload/workload.go, examples/warehouse/contracts/orders-api-v2.yaml]
@@ -81,7 +87,7 @@ entries:
   RL-FR-18:
     status: implemented
     artifacts: [internal/workload/workload.go, schemas/workload/workload.v1.schema.json]
-    tests: [internal/workload/workload_test.go::TestPlanDeterministic, internal/workload/workload_test.go::TestRunnerClassifies]
+    tests: [internal/workload/workload_test.go::TestPlanDeterministic, internal/workload/workload_test.go::TestRunnerClassifies, internal/workload/workload_test.go::TestPlanIndependentOfLedgerOrder, internal/workload/workload_test.go::TestLedgerRefSurvivesLaterSegments]
   RL-FR-19:
     status: partial
     artifacts: [internal/rehearsal/rehearsal.go, internal/backfill/backfill.go, internal/campaign/engine.go]
@@ -90,56 +96,66 @@ entries:
   RL-FR-20:
     status: implemented
     artifacts: [internal/oracle/oracle.go]
-    tests: [internal/oracle/oracle_test.go::TestAckLedger, internal/oracle/oracle_test.go::TestPreconditionPhase, internal/oracle/oracle_test.go::TestReadOnlyEnforced, internal/rehearsal/rehearsal_test.go::TestWarehouseNegativeNulls]
+    tests: [internal/oracle/oracle_test.go::TestAckLedger, internal/oracle/oracle_test.go::TestPreconditionPhase, internal/oracle/oracle_test.go::TestReadOnlyEnforced, internal/rehearsal/rehearsal_test.go::TestWarehouseNegativeNulls, internal/oracle/oracle_test.go::TestAckedPresentFiltersByTable]
   RL-FR-21:
     status: implemented
     artifacts: [internal/oracle/oracle.go, internal/workload/workload.go]
-    tests: [internal/oracle/oracle_test.go::TestErrorRate, internal/oracle/oracle_test.go::TestPreconditionPhase]
+    tests: [internal/oracle/oracle_test.go::TestErrorRate, internal/oracle/oracle_test.go::TestPreconditionPhase, internal/oracle/oracle_test.go::TestAckExclusionByLedgerEntry, internal/workload/workload_test.go::TestLedgerLatestAndDrop, internal/rehearsal/recovery_test.go::TestRecoveryNeedsMoreSamples, internal/rehearsal/recovery_test.go::TestRecoveryWindowRounds, internal/rehearsal/recovery_test.go::TestJudgeRecoveryWindow]
     notes: Request outcomes, error rate and p95 latency per phase; fewer samples than required is INCONCLUSIVE. Queue lag is not observed (no broker in the lab, see RL-FR-16).
   RL-FR-22:
     status: implemented
     artifacts: [internal/rehearsal/recovery.go, crates/planner/src/lib.rs]
-    tests: [internal/rehearsal/rehearsal_test.go::TestWarehouseRehearsal, crates/planner/tests/planner_acceptance.rs::s1_produces_expand_deploy_backfill_contract]
+    tests: [internal/rehearsal/rehearsal_test.go::TestWarehouseRehearsal, crates/planner/tests/planner_acceptance.rs::s1_produces_expand_deploy_backfill_contract, internal/policy/policy_test.go::TestForwardOnlyRequiresPolicyPermission, internal/policy/policy_test.go::TestForwardOnlyNeverWaivesUnknownOrUnsafe, internal/campaign/integrity_test.go::TestForwardOnlyNeedsPolicyAndApproval, internal/rehearsal/recovery_test.go::TestRecoveryLadderDestructiveReverseAndInfraErrors, internal/cli/cli_test.go::TestGateForwardOnlyFlagRejected, internal/campaign/integrity_test.go::TestDecideUnknownRecoveryBlocks, internal/rehearsal/recovery_test.go::TestRecoveryErrorClassification, internal/policy/policy_test.go::TestStrictResult, internal/policy/policy_test.go::TestCampaignGate, internal/app/app_test.go::TestResultGateRequiresCompletedTestedPass, internal/mcpserver/mcpserver_test.go::TestRunStatusStoredPassNeedsCompletedTestedPass, internal/mcpserver/mcpserver_test.go::TestExportNotVerifiedBeforeCompletion, internal/campaign/stale_test.go::TestRequeueAfterPackagingCrashClearsStaleResult, internal/campaign/stale_test.go::TestPoisonClearsStaleResult, internal/campaign/stale_test.go::TestCancelExpiredLeaseClearsStaleResult, internal/campaign/stale_test.go::TestClaimCancellingClearsStaleResult]
+    notes: Every surface (REST /results and /gate, CLI gate and report, MCP get_run_status and export_verified_plan, operator) uses policy.CampaignGate - a stored passing gate passes only for a COMPLETED campaign with verdict TESTED_PASS; results carry the live state and verdict.
   RL-FR-23:
-    status: implemented
+    status: partial
     artifacts: [internal/rehearsal/recovery.go]
-    tests: [internal/rehearsal/rehearsal_test.go::TestWarehouseRehearsal, internal/campaign/campaign_test.go::TestFullCampaignAndReplay]
+    tests: [internal/rehearsal/rehearsal_test.go::TestWarehouseRehearsal, internal/campaign/campaign_test.go::TestFullCampaignAndReplay, internal/rehearsal/recovery_test.go::TestReversalLoss, internal/rehearsal/recovery_test.go::TestDeclareRestoreLoss, internal/rehearsal/recovery_test.go::TestJudgeRecoveryWindow, internal/rehearsal/recovery_test.go::TestRecoveryNeedsMoreSamples, internal/rehearsal/recovery_test.go::TestRecoveryErrorClassification, internal/rehearsal/recovery_test.go::TestRestoreResetsToOldTopology, internal/rehearsal/recovery_test.go::TestRecoveryPlanLedgerUsesPreRecoveryWrites, internal/rehearsal/recovery_test.go::TestRecoveryWindowRounds, internal/inventory/inventory_test.go::TestDestructiveEffects]
+    notes: A sparse recovery window is extended by up to 3 deterministic rounds and every applicable invariant must be evaluated and pass. A destructive or unparsed down script is never ROLLBACK_TESTED (INCONCLUSIVE reverse trial). Infra errors in trials are INCONCLUSIVE; a recovered replica unhealthy for 90 s is FAIL.
+    gaps: [Main-run read-after-write aggregation can still pass using reads of writes from the same window; only recovery windows are hardened., An infra error raised inside a live trial after a successful lab open is covered only by Docker tests (TestFullCampaignAndReplay).]
   RL-FR-24:
     status: implemented
     artifacts: [crates/trace-reducer/src/lib.rs]
-    tests: [crates/trace-reducer/src/lib.rs::rl_t_22_model_reduction_keeps_same_violation, crates/trace-reducer/src/lib.rs::budget_exhaustion_is_best_found, crates/trace-reducer/src/lib.rs::ddmin_result_always_fails]
+    tests: [crates/trace-reducer/src/lib.rs::rl_t_22_model_reduction_keeps_same_violation, crates/trace-reducer/src/lib.rs::budget_exhaustion_is_best_found, crates/trace-reducer/src/lib.rs::ddmin_result_always_fails, crates/trace-reducer/src/lib.rs::replay_rejects_paths_through_states_the_explorer_stops_at, crates/trace-reducer/src/lib.rs::ddmin_finds_single_culprit, crates/trace-reducer/src/lib.rs::ddmin_pair_dependency, crates/trace-reducer/src/lib.rs::reduction_respects_declared_constraints, crates/planner/tests/planner_acceptance.rs::counterexample_reduction_respects_order_constraints]
   RL-FR-25:
     status: implemented
     artifacts: [internal/campaign/pipeline.go, internal/policy/policy.go]
-    tests: [internal/campaign/campaign_test.go::TestFullCampaignAndReplay, internal/policy/policy_test.go::TestGateNeverPassesUnknown, crates/planner/tests/planner_acceptance.rs::rl_t_23_rejected_candidates_and_valid_alternate_selected]
+    tests: [internal/campaign/campaign_test.go::TestFullCampaignAndReplay, internal/policy/policy_test.go::TestGateNeverPassesUnknown, crates/planner/tests/planner_acceptance.rs::rl_t_23_rejected_candidates_and_valid_alternate_selected, internal/campaign/integrity_test.go::TestBudgetExhaustedRecomputesGate, internal/campaign/integrity_test.go::TestNegativeControlNeedsInvariantFailure, internal/campaign/integrity_test.go::TestOverrideAfterPassClearsGate, internal/campaign/fencing_test.go::TestFailureAfterPassStoredOverridesGate, internal/campaign/integrity_test.go::TestDecideUnknownRecoveryBlocks, internal/policy/policy_test.go::TestFailClosedZeroDecision]
   RL-FR-26:
-    status: implemented
+    status: partial
     artifacts: [crates/planner/src/lib.rs, internal/campaign/package.go, schemas/plan/plan.v1.schema.json]
-    tests: [crates/planner/tests/planner_acceptance.rs::single_destructive_migration_has_no_plan_and_requires_code_change, internal/campaign/campaign_test.go::TestModelOnlyCampaign]
+    tests: [crates/planner/tests/planner_acceptance.rs::single_destructive_migration_has_no_plan_and_requires_code_change, internal/campaign/campaign_test.go::TestModelOnlyCampaign, crates/planner/tests/planner_acceptance.rs::rollback_policy_does_not_crowd_out_compliant_plan, crates/planner/tests/planner_acceptance.rs::rollback_policy_does_not_crowd_out_compliant_plan_with_por, crates/planner/tests/planner_acceptance.rs::inconclusive_without_candidates_explains_itself, crates/planner/tests/planner_acceptance.rs::supplied_candidate_respects_rollback_policy, crates/ir/tests/ir_properties.rs::removing_migration_cannot_claim_reversible, internal/compiler/compiler_test.go::TestMigrationIrreversibilityFromInventory, internal/app/app_test.go::TestReplayReleaseIsNotStartableDirectly, internal/campaign/unmodeled_test.go::TestUnmodeledComponentBlocksTestedPass, internal/campaign/unmodeled_test.go::TestModelGapBlocksTestedPass, internal/campaign/unmodeled_test.go::TestPassingRunFixturePasses, internal/api/api_test.go::TestRevokedBundleNotServed, internal/app/app_test.go::TestRevokedBundleConflictCarriesReason, internal/mcpserver/mcpserver_test.go::TestExportRevokedBundle, internal/campaign/cancel_test.go::TestRevokedBundleConflictCarriesReason, internal/campaign/fencing_test.go::TestConflictingBundleUnlinkedAndRevoked, internal/campaign/fencing_test.go::TestCancelAfterPackagingRevokesBundle, internal/campaign/integrity_test.go::TestBundleNotProducedNotePersisted, internal/campaign/integrity_test.go::TestBundleEncodesUnusualInputPaths, apps/web/test/views.test.tsx::shows the revocation reason from problem fields and offers no download link, apps/web/test/views.test.tsx::keeps the download link when the bundle is not revoked, internal/app/app_test.go::TestUploadedRevokedBundleIsRefused, internal/app/app_test.go::TestBundleRevocationLookupFailsClosed, internal/app/app_test.go::TestUploadedRevokedBundleCrossProject, internal/campaign/stale_test.go::TestPackageBundleFencedBeforePut, internal/campaign/stale_test.go::TestPackageBundleLinkLostRevokes, internal/campaign/stale_test.go::TestRequeueAfterPackagingCrashClearsStaleResult]
+    notes: Irreversible barriers follow the rule in Master 8.4 (see RL-FR-07). Revoked bundles are never served (409 CONFLICT with fields.revoked on REST; MCP export reports revoked and verified false).
+    gaps: ["The policy file is read from the PR-editable registry snapshot and policy is not an approvable class, so a PR can relax requireRollbackTested or requiredApprovals in the stored gate (forward-only alone still needs a digest-bound approval). The `rolloutlab gate` CLI keeps the builtin rollback-tested floor regardless."]
   RL-FR-27:
-    status: implemented
+    status: partial
     artifacts: [internal/bundle/bundle.go, schemas/bundle/manifest.v1.schema.json]
-    tests: [internal/bundle/bundle_test.go::TestRoundTripAndKeyReuse, internal/bundle/bundle_test.go::TestTamperDenied, internal/campaign/campaign_test.go::TestFullCampaignAndReplay]
+    tests: [internal/bundle/bundle_test.go::TestRoundTripAndKeyReuse, internal/bundle/bundle_test.go::TestTamperDenied, internal/campaign/campaign_test.go::TestFullCampaignAndReplay, internal/bundle/bundle_test.go::TestTrustUsesFullFingerprint, internal/bundle/bundle_test.go::TestTrustRequiresValidSignatureAndChecksumsMatch, internal/app/app_test.go::TestReplayUntrustedBundleLeavesNoRelease, internal/campaign/integrity_test.go::TestReplayDigestMismatchRejected, internal/cli/cli_test.go::TestGateBundleBindsScopeAndStoredPolicy, internal/bundle/bundle_test.go::TestSigningKeyCreationWithoutHardLinks, internal/bundle/bundle_test.go::TestSigningKeyPermissionsAndCreationRace, internal/bundle/bundle_test.go::TestUnparsableTimestampsRejected, internal/bundle/bundle_test.go::TestManifestTimestampsValidatedBySchema, internal/boot/boot_test.go::TestTruncatedTrustedKeyRefused, internal/campaign/integrity_test.go::TestReplayInvalidPlanRejected, internal/api/api_test.go::TestRevokedBundleNotServed, internal/app/app_test.go::TestRevokedBundleConflictCarriesReason, internal/mcpserver/mcpserver_test.go::TestExportRevokedBundle, internal/campaign/cancel_test.go::TestRevokedBundleConflictCarriesReason, internal/app/app_test.go::TestUploadedRevokedBundleIsRefused, internal/app/app_test.go::TestBundleRevocationLookupFailsClosed, internal/app/app_test.go::TestUploadedRevokedBundleCrossProject, internal/boot/boot_test.go::TestEngineTrustsConfiguredKeys, internal/campaign/stale_test.go::TestRetryReplayRechecksTrust]
+    notes: ROLLOUTLAB_TRUSTED_KEYS takes full fingerprints (ed25519 plus 64 hex) or base64 ed25519 public keys; legacy 16-hex short ids are refused at startup. signing.key must be mode 0600 on POSIX hosts.
+    gaps: [On Windows the signing.key ACL is not checked (only the POSIX mode is)., Files under sourcePaths larger than 4 MiB (MaxFileBytes) are digested but not statically analysed or snapshotted; they are reported as service unknowns (TestOversizedSourceFileReportedAsUnknown).]
   RL-FR-28:
     status: implemented
-    artifacts: [internal/integrations/integrations.go, internal/cli/cli.go, .github/workflows/rolloutlab-gate.example.yml]
-    tests: [internal/integrations/integrations_test.go::TestWebhook, internal/cli/cli_test.go::TestCLIModelOnlyFlow]
+    artifacts: [internal/integrations/integrations.go, internal/cli/cli.go, .github/workflows/rolloutlab-gate.example.yml, docs/guides/ci-integration.md]
+    tests: [internal/integrations/integrations_test.go::TestWebhook, internal/cli/cli_test.go::TestCLIModelOnlyFlow, internal/cli/cli_test.go::TestDecideGateNeverWeakerThanStoredPolicy, internal/cli/cli_test.go::TestGateForwardOnlyFlagRejected, internal/cli/cli_test.go::TestGateBundleBindsScopeAndStoredPolicy, internal/cli/cli_test.go::TestTokenCreateRemote, internal/integrations/integrations_test.go::TestWebhookRedeliveryAfterFailure, internal/app/app_test.go::TestCapabilitiesListEngineRuntimes, internal/cli/cli_test.go::TestTokenListAndRevokeLocal, internal/cli/cli_test.go::TestTokenUnknownSubcommand, internal/cli/cli_test.go::TestTokenListAndRevokeRemote, sdk/python/tests/test_client.py::test_service_tokens, sdk/typescript/test/client.test.ts::lists and revokes project service tokens, internal/integrations/integrations_test.go::TestWebhookModeChangeIsNotADuplicate, internal/cli/cli_test.go::TestGateLocalForwardOnlyNeedsRecordedApproval, internal/app/app_test.go::TestResultGateRequiresCompletedTestedPass]
+    notes: The CLI gate decides from the gate recorded with the campaign policy and is never weaker; no CLI flag accepts forward-only risk; bundle mode requires --expect-spec-digest. In local mode the forward-only exception is read from the local store (policy allowForwardOnly and a digest-bound approval); gate --server and gate --bundle do not carry that proof and fail closed with RECOVERY_NOT_TESTED for forward-only campaigns (stricter, never weaker).
   RL-FR-29:
-    status: implemented
+    status: partial
     artifacts: [internal/cli/cli.go, internal/api/api.go, internal/api/openapi.yaml, sdk/python/src/rolloutlab/client.py, sdk/typescript/src/index.ts]
-    tests: [internal/cli/cli_test.go::TestCLIModelOnlyFlow, internal/api/api_test.go::TestAPIFlow, sdk/python/tests/test_client.py::test_openapi_coverage, sdk/typescript/test/client.test.ts::targets only operations that exist in the OpenAPI document]
+    tests: [internal/cli/cli_test.go::TestCLIModelOnlyFlow, internal/api/api_test.go::TestAPIFlow, sdk/python/tests/test_client.py::test_openapi_coverage, sdk/typescript/test/client.test.ts::targets only operations that exist in the OpenAPI document, internal/app/app_test.go::TestPoliciesAndSources, internal/api/api_test.go::TestRoutesDocumented, internal/cli/cli_test.go::TestTokenCreateRemote, sdk/python/tests/test_client.py::test_problem_codes, sdk/typescript/test/client.test.ts::surfaces problem+json codes, sdk/python/tests/test_client.py::test_plain_http_only_on_loopback, sdk/typescript/test/client.test.ts::rejects plain http to non-loopback hosts, internal/cli/serve_test.go::TestServeListenersServesAllAndShutsDown, internal/cli/serve_test.go::TestServeListenersFailureClosesAll, internal/cli/cli_test.go::TestGateLocalForwardOnlyNeedsRecordedApproval]
+    gaps: ["On-demand recovery trials (Master §9 POST /candidates/{id}/recovery-trials) are not implemented; recover-check reads stored campaign results only."]
   RL-FR-30:
     status: implemented
     artifacts: [internal/mcpserver/mcpserver.go]
-    tests: [internal/mcpserver/mcpserver_test.go::TestMCPTools, internal/mcpserver/mcpserver_test.go::TestParseURI]
+    tests: [internal/mcpserver/mcpserver_test.go::TestMCPTools, internal/mcpserver/mcpserver_test.go::TestParseURI, internal/mcpserver/mcpserver_test.go::TestExportRevokedBundle, internal/mcpserver/mcpserver_test.go::TestRunStatusAdvisoryGateNeverReportsPass, internal/mcpserver/mcpserver_test.go::TestRunStatusStoredPassNeedsCompletedTestedPass, internal/mcpserver/mcpserver_test.go::TestExportNotVerifiedBeforeCompletion]
   RL-FR-31:
-    status: implemented
-    artifacts: [apps/web/app/projects/[project]/campaigns/[campaign]/page.tsx, apps/web/components/Matrix.tsx, apps/web/lib/i18n.ts]
-    tests: [apps/web/test/ui.test.tsx::renders a captioned table with row headers, apps/web/test/ui.test.tsx::only TESTED_PASS and tested recovery are pass-toned]
+    status: partial
+    artifacts: ["apps/web/app/projects/[project]/campaigns/[campaign]/page.tsx", apps/web/components/Matrix.tsx, apps/web/lib/i18n.ts, apps/web/components/ReleaseBuilder.tsx, apps/web/components/StateGraph.tsx, apps/web/components/Members.tsx, apps/web/components/AuditLog.tsx, apps/web/components/EvidenceView.tsx, apps/web/components/CampaignView.tsx, apps/web/lib/client.ts, "apps/web/app/api/rl/[...path]/route.ts"]
+    tests: ["apps/web/test/ui.test.tsx::renders a captioned table with row headers, selected marker and first failure", apps/web/test/ui.test.tsx::only TESTED_PASS and tested recovery are pass-toned, "apps/web/test/views.test.tsx::creates a release, reviews inputs, starts a rehearsal and reaches evidence and export with the keyboard only", apps/web/test/views.test.tsx::renders the graph as captioned tables with row headers and never calls a state safe, apps/web/test/views.test.tsx::lists members and sets a role with the keyboard, apps/web/test/views.test.tsx::renders audit events and pages with the cursor, apps/web/test/views.test.tsx::the state graph is labelled model-only and never observed, apps/web/test/views.test.tsx::says so when the plan has no exported graph and marks truncation, apps/web/test/views.test.tsx::asks for confirmation and only sends DELETE when confirmed, apps/web/test/views.test.tsx::the role select is reached with Tab and keeps focus while the role changes, "apps/web/test/views.test.tsx::loads the evidence of the candidate chosen on the focused select, not the default", "apps/web/test/views.test.tsx::re-runs validation every time Review is pressed, even for the same release", "apps/web/test/views.test.tsx::shows UNKNOWN lab components and inventory from coverage.gaps as unknown, not as tested", apps/web/test/views.test.tsx::renders no gap list when coverage.gaps is empty or absent, apps/web/test/views.test.tsx::shows the revocation reason from problem fields and offers no download link, apps/web/test/views.test.tsx::keeps the download link when the bundle is not revoked, apps/web/test/client.test.ts::exposes the problem fields map on ApiError, apps/web/test/client.test.ts::defaults fields to an empty map and ignores non-string values, apps/web/test/client.test.ts::problemText formats code and detail and falls back to String for other errors, "apps/web/test/proxy.test.ts::forwards a member subject with '+' and '@' and re-encodes it as a single segment", apps/web/test/proxy.test.ts::forwards DELETE for subjects with other e-mail atext characters, apps/web/test/ui.test.tsx::unknown codes are not pass]
+    gaps: [The Recovery Lab compare-per-checkpoint view is missing., There is no UI for bundle inspect or replay upload., Only the planner state graph is rendered; there is no service dependency graph., Integrations and settings screens are missing., There is no Ops queue/worker view., Native select arrow-key navigation is not covered (jsdom); it needs a browser/Playwright test.]
   RL-FR-32:
     status: implemented
     artifacts: [ai/src/rolloutlab_ai/suggestions.py, ai/src/rolloutlab_ai/redaction.py, ai/src/rolloutlab_ai/provider.py]
-    tests: [ai/tests/test_ai.py::test_provider_off_is_deterministic_and_unapproved, ai/tests/test_ai.py::test_prompt_injection_in_source_cannot_approve_or_execute, ai/tests/test_ai.py::test_external_provider_requires_policy]
+    tests: [ai/tests/test_ai.py::test_provider_off_is_deterministic_and_unapproved, ai/tests/test_ai.py::test_prompt_injection_in_source_cannot_approve_or_execute, ai/tests/test_ai.py::test_external_provider_requires_policy, ai/tests/test_ai.py::test_schema_rejects_unknown_fields_and_shell, ai/tests/test_ai.py::test_garbage_model_output_is_rejected]
   RL-FR-33:
     status: partial
     artifacts: [internal/plugins/plugins.go, internal/releases/plugins.go, schemas/plugin/plugin.v1.schema.json, examples/plugins/liquibase-formatted-sql/plugin.yaml, docs/guides/plugins.md]
@@ -148,13 +164,13 @@ entries:
   RL-FR-34:
     status: partial
     artifacts: [internal/campaign/engine.go, internal/lab/lab.go, internal/storage/store.go, docs/guides/operations.md]
-    tests: [internal/campaign/campaign_test.go::TestLeaseRecovery, internal/lab/lab_test.go::TestDockerLabLifecycle, internal/storage/store_test.go::TestMemStorePersistence]
-    gaps: [Backup/restore is a documented procedure (pg_dump + CAS copy) without an automated restore drill; per-project artifact deletion API is not implemented.]
+    tests: [internal/campaign/campaign_test.go::TestLeaseRecovery, internal/lab/lab_test.go::TestDockerLabLifecycle, internal/storage/store_test.go::TestMemStorePersistence, internal/lab/isolation_test.go::TestRunReaperConsultsStore, internal/lab/isolation_test.go::TestReapDecision, internal/lab/isolation_test.go::TestStoreOwnership, internal/lab/docker_isolation_test.go::TestDockerLabUpReplacesStale, internal/lab/hardening_test.go::TestRunReaperSnapshotsStoreAfterListing, internal/lab/hardening_test.go::TestDockerReapOwnedListsBeforeOwnership, internal/cli/cli_test.go::TestLocalCampaignRunsReaper, internal/campaign/cancel_test.go::TestRunToCompletionStopsOnCancelledContext, internal/campaign/fencing_test.go::TestShutdownReleaseNotCountedAsCrash, internal/campaign/fencing_test.go::TestShutdownMarksLeaseReleased, internal/campaign/stale_test.go::TestQueuedLeaseExpiryCountsCrash, internal/campaign/stale_test.go::TestHeartbeatRetriesTransientErrors, internal/campaign/stale_test.go::TestRunToCompletionReturnsWhenRunIgnoresContext, internal/lab/hardening_test.go::TestUpRefusesToRemoveLiveLabWithSameID, internal/lab/hardening_test.go::TestUniqueLabID, internal/cli/serve_test.go::TestStartWorkerWaitsForWorkWithBoundedGrace]
+    gaps: ["Backup/restore is a documented procedure (pg_dump + data dir incl. signing.key) without an automated restore drill; per-project artifact deletion API is not implemented."]
   RL-FR-35:
     status: partial
     artifacts: [internal/auth/auth.go, internal/operator/operator.go, deploy/helm/rolloutlab/Chart.yaml, deploy/helm/rolloutlab/crds/rehearsalruns.yaml, internal/storage/store.go]
-    tests: [internal/operator/operator_test.go::TestReconcile, internal/operator/operator_test.go::TestInClusterOnly, internal/storage/store_test.go::TestPGStoreConformance]
-    gaps: [Cluster lab runner is manifest-level (kube objects are generated and validated, workers run model-only in the chart); the kind profile was not executed in CI here.]
+    tests: [internal/operator/operator_test.go::TestReconcile, internal/operator/operator_test.go::TestInClusterOnly, internal/storage/store_test.go::TestPGStoreConformance, internal/operator/operator_test.go::TestReconcileNoGateDecisionNeverExitsZero, internal/lab/isolation_test.go::TestKubeObjectsRestrictedAdmissible, internal/operator/operator_test.go::TestAdvisoryPassMirrored]
+    gaps: ["Cluster lab runner is manifest-level only: Helm workers always run model-only (worker.labMode accepts only model-only), so cluster installs never produce TESTED_PASS.", "The kind profile and the chart (TLS secret, OIDC egress policy, operator) were rendered and linted but not executed on a cluster here.", "Kind admission of the restricted-PSA lab objects is untested (static check only, TestKubeObjectsRestrictedAdmissible).", "Infra containers assume uid 999 (official postgres, rabbitmq and redis images).", Docker and kube labs differ in writable paths; kube app pods get only the /tmp emptyDir.]
   RL-FR-36:
     status: partial
     artifacts: [README.md, LICENSE, SECURITY.md, CONTRIBUTING.md, CHANGELOG.md, deploy/docker/Dockerfile, deploy/compose/compose.yaml, .github/workflows/ci.yml]
@@ -162,14 +178,17 @@ entries:
     review: Full TESTED_PASS rehearsal executed from the published container image (see CHANGELOG 0.1.0).
     gaps: [No public release, signed release artifacts or SBOM have been published (requires owner authority, SD-11).]
   RL-NFR-01:
-    status: implemented
+    status: partial
     artifacts: [internal/policy/policy.go]
-    tests: [internal/policy/policy_test.go::TestEffectiveBudgetClamped]
+    tests: [internal/policy/policy_test.go::TestEffectiveBudgetClamped, internal/campaign/integrity_test.go::TestConcurrentCampaignCap, internal/policy/policy_test.go::TestConcurrentCampaignsClamped, internal/campaign/stale_test.go::TestConcurrentCapCountsClaimedQueued, internal/campaign/stale_test.go::TestConcurrentCapAtomic, internal/campaign/stale_test.go::TestConcurrentCapSameCampaignRace, internal/campaign/stale_test.go::TestReleaseSlotOnlyOwnHolder]
+    notes: Per-project campaign slots are reserved by compare-and-swap before the lease is written; a live holder of another worker or attempt is never taken over and a failed claim releases only its own reservation token, so concurrent workers cannot exceed maxConcurrentCampaigns.
+    gaps: ["maxParallelLabs is enforced only within a campaign, not across the campaigns of a project."]
   RL-NFR-02:
-    status: implemented
-    artifacts: [crates/planner/tests/nfr02_bench.rs, benchmarks/results/rolloutbench-model-v0.json]
-    tests: [crates/planner/tests/nfr02_bench.rs::nfr02_planner_p95]
-    notes: Measurement harness (ignored by default, run with --ignored); numbers are measured, not promised.
+    status: partial
+    artifacts: [crates/planner/tests/nfr02_bench.rs, benchmarks/results/rolloutbench-model-v0.json, benchmarks/results/nfr02-planner-p95.json]
+    tests: [crates/planner/tests/nfr02_bench.rs::nfr02_planner_p95, crates/planner/tests/nfr02_bench.rs::nfr02_reference_model_size]
+    notes: Measured p95 0.232 s (p50 0.187 s, max 0.249 s) on 9261 states / 15092 edges (benchmarks/results/nfr02-planner-p95.json); the timing test is ignored by default.
+    gaps: ["Measured on a 20-thread x86_64 host, not on the reference 8 vCPU / 32 GiB host the requirement names."]
   RL-NFR-03:
     status: implemented
     artifacts: [crates/planner/src/lib.rs, internal/compiler/ir.go]
@@ -180,14 +199,16 @@ entries:
     tests: [internal/rehearsal/rehearsal_test.go::TestWarehouseRehearsal]
     gaps: [Lab setup time is recorded per run but no median over a reference host series has been published.]
   RL-NFR-05:
-    status: implemented
+    status: partial
     artifacts: [internal/campaign/engine.go, internal/bundle/bundle.go]
-    tests: [internal/campaign/campaign_test.go::TestFullCampaignAndReplay]
+    tests: [internal/campaign/campaign_test.go::TestFullCampaignAndReplay, internal/campaign/integrity_test.go::TestReplayTrustedImport, internal/campaign/integrity_test.go::TestReplayEmptyPlanMatch]
+    gaps: ["Replay acceptance rests on one lab replay (TestFullCampaignAndReplay) plus unit tests; no replay series over curated paths (>= 95%) or recorded replay of published demos exists."]
   RL-NFR-06:
-    status: implemented
+    status: partial
     artifacts: [crates/planner/src/bin/rolloutbench.rs, benchmarks/README.md]
-    tests: [internal/rehearsal/rehearsal_test.go::TestWarehouseNegativeNulls, internal/policy/policy_test.go::TestGateNeverPassesUnknown, internal/policy/policy_test.go::TestAdvisoryNeverReportsPass]
-    notes: RolloutBench v0 - 0 false MODEL_PASS on 59 unsafe orders.
+    tests: [internal/rehearsal/rehearsal_test.go::TestWarehouseNegativeNulls, internal/policy/policy_test.go::TestGateNeverPassesUnknown, internal/policy/policy_test.go::TestAdvisoryNeverReportsPass, internal/campaign/integrity_test.go::TestNegativeControlNeedsInvariantFailure]
+    notes: RolloutBench v0 (model level) - 0 false MODEL_PASS on 59 unsafe orders; this is model-level evidence, not lab TESTED_PASS evidence.
+    gaps: ["The lab-level known-negative fixture suite is one or two cases (TestWarehouseNegativeNulls, the PR-order negative control); the planned >= 60 lab campaigns of benchmarks/README.md are not built."]
   RL-NFR-07:
     status: partial
     artifacts: [internal/api/api.go]
@@ -199,22 +220,24 @@ entries:
     tests: [internal/campaign/campaign_test.go::TestLeaseRecovery]
     gaps: [Fair queueing across projects and overload budget status are not measured on a cluster.]
   RL-NFR-09:
-    status: implemented
+    status: partial
     artifacts: [internal/campaign/engine.go, internal/storage/store.go]
-    tests: [internal/campaign/campaign_test.go::TestModelOnlyCampaign, internal/storage/store_test.go::TestMemStoreConformance, internal/integrations/integrations_test.go::TestWebhook]
+    tests: [internal/campaign/campaign_test.go::TestModelOnlyCampaign, internal/storage/store_test.go::TestMemStoreConformance, internal/integrations/integrations_test.go::TestWebhook, internal/campaign/integrity_test.go::TestRetryIdempotentKeepsReplay, internal/campaign/integrity_test.go::TestPackagingIdempotent, internal/storage/store_test.go::TestMemStoreRefusesSecondOpener, internal/storage/store_test.go::TestMemStorePersistFailureRollsBack, internal/storage/store_test.go::TestMemStoreLockFailureIsNotReportedAsContention, internal/storage/store_test.go::TestFSCAS, internal/campaign/fencing_test.go::TestRetryDoesNotRewriteAttempt, internal/campaign/fencing_test.go::TestFinishFencedOnTerminalNoEvent, internal/campaign/integrity_test.go::TestApprovalDuringRevalidateNotLost, internal/boot/boot_test.go::TestOpenReleasesStoreLockOnLaterFailure, internal/integrations/integrations_test.go::TestWebhookModeChangeIsNotADuplicate]
+    gaps: ["State, event and outbox writes are not atomic, and the outbox is write-only (no dispatcher, retry or de-duplication) (campaign-state-07)."]
   RL-NFR-10:
     status: implemented
     artifacts: [internal/campaign/engine.go, internal/lab/lab.go]
-    tests: [internal/campaign/campaign_test.go::TestLeaseRecovery, internal/lab/lab_test.go::TestDockerLabLifecycle]
+    tests: [internal/campaign/campaign_test.go::TestLeaseRecovery, internal/lab/lab_test.go::TestDockerLabLifecycle, internal/campaign/integrity_test.go::TestLeaseLostIsFenced, internal/campaign/integrity_test.go::TestShutdownLeavesCampaignForRequeue, internal/campaign/integrity_test.go::TestLeaseRequeueAttemptCap, internal/lab/isolation_test.go::TestReapDecision, internal/lab/isolation_test.go::TestStoreOwnership, internal/lab/docker_isolation_test.go::TestDockerLabUpReplacesStale, internal/lab/hardening_test.go::TestRunReaperSnapshotsStoreAfterListing, internal/lab/hardening_test.go::TestDockerReapOwnedListsBeforeOwnership, internal/cli/cli_test.go::TestLocalCampaignRunsReaper, internal/campaign/cancel_test.go::TestRunToCompletionStopsOnCancelledContext, internal/campaign/integrity_test.go::TestClaimOnlyTarget, internal/campaign/integrity_test.go::TestStaleValidatingRecovered, internal/campaign/integrity_test.go::TestPipelinePanicRecovered, internal/campaign/fencing_test.go::TestHeartbeatChecksAttempt, internal/campaign/fencing_test.go::TestShutdownReleaseNotCountedAsCrash, internal/campaign/fencing_test.go::TestShutdownMarksLeaseReleased, internal/campaign/stale_test.go::TestQueuedLeaseExpiryCountsCrash, internal/campaign/stale_test.go::TestHeartbeatRetriesTransientErrors, internal/campaign/stale_test.go::TestRunToCompletionReturnsWhenRunIgnoresContext, internal/cli/serve_test.go::TestStartWorkerWaitsForWorkWithBoundedGrace]
   RL-NFR-11:
     status: partial
     artifacts: [docs/guides/operations.md]
     tests: [internal/storage/store_test.go::TestMemStorePersistence]
     gaps: [RPO/RTO targets are documented; no timed restore drill has been executed.]
   RL-NFR-12:
-    status: implemented
+    status: partial
     artifacts: [internal/lab/lab.go, internal/inventory/topology.go, internal/auth/auth.go]
-    tests: [internal/inventory/inventory_test.go::TestHostileComposeRejected, internal/lab/lab_test.go::TestManifestRejections, internal/lab/lab_test.go::TestDockerLabLifecycle, internal/auth/auth_test.go::TestRBACAndIsolation]
+    tests: [internal/inventory/inventory_test.go::TestHostileComposeRejected, internal/lab/lab_test.go::TestManifestRejections, internal/lab/lab_test.go::TestDockerLabLifecycle, internal/auth/auth_test.go::TestRBACAndIsolation, internal/lab/docker_isolation_test.go::TestDockerLabIsolation, internal/lab/isolation_test.go::TestRewriteEnvCredentialValues, internal/lab/isolation_test.go::TestValidateRejectsCredentialValues, internal/lab/isolation_test.go::TestContainerSpecStorageBounds, internal/lab/isolation_test.go::TestControlAddrsExcludeLabNetworks, internal/lab/hardening_test.go::TestRewriteEnvCredentialsInOptionsAndQueries, internal/lab/hardening_test.go::TestBrokerURLAlwaysGetsLabIdentity, internal/lab/hardening_test.go::TestControlListenersSkipLabSubnets, internal/lab/isolation_test.go::TestKubeObjectsRestrictedAdmissible, internal/policy/policy_test.go::TestValidateRejectsEgress, internal/inventory/inventory_test.go::TestHostileHealthPathRejected, internal/rehearsal/recovery_test.go::TestHealthURLStaysOnInstance, internal/workload/workload_test.go::TestRunnerDoesNotFollowRedirects, sdk/python/tests/test_client.py::test_plain_http_only_on_loopback, sdk/typescript/test/client.test.ts::rejects plain http to non-loopback hosts]
+    gaps: ["Infra containers (database, broker, cache) keep a writable rootfs with no size cap, and the app database superuser can COPY TO or lo_export outside PGDATA.", "There is no declared writable-path list; images that write outside /tmp, /var/tmp, /run, /var/cache and their VOLUME paths fail with INFRA_ERROR, and a tmpfs over an image VOLUME hides content shipped in the image.", "The credential scrubber is pattern-based; option strings such as JAVA_OPTS -Dpassword=..., JSON values under harmless keys and opaque tokens are caught only by key name."]
   RL-NFR-13:
     status: implemented
     artifacts: [ai/src/rolloutlab_ai/redaction.py]
@@ -222,7 +245,7 @@ entries:
   RL-NFR-14:
     status: implemented
     artifacts: [internal/bundle/bundle.go, internal/releases/registry.go]
-    tests: [internal/bundle/bundle_test.go::TestTamperDenied, internal/releases/releases_test.go::TestDriftDetected]
+    tests: [internal/bundle/bundle_test.go::TestTamperDenied, internal/releases/releases_test.go::TestDriftDetected, internal/bundle/bundle_test.go::TestUnparsableTimestampsRejected]
   RL-NFR-15:
     status: implemented
     artifacts: [internal/bundle/bundle.go, internal/campaign/engine.go]
@@ -239,7 +262,7 @@ entries:
   RL-NFR-18:
     status: implemented
     artifacts: [apps/web/app/globals.css, apps/web/lib/i18n.ts]
-    tests: [apps/web/test/ui.test.tsx::has the same keys in English and Russian, apps/web/test/ui.test.tsx::renders a captioned table with row headers]
+    tests: ["apps/web/test/ui.test.tsx::has the same keys in English and Russian, none empty", "apps/web/test/ui.test.tsx::renders a captioned table with row headers, selected marker and first failure"]
   RL-NFR-19:
     status: partial
     artifacts: [SECURITY.md, docs/security/threat-model.md, .github/workflows/ci.yml]
@@ -247,15 +270,16 @@ entries:
     gaps: [No independent security review has been performed.]
   RL-NFR-20:
     status: partial
-    artifacts: [README.md, docs/guides/quickstart.md, deploy/compose/compose.yaml]
-    review: Image-based install and rehearsal executed locally from the documented commands.
-    gaps: [Not yet observed on a clean third-party host.]
+    artifacts: [README.md, docs/guides/quickstart.md, deploy/compose/compose.yaml, scripts/compose-init.sh, scripts/rolloutlab-docker.sh, scripts/compose-smoke.sh]
+    tests: [internal/boot/boot_test.go::TestDatabaseURLFileUnreadableFailsLoudly, internal/boot/boot_test.go::TestTruncatedTrustedKeyRefused, internal/boot/boot_test.go::TestOpenReleasesStoreLockOnLaterFailure, internal/boot/boot_test.go::TestErrLabOutsideContainerPointsToDoctor, internal/cli/cli_test.go::TestDoctorRequireLab, internal/cli/cli_test.go::TestDoctorReportsMetadataStore]
+    review: The documented commands were corrected after an audit (build/pull example images before pin, DOCKER_GID detection, secret permissions, recover-check --checkpoint, doctor --require-lab).
+    gaps: ["The corrected Compose and README flows have not been re-executed end to end on a clean host, nor observed on a third-party host; scripts/compose-smoke.sh (just compose-smoke, CI job compose-smoke) was only syntax-checked locally."]
   RL-T-01:
     status: implemented
     tests: [internal/auth/auth_test.go::TestRBACAndIsolation, internal/storage/store_test.go::TestMemStoreConformance, internal/mcpserver/mcpserver_test.go::TestMCPTools, internal/api/api_test.go::TestAPIFlow]
   RL-T-02:
     status: implemented
-    tests: [internal/releases/releases_test.go::TestDriftDetected]
+    tests: [internal/releases/releases_test.go::TestDriftDetected, internal/app/app_test.go::TestReplayReleaseIsNotStartableDirectly, internal/releases/registry_tree_test.go::TestSourceTreeSymlinkIsRecordedAndDigested]
   RL-T-03:
     status: implemented
     tests: [internal/inventory/inventory_test.go::TestUnknownMigrationReported, internal/plugins/plugins_test.go::TestActivationInProject]
@@ -276,10 +300,10 @@ entries:
     tests: [crates/ir/tests/ir_properties.rs::rl_t_08_final_state_valid_but_intermediate_unsafe, crates/planner/tests/planner_acceptance.rs::rl_t_08_supplied_naive_order_is_model_unsafe]
   RL-T-09:
     status: implemented
-    tests: [crates/planner/tests/planner_acceptance.rs::rl_t_09_budget_truncation_is_inconclusive_not_pass, internal/campaign/campaign_test.go::TestModelOnlyCampaign]
+    tests: [crates/planner/tests/planner_acceptance.rs::rl_t_09_budget_truncation_is_inconclusive_not_pass, internal/campaign/campaign_test.go::TestModelOnlyCampaign, internal/campaign/unmodeled_test.go::TestUnmodeledComponentBlocksTestedPass, internal/campaign/unmodeled_test.go::TestModelGapBlocksTestedPass, internal/campaign/unmodeled_test.go::TestPassingRunFixturePasses, crates/planner/tests/planner_acceptance.rs::inconclusive_without_candidates_explains_itself, "apps/web/test/views.test.tsx::shows UNKNOWN lab components and inventory from coverage.gaps as unknown, not as tested"]
   RL-T-10:
     status: implemented
-    tests: [internal/inventory/inventory_test.go::TestHostileComposeRejected, internal/lab/lab_test.go::TestManifestRejections]
+    tests: [internal/inventory/inventory_test.go::TestHostileComposeRejected, internal/lab/lab_test.go::TestManifestRejections, internal/inventory/inventory_test.go::TestHostileHealthPathRejected, internal/rehearsal/recovery_test.go::TestHealthURLStaysOnInstance, internal/workload/workload_test.go::TestRunnerDoesNotFollowRedirects]
   RL-T-11:
     status: implemented
     tests: [internal/rehearsal/rehearsal_test.go::TestWarehouseRehearsal]
@@ -305,16 +329,16 @@ entries:
     tests: [internal/workload/workload_test.go::TestPlanDeterministic, internal/oracle/oracle_test.go::TestAckLedger]
   RL-T-18:
     status: implemented
-    tests: [internal/lab/lab_test.go::TestDockerLabLifecycle, internal/lab/lab_test.go::TestRewriteEnvDropsExternal]
+    tests: [internal/lab/lab_test.go::TestDockerLabLifecycle, internal/lab/lab_test.go::TestRewriteEnvDropsExternal, internal/lab/docker_isolation_test.go::TestDockerLabIsolation, internal/lab/hardening_test.go::TestControlListenersSkipLabSubnets]
   RL-T-19:
     status: implemented
     tests: [internal/oracle/oracle_test.go::TestPreconditionPhase, internal/policy/policy_test.go::TestGateNeverPassesUnknown]
   RL-T-20:
     status: implemented
-    tests: [internal/rehearsal/rehearsal_test.go::TestWarehouseRehearsal, crates/ir/tests/ir_properties.rs::rollback_projection_keeps_schema]
+    tests: [internal/rehearsal/rehearsal_test.go::TestWarehouseRehearsal, crates/ir/tests/ir_properties.rs::rollback_projection_keeps_schema, internal/rehearsal/recovery_test.go::TestRestoreResetsToOldTopology]
   RL-T-21:
     status: implemented
-    tests: [internal/rehearsal/rehearsal_test.go::TestWarehouseRehearsal]
+    tests: [internal/rehearsal/rehearsal_test.go::TestWarehouseRehearsal, internal/rehearsal/recovery_test.go::TestRecoveryPlanLedgerUsesPreRecoveryWrites]
   RL-T-22:
     status: implemented
     tests: [crates/trace-reducer/src/lib.rs::rl_t_22_model_reduction_keeps_same_violation, crates/trace-reducer/src/lib.rs::budget_exhaustion_is_best_found]
@@ -323,16 +347,17 @@ entries:
     tests: [crates/planner/tests/planner_acceptance.rs::rl_t_23_rejected_candidates_and_valid_alternate_selected]
   RL-T-24:
     status: implemented
-    tests: [internal/bundle/bundle_test.go::TestTamperDenied, internal/campaign/campaign_test.go::TestFullCampaignAndReplay]
+    tests: [internal/bundle/bundle_test.go::TestTamperDenied, internal/campaign/campaign_test.go::TestFullCampaignAndReplay, internal/campaign/integrity_test.go::TestReplayUntrustedImportsNothing, internal/cli/cli_test.go::TestGateBundleBindsScopeAndStoredPolicy, internal/bundle/bundle_test.go::TestSigningKeyCreationWithoutHardLinks, internal/bundle/bundle_test.go::TestSigningKeyPermissionsAndCreationRace, internal/bundle/bundle_test.go::TestUnparsableTimestampsRejected]
   RL-T-25:
     status: implemented
-    tests: [internal/integrations/integrations_test.go::TestWebhook, internal/cli/cli_test.go::TestCLIModelOnlyFlow]
+    tests: [internal/integrations/integrations_test.go::TestWebhook, internal/cli/cli_test.go::TestCLIModelOnlyFlow, internal/cli/cli_test.go::TestDecideGateNeverWeakerThanStoredPolicy, internal/cli/cli_test.go::TestGateForwardOnlyFlagRejected, internal/integrations/integrations_test.go::TestWebhookRedeliveryAfterFailure, internal/policy/policy_test.go::TestUnknownNeverPassesEvenWhenUnknownIsFailureFalse, internal/mcpserver/mcpserver_test.go::TestRunStatusGateExitCodeWithoutDecision, internal/operator/operator_test.go::TestReconcileNoGateDecisionNeverExitsZero]
   RL-T-26:
     status: implemented
     tests: [internal/api/api_test.go::TestAPIFlow, internal/mcpserver/mcpserver_test.go::TestMCPTools, sdk/python/tests/test_client.py::test_flow, sdk/typescript/test/client.test.ts::runs create → start → wait → matrix → gate]
   RL-T-27:
-    status: implemented
-    tests: [apps/web/test/ui.test.tsx::renders a captioned table with row headers, apps/web/test/ui.test.tsx::never calls a result safe]
+    status: partial
+    tests: ["apps/web/test/ui.test.tsx::renders a captioned table with row headers, selected marker and first failure", apps/web/test/ui.test.tsx::never calls a result safe, "apps/web/test/views.test.tsx::creates a release, reviews inputs, starts a rehearsal and reaches evidence and export with the keyboard only", "apps/web/test/views.test.tsx::observed, modeled and hypothesized labels are distinct in English and Russian", "apps/web/test/proxy.test.ts::forwards a member subject with '+' and '@' and re-encodes it as a single segment", apps/web/test/proxy.test.ts::forwards DELETE for subjects with other e-mail atext characters, apps/web/test/views.test.tsx::the role select is reached with Tab and keeps focus while the role changes, "apps/web/test/views.test.tsx::loads the evidence of the candidate chosen on the focused select, not the default"]
+    gaps: [Keyboard coverage is jsdom-only (apps/web/test/views.test.tsx); native select arrow-key navigation needs a browser/Playwright test., "Screens without tests because they do not exist yet - Recovery Lab compare-per-checkpoint, bundle inspect/replay upload, service dependency graph, integrations/settings, Ops queue/worker (see RL-FR-31)."]
   RL-T-28:
     status: implemented
     tests: [ai/tests/test_ai.py::test_prompt_injection_in_source_cannot_approve_or_execute, internal/plugins/plugins_test.go::TestHostilePluginsDenied, internal/plugins/plugins_test.go::TestReferencePluginConformance]
@@ -342,16 +367,17 @@ entries:
     gaps: [Node loss and restore drills on a real cluster were not executed.]
   RL-T-30:
     status: partial
-    tests: [internal/campaign/campaign_test.go::TestFullCampaignAndReplay]
-    review: Compose config validated and Helm chart linted; image rehearsal produced TESTED_PASS.
-    gaps: [Independent setup by a third party has not happened.]
+    tests: [internal/campaign/campaign_test.go::TestFullCampaignAndReplay, internal/cli/cli_test.go::TestDoctorReportsMetadataStore]
+    review: Compose config validated and Helm chart rendered and linted; image rehearsal produced TESTED_PASS before the documentation corrections.
+    gaps: ["Independent setup by a third party has not happened; the corrected quick start has not been re-run end to end."]
   SD-01:
     status: awaiting-owner
     artifacts: [.specify/memory/constitution.md, docs/specifications/technical-specification.md]
-    gaps: [Constitution and Master revision are drafts until the owner approves them.]
+    gaps: ["Constitution and Master revision are drafts until the owner approves them; the Master 8.4 irreversibility rule and the enumerationIncomplete planner gap (RL-FR-07, RL-FR-26) are implementation clarifications that have not had an explicit owner review."]
   SD-02:
     status: implemented
-    artifacts: [docs/specifications/traceability.yaml, scripts/spec/check.py]
+    artifacts: [docs/specifications/traceability.yaml, scripts/spec/check.py, scripts/spec/test_check.py]
+    tests: [scripts/spec/test_check.py::test_go_exact_name, scripts/spec/test_check.py::test_flow_list_quotes]
   SD-03:
     status: partial
     artifacts: [docs/adr]
@@ -359,17 +385,20 @@ entries:
   SD-04:
     status: implemented
     artifacts: [schemas/embed.go, internal/releases/validate.go, internal/api/openapi.yaml]
-    tests: [sdk/python/tests/test_client.py::test_openapi_coverage]
+    tests: [sdk/python/tests/test_client.py::test_openapi_coverage, internal/compiler/schema_test.go::TestIRValidatesAgainstSchema, crates/ir/tests/schema_caps.rs::ir_schema_caps_match_validate_constants, internal/bundle/bundle_test.go::TestManifestTimestampsValidatedBySchema]
   SD-05:
     status: implemented
     artifacts: [AGENTS.md]
+    tests: [internal/rehearsal/recovery_test.go::TestRecoveryErrorClassification, internal/inventory/inventory_test.go::TestHostileHealthPathRejected, internal/campaign/integrity_test.go::TestDecideUnknownRecoveryBlocks]
     review: Positive, negative, missing-information and denial cases are present for planner, policy, oracle and recovery.
   SD-06:
     status: implemented
     artifacts: [.github/pull_request_template.md]
   SD-07:
-    status: implemented
-    artifacts: [scripts/spec/check.py, .github/workflows/ci.yml]
+    status: partial
+    artifacts: [scripts/spec/check.py, .github/workflows/ci.yml, scripts/spec/test_check.py, justfile]
+    tests: [scripts/spec/test_check.py::test_go_exact_name, scripts/spec/test_check.py::test_invalid, scripts/spec/test_check.py::test_stale_and_version, scripts/spec/test_check.py::test_stale_directory_and_missing_engine]
+    gaps: ["Unapproved spec changes are not detected (no approval record is checked).", "The JSON Schema check is a stdlib structural approximation of the 2020-12 meta-schema, not a full meta-validator.", "Stale-evidence detection covers the recorded benchmark results only (newer than the harness or any workspace crate source the planner links, or missing/mismatched engine version), not every evidence file; dependency (Cargo.lock) or toolchain changes are not detected."]
   SD-08:
     status: awaiting-owner
     gaps: [Independent acceptance and review require people other than the implementer.]

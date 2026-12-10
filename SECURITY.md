@@ -27,12 +27,17 @@ Full threat model: [docs/security/threat-model.md](docs/security/threat-model.md
   found". Service tokens are project-bound and scope-limited; they cannot approve. Approvals are
   human, bound to digests, and invalidated by any input change.
 * **Integrity.** Bundles are signed (Ed25519) and verified before inspection or replay; unknown
-  signers are denied by policy.
+  signers are denied by policy. Trust anchors are full key fingerprints (`ed25519:<64 hex>`) or
+  public keys; truncated ids are refused. Revoked bundles are never served.
 * **Secrets.** Lab credentials are generated per lab. Secrets are referenced by environment or file
   name, never stored in documents, prompts, telemetry or bundles. AI redaction is tested with canaries.
 
 ## Operator responsibilities
 
 The personal Compose profile mounts the Docker socket, which is root-equivalent on that host. Use
-it only for your own trusted repositories. Team installs should use dedicated lab runners and
-OIDC, terminate TLS, and keep PostgreSQL and the CAS volume backed up.
+it only for your own trusted repositories. The Helm profile runs workers model-only (there is no
+in-cluster lab runner), so run rehearsals on a dedicated Compose or single-binary host. Team
+installs should use OIDC, terminate TLS, and keep PostgreSQL and the CAS volume backed up. Keep
+`signing.key` at mode `0600` (start-up fails with `POLICY_DENIED` otherwise on POSIX hosts; on
+Windows the ACL is not checked). Revoke leaked service tokens with `rolloutlab token revoke`;
+user tokens are disabled by removing their project memberships.
