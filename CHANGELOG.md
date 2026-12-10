@@ -25,5 +25,109 @@ First complete build against the Master specification 1.0-draft (2026-11-20).
   runs, rollback tested at step 2, forward at step 4); the pull-request order `OBSERVED_UNSAFE`
   after 3 steps; bundle replay reproduces the verdict.
 
+### Changed
+- `rolloutlab gate` decides from the gate recorded with the campaign's own policy and adds the
+  builtin policy as a floor no registry policy can relax (verdict `TESTED_PASS`; `UNSAFE`/`UNKNOWN`
+  recovery never passes; a passing rollback experiment is required unless a forward-only approval
+  is recorded locally under a policy with `allowForwardOnly`). `--forward-only-approved`
+  was removed (now exits 2): forward-only risk must be accepted in RolloutLab under policy.
+  `gate --bundle` requires `--expect-spec-digest` and checks `--project` (RL-FR-27, RL-FR-28).
+- `token create --server` creates CI tokens on the server; `doctor --require-lab` fails when no
+  lab runtime is reachable; `scripts/rolloutlab-docker.sh` runs the CLI inside the image.
+- Compose: `compose-init.sh` detects `DOCKER_GID` and writes secrets readable by the container
+  users (0644 in a 0700 directory). Helm: `api.tls.secretName` is implemented, `worker.labMode`
+  accepts only `model-only`, OIDC egress on 443 when an issuer is set, only to the explicitly
+  listed `api.oidc.egressCIDRs` (empty by default; the chart fails without them and rejects
+  `0.0.0.0/0`); kind installs the operator
+  only with a token.
+- `just test-lab` runs inside a container like CI; `example-images` also pulls PostgreSQL.
+- `scripts/spec/check.py`: exact test-declaration matching, JSON Schema 2020-12 structural meta
+  check, stale-evidence check, `just spec-trace|spec-contract-check|spec-release-check`.
+
+### Fixed
+- Verdict integrity: unmodelled lab components and inventory gaps are listed in
+  `result.coverage.gaps` (`unmodeledLabComponent`, `unmodeledInventory`, detail `UNKNOWN: ...`)
+  and turn a lab pass into `INCONCLUSIVE` instead of `TESTED_PASS`; the web UI shows them as
+  unknown (RL-FR-10, RL-T-09). Source files over 4 MiB are reported as service unknowns instead
+  of being scanned as empty (RL-FR-04). In strict mode the RehearsalRun operator never reports
+  exit `0` without a complete passing gate; an advisory RehearsalRun always reports exit `0` with
+  `gatePassed: false` unless the gate passed (RL-FR-35). A stored zero-value gate decision fails
+  closed.
+- Planner/IR: a migration that removes anything cannot be declared `irreversible: false`.
+  Irreversibility follows the implementation clarification in section 8.4 of the Master (awaiting
+  owner approval, SD-01): a barrier is a migration that removes anything, or has no approved rollback and
+  backfills into a pre-existing column, or has no approved rollback and uses an opaque adapter
+  (kind neither `sql` nor `backfill`) that declares no adds and no removes. The planner reports
+  `INCONCLUSIVE` with the gap `enumerationIncomplete` (also a clarification in 8.4) when the goal is reachable but no candidate
+  survives; the rollback policy no longer crowds out a compliant plan (also with partial-order
+  reduction); counterexample replay rejects paths through states the explorer stops at. The IR
+  JSON Schema mirrors the Rust caps and identifier rule (drift tests on both sides); an explicit
+  empty `dependsOn` survives JSON; unknown or cyclic migration dependencies are rejected before
+  planning (RL-FR-07, RL-FR-09, RL-FR-24, RL-FR-26).
+- Recovery: sparse recovery windows are extended by up to 3 deterministic rounds and every
+  invariant must be evaluated and pass; destructive or unparsed down scripts are never
+  `ROLLBACK_TESTED`; trial infra errors are `INCONCLUSIVE`; a restore resets the old topology; the
+  restore recovery plan uses pre-recovery writes; ack exclusion is by ledger entry (RL-FR-21,
+  RL-FR-23).
+- Lab isolation: health paths must be absolute on-instance paths and lab HTTP clients never
+  follow redirects; credentials in option strings and query strings are scrubbed; broker URLs
+  always get the lab identity; out-of-scope third-party services start on a read-only rootfs;
+  control listeners skip lab subnets; stale labs of a retried campaign are replaced; a queued
+  campaign whose runtime has no lab implementation is `UNSUPPORTED` when picked up (RL-FR-11,
+  RL-NFR-12).
+- Reaper: runs in every worker process including `mcp` and local CLI campaigns, lists lab objects
+  before snapshotting ownership, never reaps labs under a live lease and protects lapsed leases
+  for 5 minutes; an interrupted local campaign is cancelled and its labs reaped (RL-NFR-10,
+  RL-FR-34). `RunToCompletion` returns on a cancelled or expired context instead of looping.
+- Bundles: `signing.key` is created race-free with mode `0600` (exclusive-create fallback without
+  hard links) and refused with group/other bits on POSIX; trust anchors must be full
+  fingerprints (legacy 16-hex ids refused at startup); unparsable or non-RFC 3339 manifest
+  timestamps are rejected; revoked bundles are never served (REST `409` with `fields.revoked`,
+  MCP `export_verified_plan` reports `revoked`, the UI shows the reason) (RL-FR-26, RL-FR-27).
+- Storage and campaigns: the personal-mode data dir lock reports real contention as `CONFLICT`
+  and lock failures as `INTERNAL`; a failed persist rolls back the in-memory change; retries do
+  not rewrite the attempt; finish is fenced on terminal campaigns; heartbeats check the attempt;
+  a shutdown release is not counted as a crash; approvals during revalidation are not lost;
+  `boot.Open` releases the store lock on later start-up failures; an unreadable
+  `ROLLOUTLAB_DATABASE_URL_FILE` fails loudly (RL-NFR-09, RL-NFR-20). While a server holds the
+  lock, only `status`, `matrix`, `gate`, `recover-check`, `report`, `cancel`, `export` and `token`
+  can be sent to it with `--server`/`--token` (the bootstrap token in `$ROLLOUTLAB_HOME/bootstrap-token`
+  or a server-created token); the guides and the `--server` help now say so.
+- Access: `token list` and `token revoke` (local or `--server`) and SDK
+  `listServiceTokens`/`revokeServiceToken`; owner demotion cannot leave a project without an
+  owner; a replay release cannot be started directly; `capabilities` reports the engine's lab
+  runtimes (RL-FR-01, RL-FR-28).
+- Operations: `doctor` reports the `metadata-store` check; `just compose-smoke` and the CI job
+  `compose-smoke` exercise the Compose stack under the separate project `rolloutlab-smoke`;
+  `serve` exits `5` when the Docker lab network list fails. Helm `worker.labMode` accepts only
+  `model-only` (`dedicated-runner` removed).
+- Web: the same-origin proxy forwards member subjects with `+`, `@` and other e-mail characters as
+  one path segment; problem `fields` are exposed on `ApiError`.
+
+### Fixed (gate, revocation and worker slots)
+- One strict gate on every surface: results carry the live campaign state and verdict, and a stored
+  passing gate is reported as passing only for a `COMPLETED` `TESTED_PASS` campaign
+  (`policy.CampaignGate`) in REST `/results`, REST `/gate` (now also `state`, `passed`, `exitCode`),
+  CLI `gate`/`report`, MCP `get_run_status`/`export_verified_plan` and the operator; advisory
+  failures map to their strict exit code everywhere (RL-FR-22, RL-FR-28, RL-FR-30, RL-FR-35).
+- Bundle revocation lookups fail closed: a store error or an unreadable record makes an uploaded
+  bundle neither valid nor trusted and refuses its replay; revocation recorded in another project
+  of this server is honoured (RL-FR-26, RL-FR-27).
+- `ROLLOUTLAB_TRUSTED_KEYS` is also used when the engine retries or resumes a replay campaign
+  (RL-FR-27).
+- Per-project campaign slots: a live holder of another worker or attempt is never taken over and a
+  failed claim releases only its own reservation, so racing workers cannot exceed
+  `maxConcurrentCampaigns`; a stale claim listing is not reused (RL-NFR-01).
+- `serve --listen <host name>` binds the addresses that were checked against the lab networks
+  instead of resolving the name again (RL-FR-11, RL-NFR-12).
+- Inventory reports symlinks and special files in source trees with the reason they were excluded
+  instead of "exceeds MaxFileBytes" (RL-FR-04).
+
 ### Known gaps
 - See `docs/specifications/traceability.yaml` (`status: partial`).
+- Documented limitations: personal mode is single-process per data dir; the `signing.key` ACL is
+  not checked on Windows; the outbox is write-only and state/event/outbox writes are not atomic;
+  `maxParallelLabs` is per campaign; the policy file is PR-editable and not approvable; user
+  tokens have no revocation surface; the bundle gate does not compare `Manifest.Scope` beyond the
+  spec digest and project (see `docs/guides/operations.md`, `docs/guides/deployment.md`,
+  `docs/guides/ci-integration.md`).

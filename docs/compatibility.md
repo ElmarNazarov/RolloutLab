@@ -23,6 +23,8 @@ reports unsupported inputs as `UNSUPPORTED` rather than guessing.
 | HTTP services (JSON) | tested: version-directed workload, error classes, p95 latency |
 | Compose topology files (subset: image, environment, healthcheck, depends_on, deploy.replicas) | tested; hostile fields rejected |
 | Kubernetes Deployments (strategy, replicas) | inventory only |
+| Lab runtime profiles | only `compose-pg` runs a full campaign; any other runtime is `UNSUPPORTED` (`capabilities` lists the engine's runtimes) |
+| Helm workers | `worker.labMode: model-only` only (no in-cluster lab; `dedicated-runner` was removed) |
 | Kafka / RabbitMQ channels | model only (`UNSUPPORTED` in the lab) |
 | Caches, feature-flag services | model only |
 
@@ -47,6 +49,16 @@ reports unsupported inputs as `UNSUPPORTED` rather than guessing.
 | Plugin manifest | `rolloutlab.io/plugin/v1`, contract `migration-adapter/v1` |
 | REST | `/v1` (`internal/api/openapi.yaml`) |
 | MCP | protocol via `modelcontextprotocol/go-sdk` v1.9.1 |
+
+## Platform notes
+
+| Platform | Behaviour |
+|---|---|
+| Linux/macOS (unix) | personal-mode data dir lock via `flock`; `signing.key` must be mode `0600` |
+| Windows | data dir lock via `LockFileEx`; the `signing.key` ACL is not checked |
+| Other platforms | the data dir lock is a no-op: never run two processes on one data dir |
+| Filesystems without hard links | signing key creation falls back to an exclusive create |
+| Docker Desktop bind mounts | files show `0777`; do not bind-mount `ROLLOUTLAB_HOME` (use a named volume) |
 
 ## Key libraries
 
