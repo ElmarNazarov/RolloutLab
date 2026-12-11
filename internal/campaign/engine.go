@@ -41,6 +41,8 @@ type Engine struct {
 	// ROLLOUTLAB_TRUSTED_KEYS of the plane). Retry of a replay campaign re-checks its bundle's key
 	// against it (RL-NFR-14). nil trusts only the engine's own key.
 	TrustedKeys func() []string
+	// Sinks receive the outbox notifications of terminal campaigns (DispatchOutbox, RL-NFR-09).
+	Sinks []OutboxSink
 	// StopGrace bounds how long RunToCompletion waits for a running campaign to settle after its
 	// context ended before it returns anyway (default 10s).
 	StopGrace time.Duration
@@ -337,17 +339,61 @@ func (e *Engine) mutateF(ctx context.Context, project, id string, f fence, fn fu
 	})
 }
 
+// effects are the events and outbox rows a campaign change implies. They are committed in the same
+// atomic write as the change itself, so no crash can leave a state without its event or its
+// notification (RL-NFR-09).
+type effects struct {
+	events []storage.EventInput
+	puts   []storage.Record
+}
+
+func (fx *effects) event(c *Campaign, typ string, data any) {
+	fx.events = append(fx.events, storage.EventInput{Project: c.Project, Campaign: c.ID, Type: typ, Data: data})
+}
+
+// outbox adds the notification of a terminal campaign. Its key (campaign, state, attempt) makes a
+// second notification for the same ending a conflict, so it is written at most once.
+func (fx *effects) outbox(c *Campaign) error {
+	rec, err := outboxRecord(c)
+	if err != nil {
+		return err
+	}
+	fx.puts = append(fx.puts, rec)
+	return nil
+}
+
+// commit saves c at version together with its effects in one atomic write.
+func (e *Engine) commit(ctx context.Context, c *Campaign, version int64, fx effects) (int64, error) {
+	if len(fx.events) == 0 && len(fx.puts) == 0 {
+		return e.save(ctx, c, version)
+	}
+	c.UpdatedAt = domain.Now()
+	rec, err := storage.NewRecord(storage.KindCampaign, c.Project, c.ID, c)
+	if err != nil {
+		return 0, err
+	}
+	rec.Status, rec.Key, rec.Parent, rec.CreatedAt = string(c.State), c.IdempotencyKey, c.Release, c.CreatedAt
+	out, err := e.Store.Commit(ctx, storage.Batch{Update: &rec, ExpectVersion: version, Puts: fx.puts, Events: fx.events})
+	return out.Version, err
+}
+
 // mutate applies fn under optimistic concurrency, retrying on conflict.
 func (e *Engine) mutate(ctx context.Context, project, id string, fn func(c *Campaign) error) (*Campaign, error) {
+	return e.mutateWith(ctx, project, id, func(c *Campaign) (effects, error) { return effects{}, fn(c) })
+}
+
+// mutateWith is mutate for a change that implies events or outbox rows: they are committed with it.
+func (e *Engine) mutateWith(ctx context.Context, project, id string, fn func(c *Campaign) (effects, error)) (*Campaign, error) {
 	for i := 0; i < 20; i++ {
 		c, v, err := e.Get(ctx, project, id)
 		if err != nil {
 			return nil, err
 		}
-		if err := fn(c); err != nil {
+		fx, err := fn(c)
+		if err != nil {
 			return nil, err
 		}
-		if _, err := e.save(ctx, c, v); err != nil {
+		if _, err := e.commit(ctx, c, v, fx); err != nil {
 			if storage.IsConflict(err) {
 				time.Sleep(time.Duration(i+1) * 10 * time.Millisecond)
 				continue
@@ -382,17 +428,20 @@ func (e *Engine) setState(ctx context.Context, c *Campaign, to domain.CampaignSt
 
 // setStateF is setState fenced to one execution attempt.
 func (e *Engine) setStateF(ctx context.Context, c *Campaign, to domain.CampaignState, reason string, f fence) (*Campaign, error) {
-	out, err := e.mutateF(ctx, c.Project, c.ID, f, func(x *Campaign) error {
-		if x.CancelRequested && to != domain.StateCancelled && to != domain.StateCancelling && !to.Terminal() {
-			return errCancelled
+	return e.mutateWith(ctx, c.Project, c.ID, func(x *Campaign) (effects, error) {
+		var fx effects
+		if err := f.check(x); err != nil {
+			return fx, err
 		}
-		return e.transition(ctx, x, to, reason)
+		if x.CancelRequested && to != domain.StateCancelled && to != domain.StateCancelling && !to.Terminal() {
+			return fx, errCancelled
+		}
+		if err := e.transition(ctx, x, to, reason); err != nil {
+			return fx, err
+		}
+		fx.event(x, "state", map[string]any{"state": to, "reason": reason})
+		return fx, nil
 	})
-	if err != nil {
-		return nil, err
-	}
-	e.event(ctx, out, "state", map[string]any{"state": to, "reason": reason})
-	return out, nil
 }
 
 var errCancelled = errors.New("campaign cancellation requested")
@@ -631,15 +680,16 @@ func dropStaleResult(x *Campaign) {
 func (e *Engine) finishWith(ctx context.Context, c *Campaign, state domain.CampaignState, v domain.Verdict, ei *ErrorInfo, f fence, stale bool) (*Campaign, error) {
 	// The fence is checked before the terminal shortcut, and finishing an already terminal record is a
 	// no-op that neither rewrites it nor emits events or outbox rows.
-	out, err := e.mutate(ctx, c.Project, c.ID, func(x *Campaign) error {
+	out, err := e.mutateWith(ctx, c.Project, c.ID, func(x *Campaign) (effects, error) {
+		var fx effects
 		if err := f.check(x); err != nil {
-			return err
+			return fx, err
 		}
 		if x.State.Terminal() {
-			return errAlreadyTerminal
+			return fx, errAlreadyTerminal
 		}
 		if err := e.transition(ctx, x, state, string(v)); err != nil {
-			return err
+			return fx, err
 		}
 		x.Verdict, x.Error, x.Lease = v, ei, nil
 		if stale {
@@ -649,7 +699,8 @@ func (e *Engine) finishWith(ctx context.Context, c *Campaign, state domain.Campa
 			// Only a COMPLETED campaign is represented by a bundle (RL-FR-26).
 			x.BundleID = ""
 		}
-		return nil
+		fx.event(x, "finished", map[string]any{"state": state, "verdict": v, "error": ei})
+		return fx, fx.outbox(x)
 	})
 	if errors.Is(err, errAlreadyTerminal) {
 		cur, _, gerr := e.Get(ctx, c.Project, c.ID)
@@ -660,20 +711,24 @@ func (e *Engine) finishWith(ctx context.Context, c *Campaign, state domain.Campa
 	}
 	e.releaseSlot(ctx, out.Project, out.ID)
 	e.revokeUnlinkedBundle(ctx, out)
-	e.event(ctx, out, "finished", map[string]any{"state": state, "verdict": v, "error": ei})
-	e.outbox(ctx, out)
 	return out, nil
 }
 
-// outbox records a notification for integrations (CI status, webhooks) delivered asynchronously.
-func (e *Engine) outbox(ctx context.Context, c *Campaign) {
-	rec, err := storage.NewRecord(storage.KindOutbox, c.Project, domain.NewID("obx"), map[string]any{
-		"campaign": c.ID, "state": c.State, "verdict": c.Verdict, "summary": c.Summary, "attempts": 0})
-	if err == nil {
-		rec.Status = "pending"
-		rec.Key = c.ID + ":" + string(c.State) + fmt.Sprint(c.Attempt)
-		_ = e.Store.Put(ctx, rec)
+// outboxRecord is the notification of a terminal campaign for integrations (CI status, webhooks),
+// delivered asynchronously by the outbox dispatcher (DispatchOutbox).
+func outboxRecord(c *Campaign) (storage.Record, error) {
+	msg := OutboxMessage{Campaign: c.ID, Project: c.Project, Release: c.Release, State: c.State, Verdict: c.Verdict, Attempt: c.Attempt}
+	if c.Summary != nil {
+		g := c.Summary.Gate
+		msg.Gate = &g
 	}
+	rec, err := storage.NewRecord(storage.KindOutbox, c.Project, domain.NewID("obx"), outboxDoc{Message: msg})
+	if err != nil {
+		return storage.Record{}, err
+	}
+	rec.Status = OutboxPending
+	rec.Key = c.ID + ":" + string(c.State) + ":" + fmt.Sprint(c.Attempt)
+	return rec, nil
 }
 
 // Cancel requests cancellation; running work observes it at the next heartbeat or stage boundary.
@@ -824,14 +879,16 @@ nextProject:
 						c.Verdict, c.Lease = domain.VerdictInfraError, nil
 						c.Error = &ErrorInfo{Code: domain.CodeInternal, Message: fmt.Sprintf("worker lease expired %d times (limit %d, attempt %d); not requeued again", c.Crashes+1, MaxAttempts, c.Attempt)}
 						dropStaleResult(&c)
-						if _, err := e.save(ctx, &c, r.Version); err == nil {
-							e.releaseSlot(ctx, c.Project, c.ID)
-							if linked != "" {
-								_ = e.revokeBundle(ctx, c.Project, linked, fmt.Sprintf("campaign %s failed (%s); this bundle does not represent it", c.ID, c.Verdict))
+						var fx effects
+						fx.event(&c, "finished", map[string]any{"state": c.State, "verdict": c.Verdict, "error": c.Error})
+						if fx.outbox(&c) == nil {
+							if _, err := e.commit(ctx, &c, r.Version, fx); err == nil {
+								e.releaseSlot(ctx, c.Project, c.ID)
+								if linked != "" {
+									_ = e.revokeBundle(ctx, c.Project, linked, fmt.Sprintf("campaign %s failed (%s); this bundle does not represent it", c.ID, c.Verdict))
+								}
+								e.revokeUnlinkedBundle(ctx, &c)
 							}
-							e.revokeUnlinkedBundle(ctx, &c)
-							e.event(ctx, &c, "finished", map[string]any{"state": c.State, "verdict": c.Verdict, "error": c.Error})
-							e.outbox(ctx, &c)
 						}
 					}
 					continue
@@ -972,6 +1029,7 @@ func (e *Engine) runOnce(ctx context.Context, only *string) (bool, error) {
 // Work runs the worker loop until ctx ends.
 func (e *Engine) Work(ctx context.Context, idle time.Duration) {
 	for ctx.Err() == nil {
+		_, _ = e.DispatchOutbox(ctx)
 		found, err := e.RunOnce(ctx)
 		if err != nil || !found {
 			select {

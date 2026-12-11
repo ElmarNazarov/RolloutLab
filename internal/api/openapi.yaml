@@ -303,6 +303,7 @@ paths:
                 spec: {type: string}
                 mode: {enum: [full, model]}
                 repo: {type: string}
+                notifyUrl: {type: string, format: uri, pattern: '^https://', maxLength: 512}
       responses:
         '201':
           description: created

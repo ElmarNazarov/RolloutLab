@@ -208,3 +208,76 @@ func TestWebhookModeChangeIsNotADuplicate(t *testing.T) {
 		t.Fatalf("mode change acknowledged as a duplicate of the model-mode campaign: %d %v", c, m)
 	}
 }
+
+// RL-NFR-09, RL-FR-28: the outbox notifier signs the notification with the integration secret,
+// sends the stable delivery id, notifies only integrations that started the campaign, refuses
+// non-https URLs at registration and reports a failing receiver so the dispatcher retries.
+func TestNotifierSignsAndTargetsStartingIntegration(t *testing.T) {
+	st, _ := storage.NewMemStore("")
+	a := &app.App{Auth: &auth.Service{Store: st}, Store: st, Engine: &campaign.Engine{Store: st}}
+	ctx := context.Background()
+	owner := auth.WithPrincipal(ctx, &auth.Principal{Kind: "user", Subject: "owner"})
+	pr, _ := storage.NewRecord(storage.KindProject, "p1", "p1", map[string]string{"id": "p1"})
+	_ = st.Put(ctx, pr)
+	_ = a.Auth.SetMember(ctx, auth.Membership{Project: "p1", Subject: "owner", Role: auth.RoleOwner})
+	if _, err := Register(owner, a, Integration{Project: "p1", Provider: "github", SecretEnv: "ROLLOUTLAB_WEBHOOK_SECRET_N", Spec: "release.yaml", Repo: "acme/shop", NotifyURL: "http://ci.example/hook"}); err == nil {
+		t.Fatal("plain http notifyUrl accepted")
+	}
+	if _, err := Register(owner, a, Integration{Project: "p1", Provider: "github", SecretEnv: "ROLLOUTLAB_WEBHOOK_SECRET_N", Spec: "release.yaml", Repo: "acme/shop", NotifyURL: "https://user:pw@ci.example/hook"}); err == nil {
+		t.Fatal("notifyUrl with credentials accepted")
+	}
+	var got []*http.Request
+	var bodies []string
+	status := 500
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		got, bodies = append(got, r), append(bodies, string(b))
+		w.WriteHeader(status)
+	}))
+	defer srv.Close()
+	in, err := Register(owner, a, Integration{Project: "p1", Provider: "github", SecretEnv: "ROLLOUTLAB_WEBHOOK_SECRET_N", Spec: "release.yaml", Repo: "acme/shop", NotifyURL: srv.URL + "/hook"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := Register(owner, a, Integration{Project: "p1", Provider: "github", SecretEnv: "ROLLOUTLAB_WEBHOOK_SECRET_N", Spec: "release.yaml", Repo: "acme/other", NotifyURL: srv.URL + "/other"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = other
+	t.Setenv("ROLLOUTLAB_WEBHOOK_SECRET_N", "n0tify")
+	rc, _ := storage.NewRecord(storage.KindWebhookReceipt, "p1", "whr_1", map[string]any{"integration": in.ID, "delivery": "d1", "campaign": "cmp_1"})
+	if err := st.Put(ctx, rc); err != nil {
+		t.Fatal(err)
+	}
+	n := &Notifier{Store: st, Client: srv.Client()}
+	msg := campaign.OutboxMessage{Campaign: "cmp_1", Project: "p1", State: "COMPLETED", Verdict: "TESTED_PASS", Attempt: 1}
+	if err := n.Deliver(ctx, "obx_1", msg); err == nil {
+		t.Fatal("a 500 from the receiver must be reported for retry")
+	}
+	status = 204
+	if err := n.Deliver(ctx, "obx_1", msg); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("notifications: %d (only the starting integration is notified)", len(got))
+	}
+	for i, r := range got {
+		if r.URL.Path != "/hook" || r.Header.Get("X-RolloutLab-Delivery") != "obx_1" {
+			t.Fatalf("request %d: %s %v", i, r.URL.Path, r.Header)
+		}
+		if r.Header.Get("X-RolloutLab-Signature") != sign("n0tify", bodies[i]) {
+			t.Fatalf("request %d: bad signature", i)
+		}
+	}
+	var body struct {
+		Delivery string                 `json:"delivery"`
+		Campaign campaign.OutboxMessage `json:"campaign"`
+	}
+	if err := json.Unmarshal([]byte(bodies[1]), &body); err != nil || body.Delivery != "obx_1" || body.Campaign.Verdict != "TESTED_PASS" {
+		t.Fatalf("body: %s %v", bodies[1], err)
+	}
+	// A campaign no integration started notifies nobody and succeeds.
+	if err := n.Deliver(ctx, "obx_2", campaign.OutboxMessage{Campaign: "cmp_manual", Project: "p1"}); err != nil || len(got) != 2 {
+		t.Fatalf("manual campaign: %v (%d requests)", err, len(got))
+	}
+}

@@ -327,6 +327,119 @@ func (s *MemStore) AppendEvent(_ context.Context, project, campaign, typ string,
 	return seq, nil
 }
 
+// Commit applies the batch under one lock and one snapshot write; on any failure the in-memory
+// state is restored exactly (RL-NFR-09).
+func (s *MemStore) Commit(_ context.Context, b Batch) (Record, error) {
+	evData := make([][]byte, len(b.Events))
+	for i, ev := range b.Events {
+		d, err := json.Marshal(ev.Data)
+		if err != nil {
+			return Record{}, err
+		}
+		evData[i] = d
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	type saved struct {
+		kind Kind
+		id   string
+		rec  Record
+		had  bool
+	}
+	var undo []saved
+	evUndo := map[string][]Event{}
+	evHad := map[string]bool{}
+	rollback := func() {
+		for i := len(undo) - 1; i >= 0; i-- {
+			u := undo[i]
+			if u.had {
+				s.recs[u.kind][u.id] = u.rec
+			} else {
+				delete(s.recs[u.kind], u.id)
+			}
+		}
+		for c, prev := range evUndo {
+			if evHad[c] {
+				s.events[c] = prev
+			} else {
+				delete(s.events, c)
+			}
+		}
+	}
+	remember := func(kind Kind, id string) {
+		cur, had := s.recs[kind][id]
+		undo = append(undo, saved{kind: kind, id: id, rec: cur, had: had})
+	}
+	var out Record
+	if b.Update != nil {
+		r := *b.Update
+		cur, ok := s.recs[r.Kind][r.ID]
+		if !ok || cur.Project != r.Project {
+			return Record{}, domain.ErrNotFound
+		}
+		if cur.Version != b.ExpectVersion {
+			return Record{}, ErrConflict
+		}
+		if r.Key != "" && r.Key != cur.Key {
+			for _, x := range s.recs[r.Kind] {
+				if x.ID != r.ID && x.Project == r.Project && x.Key == r.Key {
+					return Record{}, ErrConflict
+				}
+			}
+		}
+		r.Version = cur.Version + 1
+		r.CreatedAt = cur.CreatedAt
+		r.UpdatedAt = domain.Now()
+		remember(r.Kind, r.ID)
+		s.recs[r.Kind][r.ID] = r
+		out = r
+	}
+	for _, r := range b.Puts {
+		m := s.recs[r.Kind]
+		if m == nil {
+			rollback()
+			return Record{}, domain.E(domain.CodeInvalidInput, "unknown kind %s", r.Kind)
+		}
+		dup := false
+		if _, ok := m[r.ID]; ok {
+			dup = true
+		}
+		if r.Key != "" {
+			for _, x := range m {
+				if x.Project == r.Project && x.Key == r.Key {
+					dup = true
+				}
+			}
+		}
+		if dup {
+			rollback()
+			return Record{}, ErrConflict
+		}
+		if r.Version == 0 {
+			r.Version = 1
+		}
+		if r.CreatedAt.IsZero() {
+			r.CreatedAt = domain.Now()
+		}
+		r.UpdatedAt = r.CreatedAt
+		remember(r.Kind, r.ID)
+		m[r.ID] = r
+	}
+	for i, ev := range b.Events {
+		prev, had := s.events[ev.Campaign]
+		if _, seen := evUndo[ev.Campaign]; !seen {
+			evUndo[ev.Campaign], evHad[ev.Campaign] = prev, had
+		}
+		seq := int64(len(prev) + 1)
+		s.events[ev.Campaign] = append(prev[:len(prev):len(prev)], Event{Campaign: ev.Campaign, Project: ev.Project, Seq: seq, Type: ev.Type, Data: evData[i], At: domain.Now()})
+	}
+	if err := s.persist(); err != nil {
+		rollback()
+		return Record{}, err
+	}
+	return out, nil
+}
+
 func (s *MemStore) Events(_ context.Context, project, campaign string, after int64, limit int) ([]Event, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()

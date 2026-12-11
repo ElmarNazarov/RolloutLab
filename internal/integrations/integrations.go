@@ -7,16 +7,19 @@
 package integrations
 
 import (
+	"bytes"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"regexp"
 	"strings"
@@ -43,7 +46,19 @@ type Integration struct {
 	Spec      string `json:"spec"`      // release spec file in the registry
 	Mode      string `json:"mode"`      // full|model
 	Repo      string `json:"repo"`      // owner/name or group/project that may trigger
+	// NotifyURL, when set, receives a signed notification when a campaign started by this
+	// integration ends (outbox delivery, RL-NFR-09). HTTPS only; no credentials in the URL.
+	NotifyURL string `json:"notifyUrl,omitempty"`
 	CreatedBy string `json:"createdBy"`
+}
+
+// validNotifyURL accepts an absolute https URL without userinfo, query secrets or fragments.
+func validNotifyURL(raw string) error {
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.Fragment != "" || len(raw) > 512 {
+		return domain.E(domain.CodeInvalidInput, "notifyUrl must be an absolute https URL without credentials or fragment")
+	}
+	return nil
 }
 
 var envName = regexp.MustCompile(`^ROLLOUTLAB_WEBHOOK_SECRET_[A-Z0-9_]{1,64}$`)
@@ -65,6 +80,11 @@ func Register(ctx context.Context, a *app.App, in Integration) (*Integration, er
 	}
 	if in.Repo == "" || in.Spec == "" {
 		return nil, domain.E(domain.CodeInvalidInput, "repo and spec are required")
+	}
+	if in.NotifyURL != "" {
+		if err := validNotifyURL(in.NotifyURL); err != nil {
+			return nil, err
+		}
 	}
 	in.ID, in.CreatedBy = domain.NewID("int"), p.Subject
 	rec, err := storage.NewRecord(storage.KindIntegration, in.Project, in.ID, in)
@@ -304,4 +324,121 @@ func orDash(s string) string {
 		return "–"
 	}
 	return s
+}
+
+// Notifier is the outbox sink that tells integrations how the campaigns they started ended
+// (RL-NFR-09, RL-FR-28). It POSTs the notification as JSON to the integration's notifyUrl, signed
+// with HMAC-SHA256 over the body using the integration's webhook secret
+// (X-RolloutLab-Signature: sha256=<hex>). X-RolloutLab-Delivery carries the outbox id, which stays
+// the same on every retry, so receivers drop repeats. Redirects are never followed.
+type Notifier struct {
+	Store  storage.Store
+	Client *http.Client
+}
+
+func (n *Notifier) Name() string { return "integrations" }
+
+func (n *Notifier) client() *http.Client {
+	if n.Client != nil {
+		return n.Client
+	}
+	return &http.Client{Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+}
+
+// notification is the body sent to a notifyUrl.
+type notification struct {
+	Delivery    string                 `json:"delivery"`
+	Integration string                 `json:"integration"`
+	Campaign    campaign.OutboxMessage `json:"campaign"`
+	ResultsAPI  string                 `json:"resultsApi"`
+}
+
+func (n *Notifier) Deliver(ctx context.Context, deliveryID string, msg campaign.OutboxMessage) error {
+	targets, err := n.integrationsOf(ctx, msg.Project, msg.Campaign)
+	if err != nil {
+		return err
+	}
+	var errs []string
+	for _, in := range targets {
+		if in.NotifyURL == "" {
+			continue
+		}
+		if err := validNotifyURL(in.NotifyURL); err != nil {
+			errs = append(errs, in.ID+": "+err.Error())
+			continue
+		}
+		secret := os.Getenv(in.SecretEnv)
+		if secret == "" {
+			errs = append(errs, in.ID+": webhook secret "+in.SecretEnv+" is not set")
+			continue
+		}
+		body, err := json.Marshal(notification{Delivery: deliveryID, Integration: in.ID, Campaign: msg,
+			ResultsAPI: fmt.Sprintf("/v1/projects/%s/campaigns/%s/results", msg.Project, msg.Campaign)})
+		if err != nil {
+			return err
+		}
+		mac := hmac.New(sha256.New, []byte(secret))
+		mac.Write(body)
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, in.NotifyURL, bytes.NewReader(body))
+		if err != nil {
+			errs = append(errs, in.ID+": "+err.Error())
+			continue
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-RolloutLab-Delivery", deliveryID)
+		req.Header.Set("X-RolloutLab-Signature", "sha256="+hex.EncodeToString(mac.Sum(nil)))
+		resp, err := n.client().Do(req)
+		if err != nil {
+			errs = append(errs, in.ID+": "+err.Error())
+			continue
+		}
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
+		resp.Body.Close()
+		if resp.StatusCode < 200 || resp.StatusCode > 299 {
+			errs = append(errs, fmt.Sprintf("%s: notifyUrl answered %d", in.ID, resp.StatusCode))
+		}
+	}
+	if len(errs) > 0 {
+		return errors.New(strings.Join(errs, "; "))
+	}
+	return nil
+}
+
+// integrationsOf finds the integrations whose webhook deliveries started the campaign.
+func (n *Notifier) integrationsOf(ctx context.Context, project, campaignID string) ([]Integration, error) {
+	seen := map[string]bool{}
+	var out []Integration
+	cursor := ""
+	for {
+		recs, next, err := n.Store.List(ctx, storage.KindWebhookReceipt, project, storage.ListQuery{Cursor: cursor, Limit: 200})
+		if err != nil {
+			return nil, err
+		}
+		for _, r := range recs {
+			var rc struct {
+				Integration string `json:"integration"`
+				Campaign    string `json:"campaign"`
+			}
+			if r.Decode(&rc) != nil || rc.Campaign != campaignID || seen[rc.Integration] {
+				continue
+			}
+			seen[rc.Integration] = true
+			ir, err := n.Store.Get(ctx, storage.KindIntegration, project, rc.Integration)
+			if storage.IsNotFound(err) {
+				continue // integration removed since: nobody to notify
+			}
+			if err != nil {
+				return nil, err
+			}
+			var in Integration
+			if err := ir.Decode(&in); err != nil {
+				return nil, err
+			}
+			out = append(out, in)
+		}
+		if next == "" {
+			return out, nil
+		}
+		cursor = next
+	}
 }
