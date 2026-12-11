@@ -247,6 +247,82 @@ func (s *PGStore) AppendEvent(ctx context.Context, project, campaign, typ string
 	return seq, err
 }
 
+// Commit applies the batch in one transaction (RL-NFR-09). The campaign rows of the events are
+// locked so event sequence numbers stay gapless and ordered.
+func (s *PGStore) Commit(ctx context.Context, b Batch) (Record, error) {
+	var out Record
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if b.Update != nil {
+			r := *b.Update
+			t, err := table(r.Kind)
+			if err != nil {
+				return err
+			}
+			row := tx.QueryRow(ctx, "UPDATE "+t+" SET status=$3, key=$4, hash=$5, parent=$6, version=version+1, updated_at=now(), expires_at=$7, doc=$8 WHERE id=$1 AND project_id=$2 AND version=$9 RETURNING "+cols,
+				r.ID, r.Project, r.Status, r.Key, r.Hash, r.Parent, r.ExpiresAt, []byte(r.Doc), b.ExpectVersion)
+			o, err := scan(row, r.Kind)
+			if isUnique(err) {
+				return ErrConflict
+			}
+			if IsNotFound(err) {
+				var one int
+				if qerr := tx.QueryRow(ctx, "SELECT 1 FROM "+t+" WHERE id=$1 AND project_id=$2", r.ID, r.Project).Scan(&one); qerr == nil {
+					return ErrConflict
+				}
+				return domain.ErrNotFound
+			}
+			if err != nil {
+				return err
+			}
+			out = o
+		}
+		for _, r := range b.Puts {
+			t, err := table(r.Kind)
+			if err != nil {
+				return err
+			}
+			if r.Version == 0 {
+				r.Version = 1
+			}
+			if r.CreatedAt.IsZero() {
+				r.CreatedAt = domain.Now()
+			}
+			_, err = tx.Exec(ctx, "INSERT INTO "+t+" ("+cols+") VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$8,$9,$10)",
+				r.ID, r.Project, r.Status, r.Key, r.Hash, r.Parent, r.Version, r.CreatedAt, r.ExpiresAt, []byte(r.Doc))
+			if isUnique(err) {
+				return ErrConflict
+			}
+			if isFK(err) {
+				return domain.E(domain.CodeInvalidInput, "project %s does not exist", r.Project)
+			}
+			if err != nil {
+				return err
+			}
+		}
+		for _, ev := range b.Events {
+			d, err := json.Marshal(ev.Data)
+			if err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, "SELECT 1 FROM campaigns WHERE id=$1 AND project_id=$2 FOR UPDATE", ev.Campaign, ev.Project); err != nil {
+				return err
+			}
+			var seq int64
+			if err := tx.QueryRow(ctx, "SELECT COALESCE(MAX(seq),0)+1 FROM campaign_events WHERE campaign_id=$1", ev.Campaign).Scan(&seq); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, "INSERT INTO campaign_events (campaign_id, project_id, seq, type, data) VALUES ($1,$2,$3,$4,$5)", ev.Campaign, ev.Project, seq, ev.Type, d); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return Record{}, err
+	}
+	return out, nil
+}
+
 func (s *PGStore) Events(ctx context.Context, project, campaign string, after int64, limit int) ([]Event, error) {
 	if limit <= 0 || limit > 1000 {
 		limit = 1000

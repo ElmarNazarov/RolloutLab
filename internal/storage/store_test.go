@@ -101,6 +101,60 @@ func conformance(t *testing.T, s Store) {
 	if err := s.Delete(ctx, KindCampaign, "p2", "c1"); !IsNotFound(err) {
 		t.Fatal("cross-project delete must fail")
 	}
+	commitConformance(t, s)
+}
+
+// commitConformance checks that Commit is atomic (RL-NFR-09): a state change, its outbox row and its
+// events land together, and a batch with any conflict leaves nothing behind.
+func commitConformance(t *testing.T, s Store) {
+	ctx := context.Background()
+	cur, err := s.Get(ctx, KindCampaign, "p1", "c1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	evBefore, _ := s.Events(ctx, "p1", "c1", 0, 0)
+	upd := cur
+	upd.Status = "COMPLETED"
+	ob, _ := NewRecord(KindOutbox, "p1", "obx-1", map[string]string{"campaign": "c1"})
+	ob.Key, ob.Status = "c1:COMPLETED:1", "pending"
+	out, err := s.Commit(ctx, Batch{Update: &upd, ExpectVersion: cur.Version, Puts: []Record{ob},
+		Events: []EventInput{{Project: "p1", Campaign: "c1", Type: "finished", Data: map[string]string{"state": "COMPLETED"}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.Version != cur.Version+1 || out.Status != "COMPLETED" {
+		t.Fatalf("commit update: %+v", out)
+	}
+	if _, err := s.Get(ctx, KindOutbox, "p1", "obx-1"); err != nil {
+		t.Fatalf("commit put: %v", err)
+	}
+	evAfter, _ := s.Events(ctx, "p1", "c1", 0, 0)
+	if len(evAfter) != len(evBefore)+1 || evAfter[len(evAfter)-1].Type != "finished" || evAfter[len(evAfter)-1].Seq != int64(len(evAfter)) {
+		t.Fatalf("commit event: %+v", evAfter)
+	}
+	// A duplicate outbox key rejects the whole batch: no update, no insert, no event.
+	upd2 := out
+	upd2.Status = "FAILED"
+	ob2, _ := NewRecord(KindOutbox, "p1", "obx-2", map[string]string{"campaign": "c1"})
+	ob2.Key = "c1:COMPLETED:1"
+	_, err = s.Commit(ctx, Batch{Update: &upd2, ExpectVersion: out.Version, Puts: []Record{ob2},
+		Events: []EventInput{{Project: "p1", Campaign: "c1", Type: "finished", Data: map[string]string{}}}})
+	if !IsConflict(err) {
+		t.Fatalf("want conflict, got %v", err)
+	}
+	if got, _ := s.Get(ctx, KindCampaign, "p1", "c1"); got.Status != "COMPLETED" || got.Version != out.Version {
+		t.Fatalf("rejected batch changed the record: %+v", got)
+	}
+	if _, err := s.Get(ctx, KindOutbox, "p1", "obx-2"); !IsNotFound(err) {
+		t.Fatalf("rejected batch inserted: %v", err)
+	}
+	if ev, _ := s.Events(ctx, "p1", "c1", 0, 0); len(ev) != len(evAfter) {
+		t.Fatalf("rejected batch appended events: %d", len(ev))
+	}
+	// A lost compare-and-swap rejects the batch too.
+	if _, err := s.Commit(ctx, Batch{Update: &upd2, ExpectVersion: cur.Version}); !IsConflict(err) {
+		t.Fatalf("stale commit must conflict, got %v", err)
+	}
 }
 
 func TestMemStoreConformance(t *testing.T) {
@@ -194,6 +248,20 @@ func TestMemStorePersistFailureRollsBack(t *testing.T) {
 	if evs, _ := s.Events(ctx, "p1", "c1", 0, 0); len(evs) != 0 {
 		t.Fatalf("failed AppendEvent left %d events", len(evs))
 	}
+	ob, _ := NewRecord(KindOutbox, "p1", "obx-x", map[string]string{})
+	if _, err := s.Commit(ctx, Batch{Update: &upd, ExpectVersion: cur.Version, Puts: []Record{ob},
+		Events: []EventInput{{Project: "p1", Campaign: "c1", Type: "state", Data: map[string]string{}}}}); err == nil {
+		t.Fatal("persist failure not reported on Commit")
+	}
+	if got, _ := s.Get(ctx, KindCampaign, "p1", "c1"); got.Status != cur.Status || got.Version != cur.Version {
+		t.Fatalf("failed Commit changed memory: %+v", got)
+	}
+	if _, err := s.Get(ctx, KindOutbox, "p1", "obx-x"); !IsNotFound(err) {
+		t.Fatalf("failed Commit left the insert: %v", err)
+	}
+	if evs, _ := s.Events(ctx, "p1", "c1", 0, 0); len(evs) != 0 {
+		t.Fatalf("failed Commit left %d events", len(evs))
+	}
 	if err := s.Delete(ctx, KindCampaign, "p1", "c1"); err == nil {
 		t.Fatal("persist failure not reported on Delete")
 	}
@@ -220,7 +288,7 @@ func TestPGStoreConformance(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	_, _ = s.pool.Exec(ctx, "TRUNCATE campaign_events, campaigns, audit_events CASCADE; DELETE FROM projects WHERE id IN ('p1','p2')")
+	_, _ = s.pool.Exec(ctx, "TRUNCATE campaign_events, campaigns, audit_events, outbox CASCADE; DELETE FROM projects WHERE id IN ('p1','p2')")
 	conformance(t, s)
 	// FK: record for a non-existent project is rejected
 	r, _ := NewRecord(KindCampaign, "nope", "cx", map[string]int{})

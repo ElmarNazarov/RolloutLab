@@ -107,6 +107,26 @@ type Event struct {
 	At       time.Time       `json:"at"`
 }
 
+// Batch is one atomic metadata write (Store.Commit): a state change together with the events and
+// outbox rows it implies, so a crash can never leave one without the other (RL-NFR-09).
+type Batch struct {
+	// Update, when set, replaces a record if its stored version equals ExpectVersion.
+	Update        *Record
+	ExpectVersion int64
+	// Puts are inserted; a duplicate (kind, id) or (kind, project, key) rejects the batch.
+	Puts []Record
+	// Events are appended to their campaigns' ordered event streams.
+	Events []EventInput
+}
+
+// EventInput is a campaign event to append in a Batch.
+type EventInput struct {
+	Project  string
+	Campaign string
+	Type     string
+	Data     any
+}
+
 var (
 	// ErrConflict signals a duplicate key/ID or a lost compare-and-swap.
 	ErrConflict = &domain.Error{Code: domain.CodeConflict, Message: "conflict"}
@@ -134,6 +154,10 @@ type Store interface {
 	Delete(ctx context.Context, kind Kind, project, id string) error
 	AppendEvent(ctx context.Context, project, campaign, typ string, data any) (int64, error)
 	Events(ctx context.Context, project, campaign string, afterSeq int64, limit int) ([]Event, error)
+	// Commit applies a batch atomically (RL-NFR-09): an optional compare-and-swap update, inserts and
+	// campaign events either all take effect or none does. A lost compare-and-swap or a duplicate
+	// id/key among the inserts rejects the whole batch with ErrConflict.
+	Commit(ctx context.Context, b Batch) (Record, error)
 	// ListAllProjects returns all projects (operator/reaper use only).
 	ListAllProjects(ctx context.Context) ([]Record, error)
 	Close() error

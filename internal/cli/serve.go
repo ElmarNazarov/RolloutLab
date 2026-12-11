@@ -71,6 +71,8 @@ func serveCmd(g *globals) *cobra.Command {
 				fmt.Fprintf(os.Stderr, "bootstrap admin token for %s (stored 0600 in %s/bootstrap-token):\n%s\n", bootstrapSubject, p.Cfg.DataDir, tok)
 			}
 			hooks := &integrations.Receiver{App: p.App, Store: p.Store, Log: log}
+			// Campaign endings reach the integrations that started them through the outbox (RL-NFR-09).
+			p.Engine.Sinks = append(p.Engine.Sinks, &integrations.Notifier{Store: p.Store})
 			srv := &api.Server{App: p.App, Log: log, Webhook: hooks.Handler()}
 			mux := http.NewServeMux()
 			mux.Handle("/mcp", mcpserver.HTTPHandler(p.App, boot.Version))
