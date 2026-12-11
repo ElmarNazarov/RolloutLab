@@ -273,7 +273,7 @@ entries:
     artifacts: [README.md, docs/guides/quickstart.md, deploy/compose/compose.yaml, scripts/compose-init.sh, scripts/rolloutlab-docker.sh, scripts/compose-smoke.sh]
     tests: [internal/boot/boot_test.go::TestDatabaseURLFileUnreadableFailsLoudly, internal/boot/boot_test.go::TestTruncatedTrustedKeyRefused, internal/boot/boot_test.go::TestOpenReleasesStoreLockOnLaterFailure, internal/boot/boot_test.go::TestErrLabOutsideContainerPointsToDoctor, internal/cli/cli_test.go::TestDoctorRequireLab, internal/cli/cli_test.go::TestDoctorReportsMetadataStore]
     review: The documented commands were corrected after an audit (build/pull example images before pin, DOCKER_GID detection, secret permissions, recover-check --checkpoint, doctor --require-lab).
-    gaps: ["The corrected Compose and README flows have not been re-executed end to end on a clean host, nor observed on a third-party host; scripts/compose-smoke.sh (just compose-smoke, CI job compose-smoke) was only syntax-checked locally."]
+    gaps: ["The corrected Compose and README flows have not been re-executed end to end on a clean host, nor observed on a third-party host; scripts/compose-smoke.sh (just compose-smoke, CI job compose-smoke) passed, as recorded in the 2026-12-11 commit (PostgreSQL metadata store, lab runtime reachable)."]
   RL-T-01:
     status: implemented
     tests: [internal/auth/auth_test.go::TestRBACAndIsolation, internal/storage/store_test.go::TestMemStoreConformance, internal/mcpserver/mcpserver_test.go::TestMCPTools, internal/api/api_test.go::TestAPIFlow]
