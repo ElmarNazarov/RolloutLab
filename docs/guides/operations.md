@@ -50,13 +50,33 @@ the **separate** Compose project `rolloutlab-smoke`, waits for `/healthz`, asser
 `docker compose down -v`; it never touches the volumes of a `rolloutlab` install. It needs ports
 8480 and 3000 free.
 
+## Notifications (outbox)
+
+A terminal campaign state, its `finished` event and its outbox row are written in one atomic
+commit (one PostgreSQL transaction, or one snapshot write in personal mode), so a crash never
+leaves one without the others (RL-NFR-09). Every `serve --worker` process runs the outbox
+dispatcher: it claims due rows by compare-and-swap, delivers them at least once, keeps
+per-consumer acknowledgements (a retry never re-notifies a consumer that acknowledged), backs off
+exponentially (1 s doubling, at most 10 min) and marks a row `dead` after 8 failed attempts, with an
+`outbox.dead` audit event.
+
+The built-in consumer notifies integrations: when a campaign started by a webhook ends, RolloutLab
+POSTs JSON to the integration's optional `notifyUrl` (https only, no credentials in the URL) with
+`X-RolloutLab-Delivery` (the outbox id, identical on every retry: drop repeats by it) and
+`X-RolloutLab-Signature: sha256=<hex HMAC-SHA256 of the body with the integration's webhook
+secret>`. Redirects are not followed; any non-2xx answer is retried. The body names the campaign,
+state, verdict and gate and links the authenticated results API; it carries no evidence.
+
+## Lab capacity
+
+`maxParallelLabs` (default 2, hard cap 4) bounds the labs open at once across **all** campaigns of
+a project (RL-NFR-01): every lab start reserves a project lab slot by compare-and-swap and waits for
+a free one; a slot expires with the lab's lease if a worker dies. `maxConcurrentCampaigns` bounds
+running campaigns, see Backpressure.
+
 ## Known behaviour and limitations
 
 * Personal mode (memory store) is single-process per data dir; see the deployment guide.
-* State, event and outbox writes are not one atomic transaction, and the outbox is write-only (no
-  dispatcher, retry or de-duplication); consumers must poll campaign state (RL-NFR-09).
-* `maxParallelLabs` is enforced within one campaign, not across the campaigns of a project
-  (RL-NFR-01); `maxConcurrentCampaigns` bounds the latter, see Backpressure.
 * Webhook redeliveries can leave unreferenced immutable release records behind (they are never
   started twice; the campaign idempotency key de-duplicates).
 * Lab infrastructure containers (database, broker, cache) keep a writable root filesystem without
