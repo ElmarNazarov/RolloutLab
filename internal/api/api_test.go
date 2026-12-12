@@ -305,6 +305,24 @@ func TestTokenRevocationEndsAccess(t *testing.T) {
 	if !slices.Contains(got, "event: error") || !slices.Contains(got, `data: "UNAUTHENTICATED"`) {
 		t.Fatalf("revoked stream did not end with an authentication error: %v", got)
 	}
+	// RL-FR-01: user (global) tokens are revoked through /v1/tokens. A user sees and revokes only
+	// its own; the token of another user is NOT_FOUND; a service token is not a user token.
+	resp, m = e.do(t, "reviewer", "GET", "/v1/tokens", nil)
+	expect(t, resp, m, 200)
+	items := m["items"].([]any)
+	if len(items) != 1 || items[0].(map[string]any)["subject"] != "reviewer@example.test" {
+		t.Fatalf("user tokens: %v", m)
+	}
+	reviewerID := items[0].(map[string]any)["id"].(string)
+	resp, m = e.do(t, "stranger", "DELETE", "/v1/tokens/"+reviewerID, nil)
+	expect(t, resp, m, 404)
+	resp, m = e.do(t, "owner", "DELETE", "/v1/tokens/"+prn, nil)
+	expect(t, resp, m, 404)
+	resp, m = e.do(t, "reviewer", "DELETE", "/v1/tokens/"+reviewerID, nil)
+	expect(t, resp, m, 204)
+	resp, m = e.do(t, "reviewer", "GET", "/v1/tokens", nil)
+	expect(t, resp, m, 401)
+
 	// Per-request authentication also rejects the revoked token on new requests.
 	resp, m = e.do(t, "ci", "GET", "/v1/projects/demo-order/bundles/bdl_any/download", nil)
 	expect(t, resp, m, 401)

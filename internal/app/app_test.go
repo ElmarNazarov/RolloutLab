@@ -703,3 +703,77 @@ func TestResultGateRequiresCompletedTestedPass(t *testing.T) {
 		}
 	}
 }
+
+// TestUserTokenRevocation: user (global) tokens such as the bootstrap admin token have a
+// revocation surface. A user revokes its own tokens; only an installation admin (bootstrap
+// principal) lists and revokes the tokens of other users; service tokens stay project-scoped
+// (RL-FR-01).
+func TestUserTokenRevocation(t *testing.T) {
+	f := newFixture(t)
+	adminTok, admin, err := f.a.Auth.CreatePrincipal(f.ctx, auth.Principal{Kind: "user", Subject: "admin", Name: "admin", Bootstrap: true}, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	aliceTok, alice, _ := f.a.Auth.CreatePrincipal(f.ctx, auth.Principal{Kind: "user", Subject: "alice", Name: "alice"}, time.Hour)
+	_, bob, _ := f.a.Auth.CreatePrincipal(f.ctx, auth.Principal{Kind: "user", Subject: "bob", Name: "bob"}, time.Hour)
+	_, svc, _ := f.a.Auth.CreatePrincipal(f.ctx, auth.Principal{Kind: "service", Name: "ci", Project: project, Scopes: []string{"read"}}, time.Hour)
+	held := func(tok string) context.Context {
+		p, err := f.a.Auth.Authenticate(f.ctx, tok)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return auth.WithPrincipal(f.ctx, p)
+	}
+	adminCtx, aliceCtx := held(adminTok), held(aliceTok)
+
+	mine, err := f.a.ListUserTokens(aliceCtx)
+	if err != nil || len(mine) != 1 || mine[0].ID != alice.ID {
+		t.Fatalf("alice sees only her own tokens: %v %+v", err, mine)
+	}
+	all, err := f.a.ListUserTokens(adminCtx)
+	if err != nil || len(all) != 3 {
+		t.Fatalf("admin lists every user token (no service tokens): %v %+v", err, all)
+	}
+	if err := f.a.RevokeUserToken(aliceCtx, bob.ID); domain.CodeOf(err) != domain.CodeNotFound {
+		t.Fatalf("a user revoked another user's token: %v", err)
+	}
+	if err := f.a.RevokeUserToken(adminCtx, svc.ID); domain.CodeOf(err) != domain.CodeNotFound {
+		t.Fatalf("service tokens are revoked per project, not here: %v", err)
+	}
+	if err := f.a.RevokeUserToken(f.ctx, bob.ID); domain.CodeOf(err) != domain.CodeUnauthenticated {
+		t.Fatalf("anonymous revocation: %v", err)
+	}
+	if err := f.a.RevokeUserToken(adminCtx, bob.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.a.RevokeUserToken(adminCtx, bob.ID); err != nil {
+		t.Fatalf("revocation must be idempotent: %v", err)
+	}
+	// Self-revocation applies on the next authorization of the held principal.
+	if err := f.a.RevokeUserToken(aliceCtx, alice.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.a.ListUserTokens(aliceCtx); domain.CodeOf(err) != domain.CodeUnauthenticated {
+		t.Fatalf("revoked user token still authorized: %v", err)
+	}
+	if _, err := f.a.Auth.Authenticate(f.ctx, aliceTok); domain.CodeOf(err) != domain.CodeUnauthenticated {
+		t.Fatalf("revoked user token authenticates: %v", err)
+	}
+	// The bootstrap admin can revoke its own token too (the server issues a fresh one on restart).
+	if err := f.a.RevokeUserToken(adminCtx, admin.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.a.Auth.Authenticate(f.ctx, adminTok); domain.CodeOf(err) != domain.CodeUnauthenticated {
+		t.Fatalf("revoked admin token authenticates: %v", err)
+	}
+	recs, _, _ := f.a.Store.List(f.ctx, storage.KindAudit, storage.GlobalProject, storage.ListQuery{Limit: 50})
+	n := 0
+	for _, r := range recs {
+		if strings.Contains(string(r.Doc), `"user-token.revoke"`) {
+			n++
+		}
+	}
+	if n != 4 {
+		t.Fatalf("each user-token revocation is audited: %d", n)
+	}
+}

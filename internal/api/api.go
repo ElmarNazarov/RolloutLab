@@ -141,6 +141,8 @@ func (s *Server) Handler() http.Handler {
 		r.Use(s.authenticate)
 		r.Get("/capabilities", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, s.App.Capabilities(r.Context())) })
 		r.Get("/worker-pools", s.workerPools)
+		r.Get("/tokens", s.listUserTokens)
+		r.Delete("/tokens/{principal}", s.revokeUserToken)
 		r.Get("/projects", s.listProjects)
 		r.Post("/projects", s.createProject)
 		r.Route("/projects/{project}", func(r chi.Router) {
@@ -349,6 +351,25 @@ func (s *Server) listTokens(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) revokeToken(w http.ResponseWriter, r *http.Request) {
 	if err := s.App.RevokeServiceToken(r.Context(), pid(r), chi.URLParam(r, "principal")); err != nil {
+		s.problem(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// listUserTokens lists user (global) tokens: the caller's own, or all for an installation
+// admin (RL-FR-01).
+func (s *Server) listUserTokens(w http.ResponseWriter, r *http.Request) {
+	items, err := s.App.ListUserTokens(r.Context())
+	if err != nil {
+		s.problem(w, r, err)
+		return
+	}
+	page(w, items, "")
+}
+
+func (s *Server) revokeUserToken(w http.ResponseWriter, r *http.Request) {
+	if err := s.App.RevokeUserToken(r.Context(), chi.URLParam(r, "principal")); err != nil {
 		s.problem(w, r, err)
 		return
 	}

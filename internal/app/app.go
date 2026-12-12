@@ -327,6 +327,61 @@ func (a *App) RevokeServiceToken(ctx context.Context, project, principalID strin
 	return nil
 }
 
+// userTokenCaller returns the caller for user-token management: an authenticated human whose
+// token is still valid. Service principals never manage user tokens (RL-FR-01).
+func (a *App) userTokenCaller(ctx context.Context) (*auth.Principal, error) {
+	p, err := a.principal(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := a.Auth.Current(ctx, p); err != nil {
+		return nil, err
+	}
+	if !p.IsHuman() {
+		return nil, domain.E(domain.CodePolicyDenied, "service principals cannot manage user tokens")
+	}
+	return p, nil
+}
+
+// ListUserTokens lists user (global) tokens without token material: the caller's own tokens, or
+// every user token for an installation admin (bootstrap principal) (RL-FR-01).
+func (a *App) ListUserTokens(ctx context.Context) ([]auth.Principal, error) {
+	p, err := a.userTokenCaller(ctx)
+	if err != nil {
+		return nil, err
+	}
+	subject := p.Subject
+	if p.Bootstrap {
+		subject = ""
+	}
+	return a.Auth.UserPrincipals(ctx, subject)
+}
+
+// RevokeUserToken revokes a user (global) token such as the bootstrap admin token. A user revokes
+// its own tokens; an installation admin revokes any user token. Tokens the caller may not manage
+// are reported as not found. It applies on the next authorization, including open streams and
+// downloads, and is idempotent (RL-FR-01).
+func (a *App) RevokeUserToken(ctx context.Context, principalID string) error {
+	p, err := a.userTokenCaller(ctx)
+	if err != nil {
+		return err
+	}
+	up, err := a.Auth.GetPrincipal(ctx, principalID)
+	if err != nil && !storage.IsNotFound(err) {
+		return err
+	}
+	if err != nil || up.Kind != "user" || (!p.Bootstrap && up.Subject != p.Subject) {
+		return domain.E(domain.CodeNotFound, "user token %s not found", principalID)
+	}
+	if !up.Revoked {
+		if err := a.Auth.Revoke(ctx, principalID); err != nil {
+			return err
+		}
+	}
+	a.audit(ctx, storage.GlobalProject, "user-token.revoke", principalID+" by "+p.Subject)
+	return nil
+}
+
 func (a *App) audit(ctx context.Context, project, action, detail string) {
 	actor := "anonymous"
 	if p := auth.FromContext(ctx); p != nil {
