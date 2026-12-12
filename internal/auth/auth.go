@@ -179,8 +179,12 @@ func (s *Service) Authenticate(ctx context.Context, bearer string) (*Principal, 
 	}
 	if strings.HasPrefix(bearer, TokenPrefix) {
 		rec, err := s.Store.GetGlobalByHash(ctx, storage.KindPrincipal, hashToken(bearer))
-		if err != nil {
+		if storage.IsNotFound(err) {
 			return nil, domain.E(domain.CodeUnauthenticated, "invalid token")
+		}
+		if err != nil {
+			// A store failure is not an authentication answer: report it as an error (fail closed).
+			return nil, domain.Wrap(domain.CodeInternal, err, "token lookup")
 		}
 		var p Principal
 		if err := rec.Decode(&p); err != nil {
@@ -400,4 +404,33 @@ func (s *Service) ProjectsOf(ctx context.Context, p *Principal) ([]string, error
 // OIDCVerifier verifies an ID token and returns subject and display name.
 type OIDCVerifier interface {
 	Verify(ctx context.Context, rawIDToken string) (subject, name string, err error)
+}
+
+// Current re-checks a principal resolved earlier (see current): a revoked or expired token is
+// rejected with CodeUnauthenticated.
+func (s *Service) Current(ctx context.Context, p *Principal) error { return s.current(ctx, p) }
+
+// UserPrincipals lists the stored user (global) principals, oldest first. A non-empty subject
+// limits the list to that subject's tokens (RL-FR-01).
+func (s *Service) UserPrincipals(ctx context.Context, subject string) ([]Principal, error) {
+	out := []Principal{}
+	cursor := ""
+	for {
+		recs, next, err := s.Store.List(ctx, storage.KindPrincipal, storage.GlobalProject, storage.ListQuery{Cursor: cursor, Limit: 500})
+		if err != nil {
+			return nil, err
+		}
+		for _, r := range recs {
+			var p Principal
+			if r.Decode(&p) != nil || p.Kind != "user" || (subject != "" && p.Subject != subject) {
+				continue
+			}
+			p.Revoked = p.Revoked || r.Status != "active"
+			out = append(out, p)
+		}
+		if next == "" {
+			return out, nil
+		}
+		cursor = next
+	}
 }

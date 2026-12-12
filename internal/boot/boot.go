@@ -276,11 +276,19 @@ func (p *Plane) EnsureLocalProject(ctx context.Context, id, dir string) error {
 }
 
 // BootstrapToken creates the first admin token for a fresh server and stores it 0600 in the
-// data dir. It is created once; later starts reuse the existing principals.
+// data dir. Later starts reuse it while it is valid; a revoked or expired bootstrap token is
+// replaced with a fresh one, so revoking it (RL-FR-01) never locks the host operator out.
 func (p *Plane) BootstrapToken(ctx context.Context, subject string) (string, bool, error) {
 	path := filepath.Join(p.Cfg.DataDir, "bootstrap-token")
 	if b, err := os.ReadFile(path); err == nil {
-		return strings.TrimSpace(string(b)), false, nil
+		tok := strings.TrimSpace(string(b))
+		_, aerr := p.Auth.Authenticate(ctx, tok)
+		if aerr == nil {
+			return tok, false, nil
+		}
+		if domain.CodeOf(aerr) != domain.CodeUnauthenticated {
+			return "", false, aerr
+		}
 	}
 	tok, _, err := p.Auth.CreatePrincipal(ctx, auth.Principal{Kind: "user", Subject: subject, Name: subject, Bootstrap: true}, 365*24*time.Hour)
 	if err != nil {

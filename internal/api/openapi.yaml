@@ -174,6 +174,43 @@ paths:
       parameters:
       - $ref: '#/components/parameters/project'
       - $ref: '#/components/parameters/subject'
+  /tokens:
+    get:
+      summary: List user (global) tokens (principals only; token values are never returned) (RL-FR-01)
+      description: >-
+        A user sees its own tokens; an installation admin (the bootstrap principal) sees every user
+        token. Service tokens are listed per project. Revoked tokens are listed with revoked=true.
+      tags:
+      - projects
+      x-rolloutlab-effect: read
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Page'
+        default:
+          $ref: '#/components/responses/Problem'
+  /tokens/{principal}:
+    delete:
+      summary: Revoke a user (global) token such as the bootstrap admin token (RL-FR-01)
+      description: >-
+        A user revokes its own tokens; an installation admin revokes any user token. Other tokens,
+        including service tokens, are NOT_FOUND here. Takes effect on the next authorization of any
+        request made with the token, including open SSE streams and downloads. Idempotent. Audited
+        as user-token.revoke. A revoked bootstrap token is replaced with a fresh one when the server
+        restarts.
+      tags:
+      - projects
+      x-rolloutlab-effect: write
+      responses:
+        '204':
+          description: revoked
+        default:
+          $ref: '#/components/responses/Problem'
+      parameters:
+      - $ref: '#/components/parameters/principal'
   /projects/{project}/tokens:
     get:
       summary: List the project's service tokens (principals only; token values are never returned)

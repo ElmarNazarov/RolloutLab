@@ -572,3 +572,43 @@ func TestGateLocalForwardOnlyNeedsRecordedApproval(t *testing.T) {
 		t.Fatalf("forward-only with a recorded approval under allowForwardOnly: %d %s", code, out)
 	}
 }
+
+// RL-FR-01: user (global) tokens such as the bootstrap admin token are listed and revoked with
+// token list|revoke --user; the local OS user on the data dir is the installation admin.
+func TestTokenUserRevokeLocal(t *testing.T) {
+	data := t.TempDir()
+	var tok string
+	{
+		p, err := boot.Open(context.Background(), boot.Config{DataDir: data, NoLab: true})
+		if p == nil {
+			t.Fatal(err)
+		}
+		tok, _, err = p.BootstrapToken(context.Background(), "admin")
+		if err != nil {
+			t.Fatal(err)
+		}
+		p.Close()
+	}
+	code, out := run(t, data, "-o", "json", "token", "list", "--user")
+	if code != 0 || strings.Contains(out, tok) {
+		t.Fatalf("token list --user %d %s", code, out)
+	}
+	var items []map[string]any
+	if err := json.Unmarshal([]byte(out), &items); err != nil || len(items) != 1 || items[0]["bootstrap"] != true {
+		t.Fatalf("user tokens: %v %s", err, out)
+	}
+	id := items[0]["id"].(string)
+	if code, out := run(t, data, "token", "revoke", "--user", id); code != 0 || !strings.Contains(out, "user token "+id+" revoked") {
+		t.Fatalf("revoke --user %d %s", code, out)
+	}
+	code, out = run(t, data, "-o", "json", "token", "list", "--user")
+	if code != 0 || !strings.Contains(out, `"revoked": true`) {
+		t.Fatalf("list after revoke %d %s", code, out)
+	}
+	if code, _ := run(t, data, "token", "revoke", "--user"); code != ExitPolicy {
+		t.Fatalf("revoke --user without an id must exit 2, got %d", code)
+	}
+	if code, _ := run(t, data, "token", "revoke", "--user", "prn_missing"); code != ExitPolicy {
+		t.Fatalf("revoking an unknown user token must exit 2, got %d", code)
+	}
+}

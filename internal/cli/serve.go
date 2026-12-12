@@ -248,7 +248,12 @@ func (r *remoteClient) raw(method, path string, body any) ([]byte, error) {
 	if r.project == "" {
 		return nil, exitf(ExitPolicy, "--project is required in remote mode")
 	}
-	u, err := url.Parse(r.base + "/v1/projects/" + url.PathEscape(r.project) + path)
+	return r.rawV1(method, "/projects/"+url.PathEscape(r.project)+path, body)
+}
+
+// rawV1 calls a /v1 path that is not under a project (for example /v1/tokens).
+func (r *remoteClient) rawV1(method, path string, body any) ([]byte, error) {
+	u, err := url.Parse(r.base + "/v1" + path)
 	if err != nil || (u.Scheme != "https" && !(u.Scheme == "http" && isLoopback(u.Host))) {
 		return nil, exitf(ExitPolicy, "server must be https:// (or http:// on loopback)")
 	}

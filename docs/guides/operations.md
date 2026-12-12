@@ -35,9 +35,15 @@ prints whether the lab resources were removed or why the reap failed.
   locally or against a server with `--server`/`--token`; the REST equivalents are
   `GET /v1/projects/{p}/tokens` and `DELETE /v1/projects/{p}/tokens/{principal}` (also in the
   Python and TypeScript SDKs). Revocation takes effect on the next request, downloads included.
-* **User tokens** (global, e.g. the bootstrap token) have no revocation surface. Disable a user
-  by removing all of its project memberships (the owner membership is protected: promote another
-  owner first).
+* **User tokens** (global, e.g. the bootstrap admin token): `rolloutlab token list --user` and
+  `rolloutlab token revoke --user <principal-id>` (REST: `GET /v1/tokens`,
+  `DELETE /v1/tokens/{principal}`). A user sees and revokes its own tokens; the installation
+  admin (the bootstrap principal, or the local OS user on the data dir) sees and revokes any user
+  token. Revocation is audited as `user-token.revoke` and applies on the next request, open event
+  streams and downloads included. A revoked or expired bootstrap token is replaced with a fresh
+  one (stored 0600 in `<data-dir>/bootstrap-token`) when the server starts again. To lock a user
+  out of a project without revoking its token, remove its membership (the owner membership is
+  protected: promote another owner first).
 * Rotate webhook secrets (`ROLLOUTLAB_WEBHOOK_SECRET_*`) and restart the API after a leak.
 
 ## Health checks

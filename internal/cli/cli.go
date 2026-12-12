@@ -1193,13 +1193,17 @@ func tokenCmd(g *globals) *cobra.Command {
 	var name string
 	var scopes []string
 	var ttl time.Duration
-	const usage = "usage: rolloutlab token create|list|revoke --project p [principal-id]"
+	var user bool
+	const usage = "usage: rolloutlab token create|list|revoke --project p [principal-id]  |  token list|revoke --user [principal-id]"
 	c := &cobra.Command{
 		Use:   "token create|list|revoke [principal-id]",
-		Short: "Create (shown once), list or revoke project-bound service tokens for CI (local data dir, or the server with --server)",
+		Short: "Create (shown once), list or revoke project-bound service tokens for CI, or (--user) list and revoke user tokens such as the bootstrap admin token (local data dir, or the server with --server)",
 		Args:  cobra.RangeArgs(1, 2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			sub := args[0]
+			if user {
+				return g.userTokens(cmd.Context(), args)
+			}
 			switch {
 			case sub == "create" || sub == "list":
 				if len(args) != 1 {
@@ -1277,7 +1281,67 @@ func tokenCmd(g *globals) *cobra.Command {
 	c.Flags().StringVar(&name, "name", "ci", "token name (create)")
 	c.Flags().StringSliceVar(&scopes, "scope", []string{"read", "start"}, "scopes: read,start,webhook (create)")
 	c.Flags().DurationVar(&ttl, "ttl", 30*24*time.Hour, "lifetime (create)")
+	c.Flags().BoolVar(&user, "user", false, "manage user (global) tokens instead of project service tokens (list, revoke)")
 	return c
+}
+
+// userTokens lists or revokes user (global) tokens (RL-FR-01): a user manages its own tokens, an
+// installation admin (the bootstrap principal, or the local OS user on the data dir) any user
+// token. User tokens are not issued here; the bootstrap token is rotated by the server on restart.
+func (g *globals) userTokens(ctx context.Context, args []string) error {
+	sub := args[0]
+	switch {
+	case sub == "list" && len(args) == 1:
+	case sub == "revoke" && len(args) == 2 && strings.TrimSpace(args[1]) != "":
+	default:
+		return exitf(ExitPolicy, "usage: rolloutlab token list --user  |  token revoke --user <principal-id>")
+	}
+	if g.server != "" {
+		rc := g.remote(ctx)
+		if sub == "list" {
+			b, err := rc.rawV1("GET", "/tokens", nil)
+			if err != nil {
+				return err
+			}
+			var out struct {
+				Items []auth.Principal `json:"items"`
+			}
+			if err := json.Unmarshal(b, &out); err != nil {
+				return err
+			}
+			g.emitTokens(out.Items)
+			return nil
+		}
+		if _, err := rc.rawV1("DELETE", "/tokens/"+url.PathEscape(args[1]), nil); err != nil {
+			return err
+		}
+		g.emitUserRevoked(args[1])
+		return nil
+	}
+	p, ctx, err := g.open(ctx)
+	if p == nil {
+		return &ExitError{ExitInfra, err}
+	}
+	defer p.Close()
+	if sub == "list" {
+		items, err := p.App.ListUserTokens(ctx)
+		if err != nil {
+			return err
+		}
+		g.emitTokens(items)
+		return nil
+	}
+	if err := p.App.RevokeUserToken(ctx, args[1]); err != nil {
+		return err
+	}
+	g.emitUserRevoked(args[1])
+	return nil
+}
+
+func (g *globals) emitUserRevoked(id string) {
+	g.emit(map[string]any{"principal": id, "revoked": true}, func(w io.Writer) {
+		fmt.Fprintf(w, "user token %s revoked\n", id)
+	})
 }
 
 // emitTokens prints service principals. auth.Principal carries no token material, so the list

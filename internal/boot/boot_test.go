@@ -126,3 +126,46 @@ func TestEngineTrustsConfiguredKeys(t *testing.T) {
 		t.Fatalf("app does not trust the configured key %s", key)
 	}
 }
+
+// RL-FR-01: a revoked (or expired) bootstrap admin token is replaced with a fresh one on the next
+// start, so revoking it never locks the installation out; a valid one is reused.
+func TestBootstrapTokenRotatesWhenRevoked(t *testing.T) {
+	t.Setenv("ROLLOUTLAB_DATABASE_URL", "")
+	t.Setenv("ROLLOUTLAB_DATABASE_URL_FILE", "")
+	t.Setenv("ROLLOUTLAB_TRUSTED_KEYS", "")
+	p, err := Open(context.Background(), Config{DataDir: t.TempDir(), NoLab: true, PlannerPath: "/nonexistent"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Close()
+	ctx := context.Background()
+	first, created, err := p.BootstrapToken(ctx, "admin")
+	if err != nil || !created {
+		t.Fatalf("first start: %v %v", created, err)
+	}
+	again, created, err := p.BootstrapToken(ctx, "admin")
+	if err != nil || created || again != first {
+		t.Fatalf("a valid bootstrap token is reused: %v %v", created, err)
+	}
+	held, err := p.Auth.Authenticate(ctx, first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Auth.Revoke(ctx, held.ID); err != nil {
+		t.Fatal(err)
+	}
+	fresh, created, err := p.BootstrapToken(ctx, "admin")
+	if err != nil || !created || fresh == first {
+		t.Fatalf("a revoked bootstrap token is rotated: %v %v", created, err)
+	}
+	np, err := p.Auth.Authenticate(ctx, fresh)
+	if err != nil || !np.Bootstrap {
+		t.Fatalf("fresh bootstrap token: %+v %v", np, err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(p.Cfg.DataDir, "bootstrap-token")); strings.TrimSpace(string(b)) != fresh {
+		t.Fatal("the fresh token is stored in the data dir")
+	}
+	if domain.CodeOf(func() error { _, err := p.Auth.Authenticate(ctx, first); return err }()) != domain.CodeUnauthenticated {
+		t.Fatal("the revoked token still authenticates")
+	}
+}
