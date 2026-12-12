@@ -178,11 +178,10 @@ entries:
     review: Full TESTED_PASS rehearsal executed from the published container image (see CHANGELOG 0.1.0).
     gaps: [No public release, signed release artifacts or SBOM have been published (requires owner authority, SD-11).]
   RL-NFR-01:
-    status: partial
-    artifacts: [internal/policy/policy.go]
-    tests: [internal/policy/policy_test.go::TestEffectiveBudgetClamped, internal/campaign/integrity_test.go::TestConcurrentCampaignCap, internal/policy/policy_test.go::TestConcurrentCampaignsClamped, internal/campaign/stale_test.go::TestConcurrentCapCountsClaimedQueued, internal/campaign/stale_test.go::TestConcurrentCapAtomic, internal/campaign/stale_test.go::TestConcurrentCapSameCampaignRace, internal/campaign/stale_test.go::TestReleaseSlotOnlyOwnHolder]
-    notes: Per-project campaign slots are reserved by compare-and-swap before the lease is written; a live holder of another worker or attempt is never taken over and a failed claim releases only its own reservation token, so concurrent workers cannot exceed maxConcurrentCampaigns.
-    gaps: ["maxParallelLabs is enforced only within a campaign, not across the campaigns of a project."]
+    status: implemented
+    artifacts: [internal/policy/policy.go, internal/campaign/labslots.go]
+    tests: [internal/policy/policy_test.go::TestEffectiveBudgetClamped, internal/campaign/integrity_test.go::TestConcurrentCampaignCap, internal/policy/policy_test.go::TestConcurrentCampaignsClamped, internal/campaign/stale_test.go::TestConcurrentCapCountsClaimedQueued, internal/campaign/stale_test.go::TestConcurrentCapAtomic, internal/campaign/stale_test.go::TestConcurrentCapSameCampaignRace, internal/campaign/stale_test.go::TestReleaseSlotOnlyOwnHolder, internal/campaign/labslots_test.go::TestProjectLabCapAcrossCampaigns]
+    notes: Per-project campaign slots are reserved by compare-and-swap before the lease is written; a live holder of another worker or attempt is never taken over and a failed claim releases only its own reservation token, so concurrent workers cannot exceed maxConcurrentCampaigns. maxParallelLabs caps the open labs of the whole project (lab slots reserved by compare-and-swap around every lab Up/Down).
   RL-NFR-02:
     status: partial
     artifacts: [crates/planner/tests/nfr02_bench.rs, benchmarks/results/rolloutbench-model-v0.json, benchmarks/results/nfr02-planner-p95.json]
@@ -220,10 +219,10 @@ entries:
     tests: [internal/campaign/campaign_test.go::TestLeaseRecovery]
     gaps: [Fair queueing across projects and overload budget status are not measured on a cluster.]
   RL-NFR-09:
-    status: partial
-    artifacts: [internal/campaign/engine.go, internal/storage/store.go]
-    tests: [internal/campaign/campaign_test.go::TestModelOnlyCampaign, internal/storage/store_test.go::TestMemStoreConformance, internal/integrations/integrations_test.go::TestWebhook, internal/campaign/integrity_test.go::TestRetryIdempotentKeepsReplay, internal/campaign/integrity_test.go::TestPackagingIdempotent, internal/storage/store_test.go::TestMemStoreRefusesSecondOpener, internal/storage/store_test.go::TestMemStorePersistFailureRollsBack, internal/storage/store_test.go::TestMemStoreLockFailureIsNotReportedAsContention, internal/storage/store_test.go::TestFSCAS, internal/campaign/fencing_test.go::TestRetryDoesNotRewriteAttempt, internal/campaign/fencing_test.go::TestFinishFencedOnTerminalNoEvent, internal/campaign/integrity_test.go::TestApprovalDuringRevalidateNotLost, internal/boot/boot_test.go::TestOpenReleasesStoreLockOnLaterFailure, internal/integrations/integrations_test.go::TestWebhookModeChangeIsNotADuplicate]
-    gaps: ["State, event and outbox writes are not atomic, and the outbox is write-only (no dispatcher, retry or de-duplication) (campaign-state-07)."]
+    status: implemented
+    artifacts: [internal/campaign/engine.go, internal/storage/store.go, internal/campaign/outbox.go, internal/storage/pgstore.go, internal/integrations/integrations.go]
+    tests: [internal/campaign/campaign_test.go::TestModelOnlyCampaign, internal/storage/store_test.go::TestMemStoreConformance, internal/integrations/integrations_test.go::TestWebhook, internal/campaign/integrity_test.go::TestRetryIdempotentKeepsReplay, internal/campaign/integrity_test.go::TestPackagingIdempotent, internal/storage/store_test.go::TestMemStoreRefusesSecondOpener, internal/storage/store_test.go::TestMemStorePersistFailureRollsBack, internal/storage/store_test.go::TestMemStoreLockFailureIsNotReportedAsContention, internal/storage/store_test.go::TestFSCAS, internal/campaign/fencing_test.go::TestRetryDoesNotRewriteAttempt, internal/campaign/fencing_test.go::TestFinishFencedOnTerminalNoEvent, internal/campaign/integrity_test.go::TestApprovalDuringRevalidateNotLost, internal/boot/boot_test.go::TestOpenReleasesStoreLockOnLaterFailure, internal/integrations/integrations_test.go::TestWebhookModeChangeIsNotADuplicate, internal/storage/store_test.go::TestPGStoreConformance, internal/campaign/outbox_test.go::TestFinishCommitsEventAndOutboxAtomically, internal/campaign/outbox_test.go::TestFinishCommitFailureLeavesNothing, internal/campaign/outbox_test.go::TestDispatchOutboxRetriesAndDeduplicates, internal/campaign/outbox_test.go::TestDispatchOutboxConcurrentDispatchersDeliverOnce, internal/integrations/integrations_test.go::TestNotifierSignsAndTargetsStartingIntegration]
+    notes: State changes, their events and outbox rows are written in one atomic commit (Store.Commit; one PostgreSQL transaction or one snapshot write). The outbox dispatcher claims rows by compare-and-swap, delivers at least once with the outbox id as de-duplication key, keeps per-sink acknowledgements, backs off exponentially and marks rows dead (audited) after 8 attempts; the integrations sink posts HMAC-signed notifications to an optional https notifyUrl.
   RL-NFR-10:
     status: implemented
     artifacts: [internal/campaign/engine.go, internal/lab/lab.go]
