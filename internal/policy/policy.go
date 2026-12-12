@@ -70,6 +70,15 @@ func (p Policy) ConcurrentCampaigns() int {
 	return min(p.Limits.MaxConcurrentCampaigns, HardMaxConcurrentCampaigns)
 }
 
+// ProjectParallelLabs is the effective cap on open labs across all campaigns of a project
+// (maxParallelLabs, bounded by the hard cap; RL-NFR-01).
+func (p Policy) ProjectParallelLabs() int {
+	if p.Limits.MaxParallelLabs <= 0 {
+		return DefaultParallelLabs
+	}
+	return min(p.Limits.MaxParallelLabs, HardMaxParallelLabs)
+}
+
 // Builtin returns the default local policy "test-only-v1".
 func Builtin() Policy {
 	var p Policy
