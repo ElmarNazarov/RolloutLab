@@ -231,6 +231,8 @@ func (r *run) pipeline(ctx context.Context) error {
 			labOK = false
 		} else {
 			r.labRuntime = rt.Name()
+			// maxParallelLabs caps the open labs of the whole project, across campaigns (RL-NFR-01).
+			rt = e.projectLabs(rt, r.c, r.pol.ProjectParallelLabs())
 		}
 	} else if labOK {
 		labOK = false
