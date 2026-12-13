@@ -222,3 +222,36 @@ func TestCampaignGate(t *testing.T) {
 		})
 	}
 }
+
+// RL-FR-26: an unapproved registry policy cannot relax the builtin gate and recovery rules; it
+// can only make them stricter.
+func TestFloorNeverRelaxes(t *testing.T) {
+	base := Builtin()
+	lax := Builtin()
+	lax.ID = "lax"
+	lax.Gate.Mode = "advisory"
+	f := false
+	lax.Gate.UnknownIsFailure = &f
+	lax.Recovery.RequireRollbackTested = false
+	lax.Recovery.AllowForwardOnly = true
+	lax.RequiredApprovals = []string{"contracts"}
+	lax.Limits.MaxCandidateRuns = 1
+	got := lax.Floor(base)
+	if got.ID != "lax" || got.Gate.Mode != "strict" || got.Gate.UnknownIsFailure == nil || !*got.Gate.UnknownIsFailure ||
+		!got.Recovery.RequireRollbackTested || got.Recovery.AllowForwardOnly {
+		t.Fatalf("floor relaxed the gate: %+v", got)
+	}
+	for _, c := range []string{"recipes", "invariants", "contracts"} {
+		if !got.RequiresApproval(c) {
+			t.Errorf("floor dropped required approval %s: %v", c, got.RequiredApprovals)
+		}
+	}
+	if got.Limits.MaxCandidateRuns != 1 {
+		t.Fatalf("a stricter limit is kept: %d", got.Limits.MaxCandidateRuns)
+	}
+	strict := Builtin()
+	strict.Recovery.RequireRestoreTested = true
+	if g := strict.Floor(base); !g.Recovery.RequireRestoreTested {
+		t.Fatal("a stricter policy must stay stricter")
+	}
+}

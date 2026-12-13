@@ -132,7 +132,8 @@
           "workload",
           "invariants",
           "contracts",
-          "forwardOnly"
+          "forwardOnly",
+          "policy"
         ]
       }
     },
