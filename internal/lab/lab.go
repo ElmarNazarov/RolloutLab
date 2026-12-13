@@ -120,6 +120,28 @@ type Lab struct {
 	Instances map[string]*Instance `json:"instances"`
 	LeaseEnd  time.Time            `json:"leaseEnd"`
 	Attached  string               `json:"attached,omitempty"`
+	// Notes are UNKNOWN notes found while starting instances (for example content an image
+	// ships under a VOLUME path that the lab replaces with an empty tmpfs).
+	Notes []string `json:"notes,omitempty"`
+}
+
+// addNote records a lab note once.
+func (l *Lab) addNote(n string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for _, x := range l.Notes {
+		if x == n {
+			return
+		}
+	}
+	l.Notes = append(l.Notes, n)
+}
+
+// NotesOf returns the lab notes (a copy).
+func NotesOf(l *Lab) []string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return append([]string(nil), l.Notes...)
 }
 
 func (l *Lab) Decl(name string) (ContainerDecl, bool) {
@@ -182,6 +204,9 @@ type Runtime interface {
 // DockerRuntime implements Runtime against the Docker Engine API.
 type DockerRuntime struct {
 	C *DockerClient
+	// shipped caches, per image id and VOLUME path, whether the image ships content there.
+	shippedMu sync.Mutex
+	shipped   map[string]bool
 	// Self is the container id of the worker; it is attached to each lab network so lab traffic
 	// never leaves the internal network. Empty disables attachment (unit tests).
 	Self string
@@ -300,9 +325,20 @@ func dataTmpfsMB(c ContainerDecl) int {
 	return DefaultTmpfsMB
 }
 
-// containerSpec derives the container request from a manifest entry. Application containers get a
-// read-only root filesystem with size-capped tmpfs scratch space; every VOLUME declared by the
-// image is replaced by a size-capped tmpfs (no unbounded anonymous volumes).
+// infraRuntimeDirs are the runtime directories infrastructure images write besides their VOLUME
+// paths (sockets, pid and lock files). With /run they get a size-capped tmpfs.
+var infraRuntimeDirs = map[string][]string{
+	"database": {"/var/run/postgresql", "/var/run/mysqld"},
+	"broker":   {"/var/log/rabbitmq"},
+	"cache":    {},
+}
+
+// containerSpec derives the container request from a manifest entry. Every container, the
+// infrastructure (database, broker, cache) included, gets a read-only root filesystem: the only
+// writable paths are size-capped tmpfs mounts for scratch dirs, the paths the workload declares
+// writable, the role's runtime dirs and every VOLUME of the image (no unbounded anonymous
+// volumes). A database superuser's COPY TO or lo_export therefore lands on a bounded, throwaway
+// tmpfs at most (RL-FR-11, RL-NFR-12).
 func containerSpec(l *Lab, c ContainerDecl, index int, aliases []string, imageVolumes []string) ContainerSpec {
 	name := fmt.Sprintf("rl-%s-%s", l.ID, c.Name)
 	if c.Role == "service" || c.Role == "worker" {
@@ -320,20 +356,25 @@ func containerSpec(l *Lab, c ContainerDecl, index int, aliases []string, imageVo
 		MemoryMB: c.MemoryMB, CPUs: c.CPUs, Tmpfs: tmpfs,
 		Labels: labels(l.Manifest, l.LeaseEnd, map[string]string{LabelRole: c.Role, LabelService: c.Service, LabelVersion: c.Version}),
 	}
+	spec.ReadOnly = true
 	switch c.Role {
 	case "database", "broker", "cache":
 		spec.CapAdd = dbCaps
+		for _, p := range infraRuntimeDirs[c.Role] {
+			if _, ok := tmpfs[p]; !ok {
+				tmpfs[p] = DefaultTmpfsMB / 4
+			}
+		}
 	default:
-		spec.ReadOnly = true
 		if isFixed(c) {
 			// Out-of-scope services run third-party images unchanged; their entrypoints commonly
 			// chown a data dir and drop to an unprivileged user (same need as infrastructure).
 			spec.CapAdd = dbCaps
 		}
-		for _, p := range []string{"/tmp", "/var/tmp", "/run", "/var/cache"} {
-			if _, ok := tmpfs[p]; !ok {
-				tmpfs[p] = DefaultTmpfsMB / 4
-			}
+	}
+	for _, p := range []string{"/tmp", "/var/tmp", "/run", "/var/cache"} {
+		if _, ok := tmpfs[p]; !ok {
+			tmpfs[p] = DefaultTmpfsMB / 4
 		}
 	}
 	return spec
@@ -344,7 +385,17 @@ func (d *DockerRuntime) start(ctx context.Context, l *Lab, c ContainerDecl, inde
 	if err != nil {
 		return nil, domain.Wrap(domain.CodeInvalidInput, err, "image for %s", c.Name)
 	}
-	spec := containerSpec(l, c, index, aliases, ii.VolumePaths())
+	vols := ii.VolumePaths()
+	spec := containerSpec(l, c, index, aliases, vols)
+	if len(vols) > 0 {
+		shipped, err := d.shippedVolumeContent(ctx, ii.ID, vols)
+		if err != nil {
+			return nil, domain.Wrap(domain.CodeInternal, err, "probe image volumes of %s", c.Name)
+		}
+		for _, p := range shipped {
+			l.addNote(fmt.Sprintf(UnknownNotePrefix+"image of %s ships content under VOLUME %s; the lab mounts an empty size-capped tmpfs there, so that content is absent in the lab", c.Name, p))
+		}
+	}
 	name := spec.Name
 	id, err := d.C.ContainerCreate(ctx, spec)
 	if err != nil {
@@ -595,3 +646,52 @@ func (d *DockerRuntime) ReapOwned(ctx context.Context, now time.Time, owner func
 
 // MarshalManifest renders the manifest canonically (stored as evidence).
 func MarshalManifest(m Manifest) ([]byte, error) { return json.MarshalIndent(m, "", "  ") }
+
+// shippedVolumeContent reports which VOLUME paths of an image contain files. The lab mounts an
+// empty size-capped tmpfs over every VOLUME path (no unbounded anonymous volume), which hides such
+// content; it is reported, never silently dropped (RL-FR-11). The probe creates (never starts) a
+// container without network, reads the paths through the archive API and removes it with its
+// anonymous volumes. Results are cached per image id.
+func (d *DockerRuntime) shippedVolumeContent(ctx context.Context, imageID string, paths []string) ([]string, error) {
+	var out, todo []string
+	d.shippedMu.Lock()
+	for _, p := range paths {
+		has, ok := d.shipped[imageID+"\x00"+p]
+		switch {
+		case !ok:
+			todo = append(todo, p)
+		case has:
+			out = append(out, p)
+		}
+	}
+	d.shippedMu.Unlock()
+	if len(todo) == 0 {
+		return out, nil
+	}
+	id, err := d.C.ContainerCreateProbe(ctx, imageID)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = d.C.ContainerRemove(context.WithoutCancel(ctx), id) }()
+	found := map[string]bool{}
+	for _, p := range todo {
+		n, err := d.C.ArchiveEntries(ctx, id, p, 2)
+		if err != nil {
+			return nil, err
+		}
+		found[p] = n > 1 // the directory itself plus at least one entry
+	}
+	d.shippedMu.Lock()
+	if d.shipped == nil {
+		d.shipped = map[string]bool{}
+	}
+	for p, has := range found {
+		d.shipped[imageID+"\x00"+p] = has
+		if has {
+			out = append(out, p)
+		}
+	}
+	d.shippedMu.Unlock()
+	sort.Strings(out)
+	return out, nil
+}

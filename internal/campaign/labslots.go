@@ -2,6 +2,8 @@ package campaign
 
 import (
 	"context"
+	"slices"
+	"sync"
 	"time"
 
 	"github.com/rolloutlab/rolloutlab/internal/domain"
@@ -141,4 +143,47 @@ func (p *projectLabs) release(labID string) {
 		delete(s.Holders, labID)
 		return true
 	})
+}
+
+// labNotes is a concurrency-safe, de-duplicated list of lab notes.
+type labNotes struct {
+	mu    sync.Mutex
+	items []string
+}
+
+func (n *labNotes) add(notes []string) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	for _, x := range notes {
+		if !slices.Contains(n.items, x) {
+			n.items = append(n.items, x)
+		}
+	}
+}
+
+func (n *labNotes) list() []string {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return append([]string(nil), n.items...)
+}
+
+// notedLabs copies the notes a lab reports while it runs (for example image content hidden under a
+// VOLUME tmpfs) into the campaign, where UNKNOWN notes become coverage gaps (RL-FR-11).
+type notedLabs struct {
+	lab.Runtime
+	notes *labNotes
+}
+
+func (n *notedLabs) Up(ctx context.Context, m lab.Manifest) (*lab.Lab, error) {
+	l, err := n.Runtime.Up(ctx, m)
+	if l != nil {
+		n.notes.add(lab.NotesOf(l))
+	}
+	return l, err
+}
+
+func (n *notedLabs) StartReplica(ctx context.Context, l *lab.Lab, decl string, index int) (*lab.Instance, error) {
+	in, err := n.Runtime.StartReplica(ctx, l, decl, index)
+	n.notes.add(lab.NotesOf(l))
+	return in, err
 }

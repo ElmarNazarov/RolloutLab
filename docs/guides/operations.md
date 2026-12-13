@@ -85,15 +85,22 @@ running campaigns, see Backpressure.
 * Personal mode (memory store) is single-process per data dir; see the deployment guide.
 * Webhook redeliveries can leave unreferenced immutable release records behind (they are never
   started twice; the campaign idempotency key de-duplicates).
-* Lab infrastructure containers (database, broker, cache) keep a writable root filesystem without
-  a size cap; application containers get a read-only rootfs with tmpfs on `/tmp`, `/var/tmp`,
-  `/run`, `/var/cache` and their image `VOLUME` paths. Images that write elsewhere fail with
-  `INFRA_ERROR`; a tmpfs over an image `VOLUME` hides content shipped there. Infra containers
-  assume uid 999 (official postgres, rabbitmq and redis images). Kubernetes lab pods get only a
-  `/tmp` emptyDir.
-* The lab credential scrubber is pattern-based: option strings (`JAVA_OPTS -Dpassword=...`), JSON
-  values under harmless keys and opaque tokens are caught only by key name. Do not put real
-  credentials into lab inputs.
+* Every lab container, infrastructure (database, broker, cache) included, runs with a read-only
+  root filesystem. Writable paths are size-capped tmpfs mounts: `/tmp`, `/var/tmp`, `/run`,
+  `/var/cache`, the image `VOLUME` paths, the role's runtime dirs (for example
+  `/var/run/postgresql`) and the paths the topology declares writable (compose `tmpfs:` and
+  named-volume targets, Kubernetes `emptyDir` mounts, or the `rolloutlab.io/writable-paths` label,
+  at most 7 clean absolute paths outside `/proc`, `/sys` and `/dev`). A database superuser's
+  `COPY TO` or `lo_export` therefore reaches at most a bounded, throwaway tmpfs. Images that write
+  anywhere else fail with `INFRA_ERROR`: declare the path. When an image ships files under a
+  `VOLUME` path, the empty tmpfs hides them; the lab reports this as an UNKNOWN coverage gap
+  instead of hiding it. Infra containers assume uid 999 (official postgres, rabbitmq and redis
+  images).
+* The lab credential scrubber drops env values that carry a credential by key name, inside the
+  value (URL userinfo, `key=value` options including `-Dpassword=...`, JSON documents with a
+  credential key at any depth, key material and well-known token shapes) or by shape (opaque
+  base64-like tokens of 32+ characters mixing cases and digits). It is a heuristic: do not put
+  real credentials into lab inputs.
 
 ## Backpressure
 

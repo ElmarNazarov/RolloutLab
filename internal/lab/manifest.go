@@ -1,6 +1,7 @@
 package lab
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/url"
 	"regexp"
@@ -41,9 +42,10 @@ func (l *Lab) WorkerDSN() string {
 var urlEnv = regexp.MustCompile(`(?i)^[a-z][a-z0-9+.-]*://`)
 
 // keywordDSN matches key=value credential assignments inside a value: libpq keyword DSNs
-// ("host=x user=y password=z"), option strings ("-Dspring.datasource.password=z", "--password=z")
-// and URL query parameters ("?token=z"). The key may follow a separator (. - _ ; & ?).
-var keywordDSN = regexp.MustCompile(`(?i)(^|[\s.;&?_-])(password|passwd|pwd|sslpassword|secret|token|api[_-]?key|access[_-]?key|private[_-]?key)\s*=`)
+// ("host=x user=y password=z"), option strings ("-Dspring.datasource.password=z", "-Dpassword=z",
+// "--password=z") and URL query parameters ("?token=z"). The key may follow a separator
+// (. - _ ; & ?) or a JVM -D.
+var keywordDSN = regexp.MustCompile(`(?i)(^|[\s.;&?_-]|-D)(password|passwd|pwd|sslpassword|secret|token|api[_-]?key|access[_-]?key|private[_-]?key)\s*=`)
 
 // credentialValue matches values that are credentials whatever their key: private keys, JWTs and
 // well-known access-key shapes.
@@ -74,7 +76,77 @@ func embeddedCredential(v string) (string, bool) {
 	if credentialValue.MatchString(v) {
 		return v, true
 	}
+	if jsonCredential(v) || opaqueToken(v) {
+		return v, true
+	}
 	return "", false
+}
+
+// jsonCredential reports whether v is a JSON document with a non-empty value under a key that
+// names a credential, at any depth (RL-NFR-12).
+func jsonCredential(v string) bool {
+	t := strings.TrimSpace(v)
+	if !strings.HasPrefix(t, "{") && !strings.HasPrefix(t, "[") {
+		return false
+	}
+	var doc any
+	if json.Unmarshal([]byte(t), &doc) != nil {
+		return false
+	}
+	var walk func(x any, depth int) bool
+	walk = func(x any, depth int) bool {
+		if depth > 32 {
+			return true // pathological nesting: treat as opaque
+		}
+		switch n := x.(type) {
+		case map[string]any:
+			for k, val := range n {
+				if s, ok := val.(string); ok && s != "" && s != LabSecretValue && (secretKey.MatchString(k) || jsonSecretKey.MatchString(k)) {
+					return true
+				}
+				if walk(val, depth+1) {
+					return true
+				}
+			}
+		case []any:
+			for _, val := range n {
+				if walk(val, depth+1) {
+					return true
+				}
+			}
+		case string:
+			return opaqueToken(n) || credentialValue.MatchString(n)
+		}
+		return false
+	}
+	return walk(doc, 0)
+}
+
+// jsonSecretKey adds camelCase credential names (apiKey, accessKey, clientSecret) to secretKey.
+var jsonSecretKey = regexp.MustCompile(`(?i)(apikey|accesskey|clientsecret|privatekey|bearer)`)
+
+// opaqueToken reports values that look like generated secrets whatever their key: at least 32
+// characters of a token alphabet (base64 or base64url) mixing upper case, lower case and digits.
+// Hex digests, UUIDs, paths, host names and ordinary words do not qualify (RL-NFR-12).
+func opaqueToken(v string) bool {
+	if len(v) < 32 || len(v) > 4096 || v[0] == '/' || v[0] == '-' {
+		return false // paths and option strings are configuration
+	}
+	var upper, lower, digit bool
+	for _, r := range v {
+		switch {
+		case r >= 'A' && r <= 'Z':
+			upper = true
+		case r >= 'a' && r <= 'z':
+			lower = true
+		case r >= '0' && r <= '9':
+			digit = true
+		case r == '+' || r == '/' || r == '=' || r == '_' || r == '-':
+		default:
+			return false
+		}
+	}
+	return upper && lower && digit
 }
 
 func hasCredential(v string) bool {
@@ -212,7 +284,7 @@ func Build(labID, project string, inv *inventory.Inventory, images map[string]st
 				notes = append(notes, fmt.Sprintf("%s@%s: env %s dropped (external endpoint or credential)", s.Name, FixedVersion, k))
 			}
 			m.Containers = append(m.Containers, ContainerDecl{Name: s.Name, Image: img, Role: s.Role, Service: s.Name, Version: FixedVersion,
-				Env: env, Port: s.Port, Health: s.Health, MemoryMB: 512, CPUs: 1, Tmpfs: []string{"/tmp"}})
+				Env: env, Port: s.Port, Health: s.Health, MemoryMB: 512, CPUs: 1, Tmpfs: scratch(s.Writable)})
 			continue
 		default:
 			notes = append(notes, fmt.Sprintf(UnknownNotePrefix+"out-of-scope %s %s is not modeled in the lab (role %q not supported)", kindOf(s.Role), s.Name, s.Role))
@@ -223,7 +295,7 @@ func Build(labID, project string, inv *inventory.Inventory, images map[string]st
 		if err != nil {
 			return m, nil, err
 		}
-		c := ContainerDecl{Name: s.Name, Image: img, Role: s.Role, MemoryMB: 1024, CPUs: 2}
+		c := ContainerDecl{Name: s.Name, Image: img, Role: s.Role, MemoryMB: 1024, CPUs: 2, Tmpfs: scratch(s.Writable)}
 		switch s.Role {
 		case "database":
 			if hasDB {
@@ -266,7 +338,7 @@ func Build(labID, project string, inv *inventory.Inventory, images map[string]st
 			}
 			m.Containers = append(m.Containers, ContainerDecl{
 				Name: s.Name + "-" + side.label, Image: img, Role: role, Service: s.Name, Version: side.label,
-				Env: env, Port: s.Port, Health: s.Health, MemoryMB: 512, CPUs: 1, Tmpfs: []string{"/tmp"},
+				Env: env, Port: s.Port, Health: s.Health, MemoryMB: 512, CPUs: 1, Tmpfs: scratch(s.Writable),
 			})
 		}
 	}
@@ -274,6 +346,18 @@ func Build(labID, project string, inv *inventory.Inventory, images map[string]st
 		return m, nil, err
 	}
 	return m, notes, nil
+}
+
+// scratch is /tmp plus the paths the workload declares writable (RL-FR-11): each becomes a
+// size-capped tmpfs over the read-only rootfs.
+func scratch(writable []string) []string {
+	out := []string{"/tmp"}
+	for _, p := range writable {
+		if p != "/tmp" {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 func kindOf(role string) string {
