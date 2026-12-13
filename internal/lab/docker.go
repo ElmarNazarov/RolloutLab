@@ -1,11 +1,13 @@
 package lab
 
 import (
+	"archive/tar"
 	"bufio"
 	"bytes"
 	"context"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -13,6 +15,7 @@ import (
 	"net/url"
 	"os"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -313,6 +316,57 @@ func (c *DockerClient) ContainerRemove(ctx context.Context, id string) error {
 		return nil
 	}
 	return err
+}
+
+// ContainerCreateProbe creates (never starts) a network-less container from an image so its
+// files can be read through the archive API. It carries a short lab lease so the reaper removes
+// it if the worker dies before ContainerRemove.
+func (c *DockerClient) ContainerCreateProbe(ctx context.Context, image string) (string, error) {
+	var out struct {
+		ID string `json:"Id"`
+	}
+	body := map[string]any{
+		"Image": image, "Cmd": []string{"true"}, "Entrypoint": []string{},
+		"Labels": map[string]string{LabelLab: "image-probe", LabelRole: "probe", LabelLease: strconv.FormatInt(time.Now().Add(5*time.Minute).Unix(), 10)},
+		"HostConfig": map[string]any{"NetworkMode": "none", "CapDrop": []string{"ALL"}, "SecurityOpt": []string{"no-new-privileges:true"},
+			"ReadonlyRootfs": true, "Binds": []string{}, "PublishAllPorts": false},
+	}
+	err := c.do(ctx, http.MethodPost, "/containers/create", nil, body, &out)
+	return out.ID, err
+}
+
+// ArchiveEntries counts the tar entries of path inside a (created or running) container, stopping
+// at limit. A missing path counts as zero.
+func (c *DockerClient) ArchiveEntries(ctx context.Context, id, path string, limit int) (int, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
+		c.base+"/containers/"+url.PathEscape(id)+"/archive?"+url.Values{"path": {path}}.Encode(), nil)
+	if err != nil {
+		return 0, err
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return 0, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound {
+		return 0, nil
+	}
+	if resp.StatusCode != http.StatusOK {
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		return 0, &apiError{Status: resp.StatusCode, Message: strings.TrimSpace(string(b))}
+	}
+	tr := tar.NewReader(io.LimitReader(resp.Body, MaxAPIBody))
+	n := 0
+	for n < limit {
+		if _, err := tr.Next(); err != nil {
+			if errors.Is(err, io.EOF) {
+				break
+			}
+			return n, err
+		}
+		n++
+	}
+	return n, nil
 }
 
 type ContainerState struct {

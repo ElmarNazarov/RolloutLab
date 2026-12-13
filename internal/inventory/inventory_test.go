@@ -357,3 +357,60 @@ func TestExcludedSourceEntryReportedWithReason(t *testing.T) {
 	}
 	t.Fatalf("excluded source entry not reported as unknown: %+v", inv.Unknowns)
 }
+
+// RL-FR-11, RL-NFR-12: services declare the paths they write (compose tmpfs and named-volume
+// targets, Kubernetes emptyDir mounts, or the rolloutlab.io/writable-paths label); the lab gives
+// exactly those paths a size-capped tmpfs over an otherwise read-only rootfs. Unsafe paths are
+// rejected like any other hostile setting.
+func TestDeclaredWritablePaths(t *testing.T) {
+	doc := `services:
+  api:
+    image: x/api:1
+    tmpfs: ["/app/cache:size=64m", /app/uploads]
+    volumes: ["spool:/var/spool/api"]
+    labels: {rolloutlab.io/writable-paths: "/app/state, /app/cache"}
+  cache:
+    image: redis:7
+    tmpfs: /scratch
+volumes:
+  spool: {}
+`
+	s, err := ParseCompose([]byte(doc), "compose.yaml")
+	if err != nil || len(s) != 2 {
+		t.Fatal(err)
+	}
+	if want := []string{"/app/cache", "/app/state", "/app/uploads", "/var/spool/api"}; !slices.Equal(s[0].Writable, want) {
+		t.Fatalf("api writable paths: %v want %v", s[0].Writable, want)
+	}
+	if !slices.Equal(s[1].Writable, []string{"/scratch"}) {
+		t.Fatalf("cache writable paths: %v", s[1].Writable)
+	}
+	k8s := `apiVersion: apps/v1
+kind: Deployment
+metadata: {name: api}
+spec:
+  template:
+    spec:
+      volumes: [{name: scratch, emptyDir: {}}, {name: cfg, configMap: {name: c}}]
+      containers:
+        - name: api
+          image: x/api@sha256:aaaa
+          volumeMounts: [{name: scratch, mountPath: /work}, {name: cfg, mountPath: /etc/api}]
+`
+	ks, err := ParseKubernetes([]byte(k8s), "k.yaml")
+	if err != nil || len(ks) != 1 || !slices.Equal(ks[0].Writable, []string{"/work"}) {
+		t.Fatalf("k8s writable paths: %v %+v", err, ks)
+	}
+	for _, p := range []string{"relative/path", "/", "/proc/self", "/sys", "/dev/shm", "/app/../etc", "/a b"} {
+		bad := "services:\n  api:\n    image: x/api:1\n    tmpfs: [\"" + p + "\"]\n"
+		var he *HostileError
+		if _, err := ParseCompose([]byte(bad), "c.yaml"); !errors.As(err, &he) {
+			t.Errorf("writable path %q accepted: %v", p, err)
+		}
+	}
+	many := "services:\n  api:\n    image: x/api:1\n    tmpfs: [/a1, /a2, /a3, /a4, /a5, /a6, /a7, /a8]\n"
+	var he *HostileError
+	if _, err := ParseCompose([]byte(many), "c.yaml"); !errors.As(err, &he) {
+		t.Errorf("more than %d writable paths accepted: %v", MaxWritablePaths, err)
+	}
+}

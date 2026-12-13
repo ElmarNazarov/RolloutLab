@@ -94,3 +94,25 @@ func TestProjectLabCapAcrossCampaigns(t *testing.T) {
 		_ = ok.Down(context.Background(), l)
 	}
 }
+
+type notingRuntime struct{ lab.Runtime }
+
+func (notingRuntime) Up(_ context.Context, m lab.Manifest) (*lab.Lab, error) {
+	return &lab.Lab{ID: m.LabID, Notes: []string{lab.UnknownNotePrefix + "image of api-new ships content under VOLUME /srv; the lab mounts an empty size-capped tmpfs there"}}, nil
+}
+
+// RL-FR-11: notes a lab reports while running (image content hidden by a VOLUME tmpfs) become
+// UNKNOWN coverage gaps of the campaign, once each.
+func TestLabNotesBecomeCoverageGaps(t *testing.T) {
+	r := &run{}
+	rt := &notedLabs{Runtime: notingRuntime{}, notes: &r.labNotes}
+	for i := 0; i < 2; i++ {
+		if _, err := rt.Up(context.Background(), lab.Manifest{LabID: "l"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	gaps := r.unmodeled()
+	if len(gaps) != 1 || gaps[0].Kind != "unmodeledLabComponent" || gaps[0].Detail == "" {
+		t.Fatalf("gaps: %+v", gaps)
+	}
+}

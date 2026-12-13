@@ -29,6 +29,7 @@ type Service struct {
 	Health         string              `json:"health,omitempty"`
 	OldEnv         map[string]string   `json:"oldEnv,omitempty"`
 	NewEnv         map[string]string   `json:"newEnv,omitempty"`
+	Writable       []string            `json:"writablePaths,omitempty"` // declared writable paths (old and new revision)
 	Provenance     []domain.Provenance `json:"provenance"`
 }
 
@@ -190,7 +191,7 @@ func Build(reg *releases.Registry, spec releases.ReleaseSpec, opt Options) (*Inv
 		svc := Service{
 			Name: n, Role: nw.Role, Kind: nw.Kind, Owner: nw.Owner, OldImage: o.Image, NewImage: nw.Image,
 			OldReplicas: o.Replicas, NewReplicas: nw.Replicas, MaxSurge: nw.MaxSurge, MaxUnavailable: nw.MaxUnavailable,
-			Port: nw.Port, Health: nw.Health, OldEnv: o.Env, NewEnv: nw.Env,
+			Port: nw.Port, Health: nw.Health, OldEnv: o.Env, NewEnv: nw.Env, Writable: unionPaths(o.Writable, nw.Writable),
 			Provenance: []domain.Provenance{{Kind: domain.EvidenceDeclared, Reference: oldSrc + "#services." + n}, {Kind: domain.EvidenceDeclared, Reference: newSrc + "#services." + n}},
 		}
 		if svc.Owner == "UNKNOWN" {
@@ -576,4 +577,20 @@ func diffContracts(reg *releases.Registry, spec releases.ReleaseSpec, inv *Inven
 		return a.Class+a.Subject+a.Detail < b.Class+b.Subject+b.Detail
 	})
 	_ = opt
+}
+
+// unionPaths merges the writable paths both revisions declare, sorted, capped like one revision.
+func unionPaths(a, b []string) []string {
+	set := map[string]bool{}
+	for _, p := range append(append([]string{}, a...), b...) {
+		set[p] = true
+	}
+	out := sortedSet(set)
+	if len(out) > MaxWritablePaths {
+		out = out[:MaxWritablePaths]
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }

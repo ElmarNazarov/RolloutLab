@@ -532,3 +532,53 @@ func contains(xs []string, x string) bool {
 	}
 	return false
 }
+
+// RL-FR-11, RL-NFR-12: infrastructure containers (database, broker, cache) also run with a
+// read-only rootfs; their only writable paths are size-capped tmpfs mounts (scratch dirs, the
+// role's runtime dirs and every image VOLUME), so neither a fixture nor a superuser COPY TO or
+// lo_export can write outside a bounded, throwaway filesystem.
+func TestInfraContainersReadOnlyRootfs(t *testing.T) {
+	m := warehouseManifest(t)
+	m.Containers = append(m.Containers,
+		ContainerDecl{Name: "queue", Image: "rabbitmq@sha256:" + strings.Repeat("b", 64), Role: "broker", MemoryMB: 1024},
+		ContainerDecl{Name: "redis", Image: "redis@sha256:" + strings.Repeat("c", 64), Role: "cache", MemoryMB: 1024})
+	l := &Lab{ID: "lab-1", Network: "rl-lab-1", Manifest: m, Instances: map[string]*Instance{}}
+	for _, name := range []string{DBHost, "queue", "redis"} {
+		c, ok := l.Decl(name)
+		if !ok {
+			t.Fatalf("no %s", name)
+		}
+		s := containerSpec(l, c, 0, []string{name}, []string{"/data"})
+		if !s.ReadOnly {
+			t.Errorf("%s (%s) has a writable rootfs", name, c.Role)
+		}
+		for _, p := range []string{"/tmp", "/var/tmp", "/run", "/data"} {
+			if s.Tmpfs[p] <= 0 {
+				t.Errorf("%s: %s is not a size-capped tmpfs: %v", name, p, s.Tmpfs)
+			}
+		}
+		total := 0
+		for _, mb := range s.Tmpfs {
+			total += mb
+		}
+		if c.Role == "database" && s.Tmpfs["/var/run/postgresql"] <= 0 {
+			t.Errorf("database socket dir is not writable: %v", s.Tmpfs)
+		}
+		if host := createBody(s)["HostConfig"].(map[string]any); host["ReadonlyRootfs"] != true {
+			t.Errorf("%s: create body has a writable rootfs", name)
+		}
+	}
+}
+
+// RL-FR-11: paths a service declares writable get a size-capped tmpfs; everything else stays
+// read-only.
+func TestDeclaredWritablePathsBecomeTmpfs(t *testing.T) {
+	m := warehouseManifest(t)
+	l := &Lab{ID: "lab-1", Network: "rl-lab-1", Manifest: m, Instances: map[string]*Instance{}}
+	api, _ := l.Decl("api-new")
+	api.Tmpfs = append(api.Tmpfs, "/app/cache")
+	s := containerSpec(l, api, 0, []string{"api"}, nil)
+	if !s.ReadOnly || s.Tmpfs["/app/cache"] <= 0 {
+		t.Fatalf("declared writable path: %+v", s)
+	}
+}

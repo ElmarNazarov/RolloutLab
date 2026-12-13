@@ -90,11 +90,16 @@ func KubeObjects(m Manifest, replicas map[string]int) ([]obj, error) {
 			podSC := obj{"runAsNonRoot": true, "seccompProfile": obj{"type": "RuntimeDefault"}}
 			var volumes, mounts []obj
 			infra := c.Role == "database" || c.Role == "broker" || c.Role == "cache"
+			// Read-only rootfs for every pod, infrastructure included; writable paths are
+			// size-capped emptyDirs (RL-FR-11, RL-NFR-12).
+			sc["readOnlyRootFilesystem"] = true
+			tmpPaths := append([]string{}, c.Tmpfs...)
 			if infra {
 				sc["runAsUser"], sc["runAsGroup"] = infraUID, infraUID
 				podSC["fsGroup"] = infraUID
-			} else {
-				sc["readOnlyRootFilesystem"] = true
+				tmpPaths = append(tmpPaths, kubeInfraWritable[c.Role]...)
+				tmpPaths = append(tmpPaths, infraRuntimeDirs[c.Role]...)
+				tmpPaths = append(tmpPaths, "/run")
 			}
 			if c.Role == "database" {
 				// Size-capped data directory; PGDATA is a subdirectory so initdb can own it.
@@ -102,7 +107,12 @@ func KubeObjects(m Manifest, replicas map[string]int) ([]obj, error) {
 				mounts = append(mounts, obj{"name": "data", "mountPath": kubePGMount})
 				env = append(env, obj{"name": "PGDATA", "value": kubePGMount + "/pgdata"})
 			}
-			for j, t := range c.Tmpfs {
+			seenPath := map[string]bool{}
+			for j, t := range tmpPaths {
+				if seenPath[t] {
+					continue
+				}
+				seenPath[t] = true
 				n := fmt.Sprintf("tmp%d", j)
 				volumes = append(volumes, obj{"name": n, "emptyDir": obj{"medium": "Memory", "sizeLimit": fmt.Sprintf("%dMi", DefaultTmpfsMB)}})
 				mounts = append(mounts, obj{"name": n, "mountPath": t})
@@ -197,4 +207,11 @@ func KubeYAML(objs []obj) ([]byte, error) {
 		b.Write(y)
 	}
 	return []byte(b.String()), nil
+}
+
+// kubeInfraWritable are the data directories of infrastructure images (their image VOLUMEs, which
+// a pod spec cannot discover); the database data dir has its own sized mount.
+var kubeInfraWritable = map[string][]string{
+	"broker": {"/var/lib/rabbitmq"},
+	"cache":  {"/data"},
 }

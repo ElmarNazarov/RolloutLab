@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"path"
 	"regexp"
 	"sort"
 	"strconv"
@@ -31,6 +32,54 @@ type TopoService struct {
 	DependsOn      []string          `json:"dependsOn,omitempty"`
 	Source         string            `json:"source"`
 	Flags          map[string]string `json:"flags,omitempty"`
+	// Writable lists the paths the workload declares it writes (compose tmpfs and named-volume
+	// targets, Kubernetes emptyDir mounts, the rolloutlab.io/writable-paths label). The lab gives
+	// each a size-capped tmpfs over a read-only rootfs (RL-FR-11, RL-NFR-12).
+	Writable []string `json:"writablePaths,omitempty"`
+}
+
+// MaxWritablePaths caps the declared writable paths of one workload (the lab adds /tmp; the lab
+// manifest allows eight tmpfs mounts per container).
+const MaxWritablePaths = 7
+
+var writablePathRE = regexp.MustCompile(`^/[A-Za-z0-9/_.-]{1,128}$`)
+
+// writablePaths normalises declared writable paths and reports the unsafe ones: they must be
+// clean absolute paths, not the root and not under /proc, /sys or /dev.
+func writablePaths(in []string, bad func(string, ...any)) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, p := range in {
+		p = strings.TrimSpace(p)
+		if p == "" || seen[p] {
+			continue
+		}
+		seen[p] = true
+		clean := path.Clean(p)
+		switch {
+		case !writablePathRE.MatchString(p) || clean != p || clean == "/":
+			bad("writable path %q must be a clean absolute path", p)
+			continue
+		case clean == "/proc" || clean == "/sys" || clean == "/dev" || strings.HasPrefix(clean, "/proc/") || strings.HasPrefix(clean, "/sys/") || strings.HasPrefix(clean, "/dev/"):
+			bad("writable path %q is a kernel filesystem", p)
+			continue
+		}
+		out = append(out, clean)
+	}
+	sort.Strings(out)
+	if len(out) > MaxWritablePaths {
+		bad("%d writable paths declared (at most %d)", len(out), MaxWritablePaths)
+		out = out[:MaxWritablePaths]
+	}
+	return out
+}
+
+// labelPaths splits the rolloutlab.io/writable-paths label (comma separated).
+func labelPaths(v string) []string {
+	if v == "" {
+		return nil
+	}
+	return strings.Split(v, ",")
 }
 
 // healthPath allows an absolute path with an optional query; no userinfo, scheme, authority,
@@ -167,6 +216,17 @@ func ParseCompose(b []byte, source string) ([]TopoService, error) {
 				}
 			}
 		}
+		declared := labelPaths(asStringMap(s["labels"])["rolloutlab.io/writable-paths"])
+		for _, t := range asStrings(s["tmpfs"]) {
+			if i := strings.IndexByte(t, ':'); i >= 0 {
+				t = t[:i] // "/path:size=64m"
+			}
+			declared = append(declared, t)
+		}
+		if v, ok := s["volumes"]; ok {
+			declared = append(declared, namedVolumeTargets(v)...)
+		}
+		writable := writablePaths(declared, bad)
 		if _, ok := s["build"]; ok && s["image"] == nil {
 			bad("build without image: the lab only runs pinned images")
 		}
@@ -177,6 +237,7 @@ func ParseCompose(b []byte, source string) ([]TopoService, error) {
 			Role: roleOf(image, labels["rolloutlab.io/role"]), Kind: labels["rolloutlab.io/kind"],
 			Health: labels["rolloutlab.io/health"], Owner: labels["rolloutlab.io/owner"],
 			Env: asStringMap(s["environment"]), DependsOn: asStrings(s["depends_on"]), Source: source,
+			Writable: writable,
 		}
 		if ts.Kind == "" {
 			ts.Kind = "http"
@@ -237,6 +298,32 @@ func volumeSources(v any) []string {
 	return out
 }
 
+// namedVolumeTargets returns the container paths of writable named-volume and tmpfs mounts (host
+// binds are rejected elsewhere); in the lab each becomes a size-capped tmpfs.
+func namedVolumeTargets(v any) []string {
+	var out []string
+	l, _ := v.([]any)
+	for _, x := range l {
+		switch t := x.(type) {
+		case string:
+			parts := strings.Split(t, ":")
+			if len(parts) < 2 || strings.HasPrefix(parts[0], "/") || strings.HasPrefix(parts[0], ".") || strings.HasPrefix(parts[0], "~") {
+				continue
+			}
+			if len(parts) > 2 && strings.Contains(parts[2], "ro") {
+				continue
+			}
+			out = append(out, parts[1])
+		case map[string]any:
+			typ := fmt.Sprint(t["type"])
+			if (typ == "volume" || typ == "tmpfs") && fmt.Sprint(t["read_only"]) != "true" && t["target"] != nil {
+				out = append(out, fmt.Sprint(t["target"]))
+			}
+		}
+	}
+	return out
+}
+
 // ParseKubernetes parses multi-document manifests: Deployments, StatefulSets, Jobs, Services and
 // ConfigMaps (flags). Host-escaping pod settings are rejected.
 func ParseKubernetes(b []byte, source string) ([]TopoService, error) {
@@ -284,11 +371,15 @@ func ParseKubernetes(b []byte, source string) ([]TopoService, error) {
 				bad("%s", k)
 			}
 		}
+		emptyDirs := map[string]bool{}
 		if vols, ok := pod["volumes"].([]any); ok {
 			for _, v := range vols {
 				if m, ok := v.(map[string]any); ok {
 					if _, ok := m["hostPath"]; ok {
 						bad("hostPath volume")
+					}
+					if _, ok := m["emptyDir"]; ok {
+						emptyDirs[fmt.Sprint(m["name"])] = true
 					}
 				}
 			}
@@ -312,6 +403,15 @@ func ParseKubernetes(b []byte, source string) ([]TopoService, error) {
 		if cs, ok := pod["containers"].([]any); ok && len(cs) > 0 {
 			c, _ := cs[0].(map[string]any)
 			ts.Image = fmt.Sprint(c["image"])
+			declared := labelPaths(labels["rolloutlab.io/writable-paths"])
+			if vms, ok := c["volumeMounts"].([]any); ok {
+				for _, vm := range vms {
+					if m, ok := vm.(map[string]any); ok && emptyDirs[fmt.Sprint(m["name"])] && fmt.Sprint(m["readOnly"]) != "true" {
+						declared = append(declared, fmt.Sprint(m["mountPath"]))
+					}
+				}
+			}
+			ts.Writable = writablePaths(declared, bad)
 			if sc, ok := c["securityContext"].(map[string]any); ok {
 				if fmt.Sprint(sc["privileged"]) == "true" {
 					bad("privileged container")

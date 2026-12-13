@@ -173,3 +173,47 @@ func TestDockerLabUpReplacesStale(t *testing.T) {
 		t.Fatalf("stale containers kept: %d", len(cs))
 	}
 }
+
+// RL-FR-11, RL-NFR-12: infrastructure runs with a read-only rootfs (a superuser COPY TO outside
+// the tmpfs fails), and an image that ships content under a VOLUME path is reported as an UNKNOWN
+// lab note, because the lab mounts an empty size-capped tmpfs over it.
+func TestDockerInfraReadOnlyAndShippedVolumeContent(t *testing.T) {
+	if os.Getenv("ROLLOUTLAB_TEST_DOCKER") != "1" {
+		t.Skip("set ROLLOUTLAB_TEST_DOCKER=1 with a docker socket to run")
+	}
+	rt, err := NewDockerRuntime()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	l := dockerLab(t, ctx, rt, "lab-ro-infra")
+	var db *Instance
+	for _, in := range l.Instances {
+		if in.Role == "database" {
+			db = in
+		}
+	}
+	r, err := rt.Exec(ctx, l, db, []string{"psql", "-U", DBUser, "-d", DBName, "-c", "COPY (SELECT 1) TO '/var/lib/rl-escape.txt'"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.ExitCode == 0 || !strings.Contains(string(r.Stderr)+string(r.Stdout), "Read-only file system") {
+		t.Fatalf("COPY TO outside the tmpfs must fail on the read-only rootfs: %d %s %s", r.ExitCode, r.Stdout, r.Stderr)
+	}
+	if got := NotesOf(l); len(got) != 0 {
+		t.Fatalf("postgres ships no content under its VOLUME: %v", got)
+	}
+	// An image VOLUME that contains files (alpine's /etc has content; probe it as a VOLUME path).
+	img, err := rt.C.ImageInspect(ctx, "postgres:17.6-bookworm")
+	if err != nil {
+		t.Skip(err)
+	}
+	shipped, err := rt.shippedVolumeContent(ctx, img.ID, []string{"/etc", "/var/lib/postgresql/data"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(shipped) != 1 || shipped[0] != "/etc" {
+		t.Fatalf("shipped volume content: %v", shipped)
+	}
+}

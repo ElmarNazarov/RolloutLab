@@ -3,6 +3,7 @@ package lab
 import (
 	"context"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -158,5 +159,68 @@ func TestDockerLabLifecycle(t *testing.T) {
 	}
 	if cs, _ := rt.C.ContainerList(ctx, LabelLab+"="+l.ID); len(cs) != 0 {
 		t.Fatal("containers left after reap")
+	}
+}
+
+// RL-FR-11: the writable paths a topology declares reach the lab manifest of every instance of
+// that service (old and new) and of out-of-scope services.
+func TestBuildManifestCarriesWritablePaths(t *testing.T) {
+	reg, err := releases.LoadDir("../../examples/warehouse")
+	if err != nil {
+		t.Fatal(err)
+	}
+	inv, err := inventory.Build(reg, reg.Releases["release.yaml"], inventory.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	inv.Services[0].Writable = []string{"/app/cache"}
+	imgs := map[string]string{}
+	for _, im := range reg.Project.Images {
+		imgs[im.Image] = fakeDigest
+	}
+	m, _, err := Build("lab-test-1", "demo-order", inv, imgs, 600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for _, c := range m.Containers {
+		if c.Service == inv.Services[0].Name {
+			if !slices.Contains(c.Tmpfs, "/app/cache") || !slices.Contains(c.Tmpfs, "/tmp") {
+				t.Fatalf("%s tmpfs: %v", c.Name, c.Tmpfs)
+			}
+			n++
+		}
+	}
+	if n == 0 {
+		t.Fatal("no container of the service")
+	}
+}
+
+// RL-NFR-12: the credential scrubber also looks inside values: JVM-style option strings
+// (-Dpassword=...), JSON documents whose keys name a credential, and opaque high-entropy tokens
+// under harmless keys are dropped; ordinary configuration (ids, hex digests, UUIDs) survives.
+func TestRewriteEnvDropsEmbeddedCredentials(t *testing.T) {
+	in := map[string]string{
+		"JAVA_OPTS":      "-Xmx512m -Dpassword=hunter2 -Dfile.encoding=UTF-8",
+		"JAVA_TOOL_OPTS": "-Ddb.pwd=hunter2",
+		"APP_CONFIG":     `{"db":{"host":"db","password":"hunter2"},"mode":"x"}`,
+		"SETTINGS":       `{"upstream":{"apiKey":"abc"}}`,
+		"OPAQUE":         "Zm9vYmFyQmF6UXV4MTIzNDU2Nzg5MEFiQ2RFZkdo",
+		"GIT_SHA":        "3f786850e387550fdab836ed7e6dc881de23001b",
+		"REQUEST_ID":     "4b7e2a1e-8c4f-4f61-9a55-1f2d3c4b5a69",
+		"FEATURE_JSON":   `{"newReader":true,"limit":5}`,
+		"LOG_LEVEL":      "info",
+		"JAVA_SAFE_OPTS": "-Xmx256m -Dfile.encoding=UTF-8",
+	}
+	env, dropped := rewriteEnv(in, map[string]string{})
+	for _, k := range []string{"JAVA_OPTS", "JAVA_TOOL_OPTS", "APP_CONFIG", "SETTINGS", "OPAQUE"} {
+		if _, ok := env[k]; ok || !slices.Contains(dropped, k) {
+			t.Errorf("%s survived the scrubber: %q", k, env[k])
+		}
+	}
+	for _, k := range []string{"GIT_SHA", "REQUEST_ID", "FEATURE_JSON", "LOG_LEVEL", "JAVA_SAFE_OPTS"} {
+		if env[k] != in[k] {
+			t.Errorf("%s was changed or dropped: %q", k, env[k])
+		}
 	}
 }

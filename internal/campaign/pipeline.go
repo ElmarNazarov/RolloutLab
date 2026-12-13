@@ -41,6 +41,8 @@ type run struct {
 	started  time.Time
 	excluded []rehearsal.Excluded
 	notes    []string
+	// labNotes collects the UNKNOWN notes labs report while running (lab.Lab.Notes).
+	labNotes labNotes
 	fence    fence
 	cxStored bool
 	// labRuntime names the lab runtime implementation that executed rehearsals ("" when none ran).
@@ -233,6 +235,7 @@ func (r *run) pipeline(ctx context.Context) error {
 			r.labRuntime = rt.Name()
 			// maxParallelLabs caps the open labs of the whole project, across campaigns (RL-NFR-01).
 			rt = e.projectLabs(rt, r.c, r.pol.ProjectParallelLabs())
+			rt = &notedLabs{Runtime: rt, notes: &r.labNotes}
 		}
 	} else if labOK {
 		labOK = false
@@ -739,7 +742,7 @@ func (r *run) unmodeled() []compiler.CoverageGap {
 	for _, g := range r.gaps {
 		out = append(out, compiler.CoverageGap{Kind: "unmodeledInventory", Subject: g.Subject, Detail: lab.UnknownNotePrefix + g.Reason})
 	}
-	for _, n := range lab.Unmodeled(r.notes) {
+	for _, n := range lab.Unmodeled(append(append([]string(nil), r.notes...), r.labNotes.list()...)) {
 		out = append(out, compiler.CoverageGap{Kind: "unmodeledLabComponent", Subject: labSubject(n), Detail: n})
 	}
 	return out
