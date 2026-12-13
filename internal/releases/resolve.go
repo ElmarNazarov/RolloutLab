@@ -268,6 +268,9 @@ func Resolve(spec ReleaseSpec, reg *Registry) (*Resolved, []MissingInput, error)
 			return nil, nil, err
 		}
 		in.Policy = pf.Digest
+		// The registry policy is approvable (RL-FR-26): without an approval of this digest it
+		// applies only with the builtin floors.
+		apv = append(apv, Approvable{Resource: "policy:" + p.ID, Class: "policy", Digest: pf.Digest})
 	} else if in.Policy == "" {
 		miss("policy", spec.PolicyRef, "add the policy file to rolloutlab.yaml policies")
 	}

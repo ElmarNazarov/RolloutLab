@@ -497,11 +497,23 @@ func modeOf(o Options) string {
 	return "full"
 }
 
-func (e *Engine) policyFor(reg *releases.Registry, id string) policy.Policy {
-	if p, ok := reg.Policies[id]; ok {
+// PolicyResource is the approval resource of a registry policy; the approval is bound to the
+// policy file digest the release resolved (RL-FR-26).
+func PolicyResource(id string) string { return "policy:" + id }
+
+// policyFor returns the policy a release is decided with. A registry policy is author input that
+// a PR can edit, so it applies as written only after a human approved its digest; until then it
+// applies with the builtin policy as its floor (it can tighten the rules, never relax them).
+// digest is the policy digest bound in the release (Resolved.Inputs.Policy).
+func (e *Engine) policyFor(ctx context.Context, project string, reg *releases.Registry, id, digest string) policy.Policy {
+	p, ok := reg.Policies[id]
+	if !ok {
+		return policy.Builtin()
+	}
+	if digest != "" && e.approved(ctx, project, releases.Approvable{Resource: PolicyResource(id), Digest: digest}) {
 		return p
 	}
-	return policy.Builtin()
+	return p.Floor(policy.Builtin())
 }
 
 // CampaignPolicy returns the policy a campaign is decided with: the policy its release snapshot names
@@ -518,7 +530,7 @@ func (e *Engine) CampaignPolicy(ctx context.Context, c *Campaign) (policy.Policy
 	if err != nil {
 		return policy.Policy{}, err
 	}
-	return e.policyFor(reg, rel.Resolved.Spec.PolicyRef), nil
+	return e.policyFor(ctx, c.Project, reg, rel.Resolved.Spec.PolicyRef, rel.Resolved.Inputs.Policy), nil
 }
 
 // CampaignGateInput builds the gate input for a stored campaign result with the campaign's stored policy
@@ -575,7 +587,7 @@ func (e *Engine) revalidate(ctx context.Context, project, id string) (*Campaign,
 		return e.fail(ctx, c, err)
 	}
 	spec := rel.Resolved.Spec
-	pol := e.policyFor(reg, spec.PolicyRef)
+	pol := e.policyFor(ctx, project, reg, spec.PolicyRef, rel.Resolved.Inputs.Policy)
 	if !pol.RuntimeAllowed(spec.Runtime) {
 		return e.finish(ctx, c, domain.StatePolicyDenied, domain.VerdictUnsupported, &ErrorInfo{Code: domain.CodePolicyDenied, Message: "runtime " + spec.Runtime + " is not allowed by policy " + pol.ID})
 	}

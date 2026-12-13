@@ -53,10 +53,15 @@ The bundle gate binds `releaseSpecDigest` and the project only; it does **not** 
   accepts the forward-only risk. Forward-only never waives `UNKNOWN` or `UNSAFE`.
 * A strict policy may not set `gate.unknownIsFailure: false` (`POLICY_DENIED`); `UNKNOWN` always
   blocks the strict gate.
-* The policy file comes from the registry snapshot, which a pull request can edit, and policy is
-  not an approvable input class. A PR can therefore relax `requireRollbackTested` or
-  `requiredApprovals`; review policy changes in code review (forward-only alone still needs the
-  digest-bound approval).
+* The policy file comes from the registry snapshot, which a pull request can edit, so the policy
+  is an approvable resource (`policy:<id>`, bound to the policy file digest; listed by
+  `release validate`). Until a human approves that digest the policy applies with the builtin
+  policy as its floor: it can tighten the rules but never relax strict mode, `unknownIsFailure`,
+  `requireRollbackTested`, `requireRestoreTested`, `allowForwardOnly` or the builtin required
+  approval classes, and limits keep the smaller value. After approval it applies as written.
+  Add `policy` to `requiredApprovals` to make campaigns wait for the policy approval. The
+  `rolloutlab gate` CLI keeps the builtin rollback-tested floor in any case; forward-only still
+  needs its own digest-bound approval.
 
 ### Verdict and recovery semantics
 

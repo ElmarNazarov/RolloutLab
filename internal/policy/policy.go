@@ -99,6 +99,37 @@ func Builtin() Policy {
 	return p
 }
 
+// Floor returns p, but never weaker than base on the rules that decide a gate: strict mode,
+// UNKNOWN as failure, the recovery requirements, the forward-only permission and the required
+// approval classes. Limits keep the stricter (smaller) value. An unapproved registry policy is
+// applied with the builtin policy as its floor, so a PR can tighten the policy but relaxing it
+// needs a digest-bound human approval of the policy (RL-FR-26).
+func (p Policy) Floor(base Policy) Policy {
+	out := p
+	if base.Gate.Mode == "strict" {
+		out.Gate.Mode = "strict"
+	}
+	if base.Gate.UnknownIsFailure != nil && *base.Gate.UnknownIsFailure {
+		t := true
+		out.Gate.UnknownIsFailure = &t
+	}
+	out.Recovery.RequireRollbackTested = p.Recovery.RequireRollbackTested || base.Recovery.RequireRollbackTested
+	out.Recovery.RequireRestoreTested = p.Recovery.RequireRestoreTested || base.Recovery.RequireRestoreTested
+	out.Recovery.AllowForwardOnly = p.Recovery.AllowForwardOnly && base.Recovery.AllowForwardOnly
+	out.RequiredApprovals = slices.Clone(p.RequiredApprovals)
+	for _, c := range base.RequiredApprovals {
+		if !slices.Contains(out.RequiredApprovals, c) {
+			out.RequiredApprovals = append(out.RequiredApprovals, c)
+		}
+	}
+	out.Network.Egress = "deny"
+	out.Limits.MaxWallSeconds = minPos(p.Limits.MaxWallSeconds, base.Limits.MaxWallSeconds)
+	out.Limits.MaxParallelLabs = minPos(p.Limits.MaxParallelLabs, base.Limits.MaxParallelLabs)
+	out.Limits.MaxCandidateRuns = minPos(p.Limits.MaxCandidateRuns, base.Limits.MaxCandidateRuns)
+	out.Limits.MaxConcurrentCampaigns = minPos(p.Limits.MaxConcurrentCampaigns, base.Limits.MaxConcurrentCampaigns)
+	return out
+}
+
 // Validate enforces semantic rules beyond the JSON schema.
 func (p Policy) Validate() error {
 	if p.Network.Egress != "deny" {

@@ -3,6 +3,7 @@ package campaign
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -10,6 +11,8 @@ import (
 
 	"github.com/rolloutlab/rolloutlab/internal/domain"
 	"github.com/rolloutlab/rolloutlab/internal/lab"
+	"github.com/rolloutlab/rolloutlab/internal/policy"
+	"github.com/rolloutlab/rolloutlab/internal/releases"
 )
 
 // countingRuntime records how many labs are open at once.
@@ -114,5 +117,38 @@ func TestLabNotesBecomeCoverageGaps(t *testing.T) {
 	gaps := r.unmodeled()
 	if len(gaps) != 1 || gaps[0].Kind != "unmodeledLabComponent" || gaps[0].Detail == "" {
 		t.Fatalf("gaps: %+v", gaps)
+	}
+}
+
+// RL-FR-26: the registry policy is an approvable resource. Until a human approves its digest it
+// applies only with the builtin floors (it can tighten, never relax); after approval it applies as
+// written. Approving another digest does not count.
+func TestRegistryPolicyApprovalGatesRelaxation(t *testing.T) {
+	e := bareEngine(t)
+	ctx := context.Background()
+	reg := &releases.Registry{Policies: map[string]policy.Policy{}}
+	lax := policy.Builtin()
+	lax.Recovery.RequireRollbackTested = false
+	lax.Recovery.AllowForwardOnly = true
+	reg.Policies[lax.ID] = lax
+	digest := "sha256:" + strings.Repeat("a", 64)
+	p := e.policyFor(ctx, testProject, reg, lax.ID, digest)
+	if !p.Recovery.RequireRollbackTested || p.Recovery.AllowForwardOnly {
+		t.Fatalf("unapproved policy relaxed recovery: %+v", p.Recovery)
+	}
+	if err := e.Approve(ctx, testProject, PolicyResource(lax.ID), "sha256:"+strings.Repeat("b", 64), "rev", ""); err != nil {
+		t.Fatal(err)
+	}
+	if p := e.policyFor(ctx, testProject, reg, lax.ID, digest); !p.Recovery.RequireRollbackTested {
+		t.Fatal("an approval of another digest relaxed the policy")
+	}
+	if err := e.Approve(ctx, testProject, PolicyResource(lax.ID), digest, "rev", ""); err != nil {
+		t.Fatal(err)
+	}
+	if p := e.policyFor(ctx, testProject, reg, lax.ID, digest); p.Recovery.RequireRollbackTested || !p.Recovery.AllowForwardOnly {
+		t.Fatalf("approved policy not applied as written: %+v", p.Recovery)
+	}
+	if p := e.policyFor(ctx, testProject, reg, "missing", ""); p.ID != policy.Builtin().ID {
+		t.Fatalf("unknown policy id falls back to builtin: %s", p.ID)
 	}
 }

@@ -527,7 +527,7 @@ func TestGateLocalForwardOnlyNeedsRecordedApproval(t *testing.T) {
 		defer p.Close()
 		fn(auth.WithPrincipal(context.Background(), boot.LocalPrincipal()), p)
 	}
-	var specDigest string
+	var specDigest, policyDigest string
 	withPlane(func(ctx context.Context, p *boot.Plane) {
 		if err := p.EnsureLocalProject(ctx, proj, dir); err != nil {
 			t.Fatal(err)
@@ -536,7 +536,7 @@ func TestGateLocalForwardOnlyNeedsRecordedApproval(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		specDigest = rel.Resolved.SpecDigest
+		specDigest, policyDigest = rel.Resolved.SpecDigest, rel.Resolved.Inputs.Policy
 		sel := "c1"
 		res := campaign.Result{ResultVersion: campaign.ResultVersion, CampaignID: cid, Project: proj, Release: rel.ID,
 			State: domain.StateCompleted, Verdict: domain.VerdictTestedPass, SelectedCandidate: &sel,
@@ -568,8 +568,18 @@ func TestGateLocalForwardOnlyNeedsRecordedApproval(t *testing.T) {
 			t.Fatal(err)
 		}
 	})
+	// RL-FR-26: the relaxed registry policy itself is not approved yet, so allowForwardOnly does
+	// not apply (builtin floor) and the forward-only approval alone does not pass.
+	if code, out := run(t, data, "gate", cid); code != ExitInconclusive || !strings.Contains(out, "RECOVERY_NOT_TESTED") {
+		t.Fatalf("forward-only under an unapproved relaxed policy: %d %s", code, out)
+	}
+	withPlane(func(ctx context.Context, p *boot.Plane) {
+		if err := p.Engine.Approve(ctx, proj, campaign.PolicyResource("test-only-v1"), policyDigest, "owner", "relaxed policy reviewed"); err != nil {
+			t.Fatal(err)
+		}
+	})
 	if code, out := run(t, data, "gate", cid); code != 0 || !strings.Contains(out, "PASS") {
-		t.Fatalf("forward-only with a recorded approval under allowForwardOnly: %d %s", code, out)
+		t.Fatalf("forward-only with a recorded approval under an approved allowForwardOnly policy: %d %s", code, out)
 	}
 }
 

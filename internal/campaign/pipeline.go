@@ -181,7 +181,7 @@ func (r *run) pipeline(ctx context.Context) error {
 		return err
 	}
 	r.spec = r.rel.Resolved.Spec
-	r.pol = e.policyFor(r.reg, r.spec.PolicyRef)
+	r.pol = e.policyFor(ctx, r.c.Project, r.reg, r.spec.PolicyRef, r.rel.Resolved.Inputs.Policy)
 	if r.c.Mode != "model" && !slices.Contains(LabRuntimes, r.spec.Runtime) {
 		// Re-checked here for campaigns queued or requeued before revalidate enforced it: evidence must never
 		// claim a runtime profile the lab does not implement (RL-FR-16).
