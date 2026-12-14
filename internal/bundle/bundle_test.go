@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -362,5 +363,35 @@ func TestManifestTimestampsValidatedBySchema(t *testing.T) {
 		if err := releases.ValidateJSON(schemas.Bundle, &bad); err == nil {
 			t.Errorf("schema accepted createdAt=%q expiresAt=%q", bad.CreatedAt, bad.ExpiresAt)
 		}
+	}
+}
+
+// RL-FR-27: on Windows the signing key's DACL is checked like the POSIX mode: only the owner,
+// SYSTEM and Administrators may read it or change its permissions; a missing DACL is refused.
+func TestKeyACLProblem(t *testing.T) {
+	const owner = "S-1-5-21-1-2-3-1001"
+	ok := []aclEntry{
+		{SID: owner, Allow: true, Mask: genericAll},
+		{SID: "S-1-5-18", Allow: true, Mask: genericAll},
+		{SID: "S-1-5-32-544", Allow: true, Mask: genericAll},
+		{SID: "S-1-1-0", Allow: false, Mask: genericAll},                         // deny Everyone
+		{SID: "S-1-5-32-545", Allow: true, Mask: genericRead, InheritOnly: true}, // children only
+		{SID: "S-1-5-11", Allow: true, Mask: readControl},                        // may read the ACL, not the key
+	}
+	if p := keyACLProblem(owner, true, ok); p != "" {
+		t.Fatalf("private key refused: %s", p)
+	}
+	for name, e := range map[string]aclEntry{
+		"users read":       {SID: "S-1-5-32-545", Allow: true, Mask: fileReadData},
+		"everyone generic": {SID: "S-1-1-0", Allow: true, Mask: genericRead},
+		"auth users all":   {SID: "S-1-5-11", Allow: true, Mask: genericAll},
+		"other write dac":  {SID: "S-1-5-21-1-2-3-1002", Allow: true, Mask: writeDAC},
+	} {
+		if p := keyACLProblem(owner, true, append(slices.Clone(ok), e)); p == "" {
+			t.Errorf("%s: exposed key accepted", name)
+		}
+	}
+	if p := keyACLProblem(owner, false, nil); p == "" {
+		t.Error("a key without a DACL was accepted")
 	}
 }

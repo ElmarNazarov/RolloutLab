@@ -115,7 +115,8 @@ func ValidateTrustAnchors(keys []string) error {
 // LoadOrCreateSigner reads an ed25519 seed (hex) from path, creating it with 0600 if absent.
 // Creation is atomic (a fully written temp file is hard-linked into place; on filesystems
 // without hard links an exclusive create is used instead), so concurrent first starts converge
-// on one key. On POSIX hosts a key readable by group or other is refused.
+// on one key. On POSIX hosts a key readable by group or other is refused; on Windows a key whose
+// DACL lets anyone but its owner, SYSTEM or Administrators read it is refused.
 func LoadOrCreateSigner(p string) (*Signer, error) {
 	b, err := os.ReadFile(p)
 	if os.IsNotExist(err) {
@@ -137,7 +138,12 @@ func LoadOrCreateSigner(p string) (*Signer, error) {
 	// pod securityContext.fsGroup on the data PVC, Docker Desktop bind mounts showing 0777) make
 	// this check refuse the key. Do not set fsGroup on the data volume and do not bind-mount
 	// ROLLOUTLAB_HOME from such a filesystem.
-	if runtime.GOOS != "windows" {
+	if runtime.GOOS == "windows" {
+		// Windows has no POSIX mode bits: check the DACL instead (RL-FR-27).
+		if err := checkKeyACL(p); err != nil {
+			return nil, err
+		}
+	} else {
 		fi, err := os.Stat(p)
 		if err != nil {
 			return nil, err
@@ -176,6 +182,10 @@ func createSigningKey(p string) error {
 		tmp.Close()
 		return err
 	}
+	if err := restrictKeyACL(tmpName); err != nil {
+		tmp.Close()
+		return err
+	}
 	if _, err := tmp.WriteString(hex.EncodeToString(priv.Seed())); err != nil {
 		tmp.Close()
 		return err
@@ -206,6 +216,10 @@ func createSigningKeyExclusive(p, seedHex string) error {
 		return waitForCompleteKey(p, len(seedHex))
 	}
 	if err != nil {
+		return err
+	}
+	if err := restrictKeyACL(p); err != nil {
+		f.Close()
 		return err
 	}
 	if _, err := f.WriteString(seedHex); err != nil {
