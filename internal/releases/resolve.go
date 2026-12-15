@@ -225,9 +225,16 @@ func Resolve(spec ReleaseSpec, reg *Registry) (*Resolved, []MissingInput, error)
 		if err != nil {
 			return nil, nil, err
 		}
-		in.Contracts[id] = f.Digest
-		apv = append(apv, Approvable{Resource: "contract:" + id, Class: "contracts", Digest: f.Digest})
-		_ = c
+		d := f.Digest
+		if im, ok := reg.Imported[id]; ok {
+			// The contract's meaning depends on its source document and the importing plugin.
+			d, _ = domain.Digest([]string{d, im.SourceDigest, im.PluginDigest})
+		} else if c.Source != nil {
+			miss("contract", id, "pin a contract-adapter plugin for source format "+c.Source.Format)
+			continue
+		}
+		in.Contracts[id] = d
+		apv = append(apv, Approvable{Resource: "contract:" + id, Class: "contracts", Digest: d})
 	}
 	if w, ok := reg.Workloads[spec.WorkloadRef]; ok {
 		wf, err := reg.ReadFile(reg.WorkloadPath[w.ID])

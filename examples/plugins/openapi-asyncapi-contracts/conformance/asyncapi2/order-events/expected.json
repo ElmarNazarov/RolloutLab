@@ -1,0 +1,1 @@
+{"event": {"channel": "orders.created", "writes": "order-created-v2", "reads": ["order-created-v1", "order-created-v2"], "duplicatesAllowed": true}}

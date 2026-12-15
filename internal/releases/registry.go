@@ -62,6 +62,8 @@ type Registry struct {
 	Releases      map[string]ReleaseSpec   `json:"releases"`
 	// Adapted holds the SQL view of recipes handled by pinned plugins (RL-FR-33), by recipe id.
 	Adapted map[string]AdapterOutput `json:"adapted,omitempty"`
+	// Imported records which plugin imported a contract's api/event from its source (RL-FR-33).
+	Imported map[string]ImportedContract `json:"imported,omitempty"`
 }
 
 // SafeRel validates a repository-relative path (no absolute, no traversal, forward slashes).
@@ -344,7 +346,7 @@ func LoadDir(dir string) (*Registry, error) {
 		Contracts: map[string]Contract{}, ContractPath: map[string]string{}, Workloads: map[string]Workload{},
 		WorkloadPath: map[string]string{}, Invariants: map[string]Invariant{}, InvariantPath: map[string]string{},
 		Policies: map[string]policy.Policy{}, PolicyPath: map[string]string{}, Releases: map[string]ReleaseSpec{},
-		Adapted: map[string]AdapterOutput{},
+		Adapted: map[string]AdapterOutput{}, Imported: map[string]ImportedContract{},
 	}
 	pf, err := r.ReadFile(ProjectFileNm)
 	if err != nil {
@@ -435,6 +437,9 @@ func LoadDir(dir string) (*Registry, error) {
 		r.Contracts[c.ID], r.ContractPath[c.ID] = c, p
 		return nil
 	}); err != nil {
+		return nil, err
+	}
+	if err := r.importContracts(); err != nil {
 		return nil, err
 	}
 	if err := load(r.Project.Workloads, schemas.Workload, func(p string, f File) error {

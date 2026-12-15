@@ -1,0 +1,4 @@
+{"api": {"routes": [
+  {"method": "POST", "path": "/orders", "requiredFields": ["qty", "sku"], "responseFields": ["id", "qty", "sku", "status"], "expectedRejections": [422]},
+  {"method": "GET", "path": "/orders/{id}", "responseFields": ["id", "status"], "expectedRejections": [404]}
+]}}
