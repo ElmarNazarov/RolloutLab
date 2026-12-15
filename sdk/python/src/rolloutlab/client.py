@@ -73,6 +73,18 @@ class Client:
         key = idempotency_key or f"sdk-py-{uuid.uuid4()}"
         return cast(Campaign, self._json("POST", f"/releases/{quote(release_id)}/campaigns", {"mode": mode}, {"Idempotency-Key": key}))
 
+    def start_recovery_trials(
+        self, campaign_id: str, candidate_id: str, checkpoints: list[int] | None = None, idempotency_key: str | None = None
+    ) -> Campaign:
+        """Start on-demand recovery trials for a candidate of a finished campaign (RL-FR-29).
+
+        Checkpoints count completed steps (default: the candidate's default checkpoints). The trial
+        campaign reports recovery verdicts but never gates as pass (outcome RECOVERY_TRIALS_ONLY)."""
+        key = idempotency_key or f"sdk-py-{uuid.uuid4()}"
+        body: dict[str, Any] = {"checkpoints": checkpoints} if checkpoints else {}
+        path = f"/campaigns/{quote(campaign_id, safe='')}/candidates/{quote(candidate_id, safe='')}/recovery-trials"
+        return cast(Campaign, self._json("POST", path, body, {"Idempotency-Key": key}))
+
     def campaign(self, campaign_id: str) -> Campaign:
         return cast(Campaign, self._json("GET", f"/campaigns/{quote(campaign_id)}"))
 
@@ -150,6 +162,7 @@ COVERED = {
     ("post", "/projects/{project}/campaigns/{campaign}/cancel"),
     ("post", "/projects/{project}/campaigns/{campaign}/resume"),
     ("post", "/projects/{project}/campaigns/{campaign}/approvals"),
+    ("post", "/projects/{project}/campaigns/{campaign}/candidates/{candidate}/recovery-trials"),
     ("get", "/projects/{project}/bundles/{bundle}/download"),
     ("post", "/projects/{project}/bundles:inspect"),
     ("post", "/projects/{project}/bundles:replay"),

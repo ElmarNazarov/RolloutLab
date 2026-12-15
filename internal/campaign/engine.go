@@ -454,7 +454,7 @@ func (e *Engine) Start(ctx context.Context, project, releaseID string, opt Optio
 			if err := r.Decode(&c); err != nil {
 				return nil, false, err
 			}
-			if c.Release != releaseID || c.Mode != modeOf(opt) {
+			if c.Release != releaseID || c.Mode != modeOf(opt) || !sameTrial(c.Trial, opt.Trial) {
 				return nil, false, domain.E(domain.CodeConflict, "idempotency key reused with different parameters")
 			}
 			if (c.State == domain.StateDraft || c.State == domain.StateValidating) && e.stale(&c) {
@@ -471,7 +471,7 @@ func (e *Engine) Start(ctx context.Context, project, releaseID string, opt Optio
 	}
 	now := domain.Now()
 	c := &Campaign{ID: domain.NewID("cmp"), Project: project, Release: rel.ID, State: domain.StateDraft, Verdict: domain.VerdictPending,
-		Mode: modeOf(opt), IdempotencyKey: opt.IdempotencyKey, Replay: opt.Replay, CreatedBy: by, Attempt: max(opt.attempt, 1), RetryOf: opt.retryOf,
+		Mode: modeOf(opt), IdempotencyKey: opt.IdempotencyKey, Replay: opt.Replay, Trial: opt.Trial, CreatedBy: by, Attempt: max(opt.attempt, 1), RetryOf: opt.retryOf,
 		PolicyID: rel.Resolved.Spec.PolicyRef, History: []Transition{}, CreatedAt: now, UpdatedAt: now}
 	rec, err := storage.NewRecord(storage.KindCampaign, project, c.ID, c)
 	if err != nil {
@@ -488,6 +488,62 @@ func (e *Engine) Start(ctx context.Context, project, releaseID string, opt Optio
 	_ = e.audit(ctx, project, by, "campaign.start", c.ID)
 	out, err := e.revalidate(ctx, project, c.ID)
 	return out, true, err
+}
+
+func sameTrial(a, b *TrialSpec) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return a.Parent == b.Parent && a.Candidate == b.Candidate && slices.Equal(a.Checkpoints, b.Checkpoints)
+}
+
+// StartRecoveryTrials starts on-demand recovery trials for one candidate of a finished campaign
+// (Master §9 POST /candidates/{id}/recovery-trials, RL-FR-29): a lab campaign on the same release
+// that re-runs that candidate and tests recovery at the given checkpoints (default: the
+// candidate's default checkpoints). Its result reports the recovery verdicts but never selects a
+// candidate and never gates as pass. Checkpoints count completed steps (1..len(actions)).
+func (e *Engine) StartRecoveryTrials(ctx context.Context, project, parentID, candidate string, checkpoints []int, idempotencyKey, by string) (*Campaign, error) {
+	parent, _, err := e.Get(ctx, project, parentID)
+	if err != nil {
+		return nil, err
+	}
+	if !parent.State.Terminal() || parent.ResultDigest == "" {
+		return nil, domain.E(domain.CodeConflict, "campaign %s has no final result yet (state %s)", parentID, parent.State)
+	}
+	if parent.Trial != nil {
+		return nil, domain.E(domain.CodeInvalidInput, "campaign %s is itself a recovery-trials run; start trials from the original campaign", parentID)
+	}
+	res, err := e.Result(ctx, parent)
+	if err != nil {
+		return nil, err
+	}
+	var cand *CandidateResult
+	for i := range res.Candidates {
+		if res.Candidates[i].ID == candidate {
+			cand = &res.Candidates[i]
+		}
+	}
+	if cand == nil || len(cand.Actions) == 0 {
+		return nil, domain.E(domain.CodeNotFound, "candidate %s not found in campaign %s", candidate, parentID)
+	}
+	ks := slices.Clone(checkpoints)
+	slices.Sort(ks)
+	ks = slices.Compact(ks)
+	if len(ks) > MaxTrialCheckpoints {
+		return nil, domain.E(domain.CodeInvalidInput, "at most %d checkpoints per request", MaxTrialCheckpoints)
+	}
+	for _, k := range ks {
+		if k < 1 || k > len(cand.Actions) {
+			return nil, domain.E(domain.CodeInvalidInput, "checkpoint %d is outside 1..%d (completed steps of %s)", k, len(cand.Actions), candidate)
+		}
+	}
+	trial := &TrialSpec{Parent: parentID, Candidate: candidate, Checkpoints: ks, Actions: slices.Clone(cand.Actions)}
+	c, _, err := e.Start(ctx, project, parent.Release, Options{Mode: "full", IdempotencyKey: idempotencyKey, Trial: trial}, by)
+	if err != nil {
+		return nil, err
+	}
+	_ = e.audit(ctx, project, by, "recovery-trials.start", c.ID+" for "+parentID+"/"+candidate)
+	return c, nil
 }
 
 func modeOf(o Options) string {

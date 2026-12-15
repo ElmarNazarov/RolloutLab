@@ -74,6 +74,18 @@ describe("Client", () => {
     expect(new URL(seen[seen.length - 1]!.url).pathname).toBe("/v1/projects/demo/tokens/prn%2F..%2Fx");
   });
 
+  it("starts recovery trials for a candidate with an idempotency key", async () => {
+    const { f, seen } = fake({
+      "POST /v1/projects/demo/campaigns/cmp_1/candidates/cand-01/recovery-trials": () => json({ id: "cmp_2", state: "QUEUED", mode: "full" }, 201),
+    });
+    const c = new Client({ baseUrl: "https://rl.example.com", token: "rlt_dev", project: "demo", fetch: f });
+    const t = await c.startRecoveryTrials("cmp_1", "cand-01", [1, 3]);
+    expect(t.id).toBe("cmp_2");
+    const req = seen[seen.length - 1]!;
+    expect(req.headers.get("Idempotency-Key")).toBeTruthy();
+    expect(JSON.parse(await req.text())).toEqual({ checkpoints: [1, 3] });
+  });
+
   it("targets only operations that exist in the OpenAPI document", () => {
     const spec = parse(readFileSync(new URL("../../../internal/api/openapi.yaml", import.meta.url), "utf8")) as { paths: Record<string, Record<string, unknown>> };
     const ops = new Set(Object.entries(spec.paths).flatMap(([p, item]) => Object.keys(item).map((m) => `${m} ${p}`)));

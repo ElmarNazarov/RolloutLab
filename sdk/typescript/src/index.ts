@@ -91,6 +91,14 @@ export class Client {
     const key = idempotencyKey ?? `sdk-ts-${crypto.randomUUID()}`;
     return this.json<Campaign>("POST", `/releases/${enc(releaseId)}/campaigns`, { mode }, { "Idempotency-Key": key });
   }
+  /** Starts on-demand recovery trials for a candidate of a finished campaign (RL-FR-29). Checkpoints
+   * count completed steps (default: the candidate's default checkpoints). The trial campaign reports
+   * recovery verdicts but never gates as pass (outcome RECOVERY_TRIALS_ONLY). */
+  startRecoveryTrials(campaignId: string, candidateId: string, checkpoints?: number[], idempotencyKey?: string) {
+    const key = idempotencyKey ?? `sdk-ts-${crypto.randomUUID()}`;
+    return this.json<Campaign>("POST", `/campaigns/${enc(campaignId)}/candidates/${enc(candidateId)}/recovery-trials`,
+      checkpoints?.length ? { checkpoints } : {}, { "Idempotency-Key": key });
+  }
   campaign(id: string) {
     return this.json<Campaign>("GET", `/campaigns/${enc(id)}`);
   }
@@ -176,6 +184,7 @@ export const COVERED: ReadonlyArray<readonly [string, string]> = [
   ["post", "/projects/{project}/campaigns/{campaign}/cancel"],
   ["post", "/projects/{project}/campaigns/{campaign}/resume"],
   ["post", "/projects/{project}/campaigns/{campaign}/approvals"],
+  ["post", "/projects/{project}/campaigns/{campaign}/candidates/{candidate}/recovery-trials"],
   ["get", "/projects/{project}/bundles/{bundle}"],
   ["get", "/projects/{project}/bundles/{bundle}/download"],
   ["post", "/projects/{project}/bundles:inspect"],

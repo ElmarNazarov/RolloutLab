@@ -134,7 +134,7 @@ func NewRoot(out io.Writer) *cobra.Command {
 	pf.StringVar(&g.token, "token", "", "API token for remote mode (default $ROLLOUTLAB_TOKEN)")
 	pf.BoolVar(&g.noLab, "no-lab", false, "never use a container runtime (model-only)")
 	root.AddCommand(initCmd(g), doctorCmd(g), releaseCmd(g), planCmd(g), rehearseCmd(g), approveCmd(g), statusCmd(g), matrixCmd(g),
-		recoverCheckCmd(g), cancelCmd(g), exportCmd(g), inspectCmd(g), replayCmd(g), gateCmd(g), serveCmd(g), workerCmd(g), mcpCmd(g), tokenCmd(g), reportCmd(g), pluginCmd(g))
+		recoverCheckCmd(g), recoveryTrialsCmd(g), cancelCmd(g), artifactsCmd(g), exportCmd(g), inspectCmd(g), replayCmd(g), gateCmd(g), serveCmd(g), workerCmd(g), mcpCmd(g), tokenCmd(g), reportCmd(g), pluginCmd(g))
 	return root
 }
 
@@ -773,6 +773,130 @@ func recoverCheckCmd(g *globals) *cobra.Command {
 	return c
 }
 
+// recoveryTrialsCmd starts on-demand recovery trials for a candidate of a finished campaign
+// (RL-FR-29). Locally it runs them to completion and reports each checkpoint like recover-check:
+// exit 3 for an UNSAFE recovery, 4 for UNKNOWN or untested, 0 when every checkpoint was tested.
+// The trial never produces a passing rollout gate.
+func recoveryTrialsCmd(g *globals) *cobra.Command {
+	var checkpoints []int
+	var key string
+	var timeout time.Duration
+	c := &cobra.Command{
+		Use:   "recovery-trials <campaign> <candidate>",
+		Short: "Re-run a candidate of a finished campaign in the lab and test recovery at the given checkpoints",
+		Args:  cobra.ExactArgs(2),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if g.server != "" {
+				var out campaign.Campaign
+				body := map[string]any{"checkpoints": checkpoints}
+				if err := g.remote(cmd.Context()).post("/campaigns/"+url.PathEscape(args[0])+"/candidates/"+url.PathEscape(args[1])+"/recovery-trials", body, &out); err != nil {
+					return err
+				}
+				g.emit(out, func(w io.Writer) {
+					printCampaign(w, &out)
+					fmt.Fprintf(w, "follow it with: rolloutlab status %s, then rolloutlab recover-check %s --candidate %s --checkpoint N\n", out.ID, out.ID, args[1])
+				})
+				return nil
+			}
+			ctx := cmd.Context()
+			p, ctx, err := g.open(ctx)
+			if p == nil {
+				return &ExitError{ExitInfra, err}
+			}
+			defer p.Close()
+			project, _, err := g.campaign(ctx, p, args[0])
+			if err != nil {
+				return err
+			}
+			if key != "" {
+				key = "trial:" + args[0] + ":" + args[1] + ":" + key
+			}
+			c, _, err := p.App.StartRecoveryTrials(ctx, project, args[0], args[1], checkpoints, key)
+			if err != nil {
+				return err
+			}
+			if c.State == domain.StateWaitingApproval || c.State == domain.StateWaitingInput {
+				g.emit(c, func(w io.Writer) { printCampaign(w, c) })
+				return exitf(ExitPolicy, "recovery trials %s are %s", c.ID, c.State)
+			}
+			reapCtx, stopReaper := context.WithCancel(ctx)
+			defer stopReaper()
+			startLocalReaper(reapCtx, p)
+			rctx, cancel := context.WithTimeout(ctx, timeout)
+			defer cancel()
+			id := c.ID
+			stopWatch := watchEvents(rctx, p, project, id, g.json())
+			c, err = p.Engine.RunToCompletion(rctx, project, id)
+			stopWatch()
+			if err != nil {
+				if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+					return cancelLocal(ctx, p, project, id)
+				}
+				return err
+			}
+			res, err := p.Engine.Result(ctx, c)
+			if err != nil {
+				return exitf(ExitInfra, "recovery trials %s ended %s without a result", c.ID, c.State)
+			}
+			return g.emitTrial(res, args[1])
+		},
+	}
+	c.Flags().IntSliceVar(&checkpoints, "checkpoint", nil, "completed steps to test recovery after (repeatable; default: the candidate's default checkpoints)")
+	c.Flags().StringVar(&key, "idempotency-key", "", "same key and inputs return the same trial campaign")
+	c.Flags().DurationVar(&timeout, "timeout", 2*time.Hour, "local wait limit")
+	return c
+}
+
+// emitTrial prints the recovery verdicts of a recovery-trials result and maps them to an exit code.
+func (g *globals) emitTrial(res *campaign.Result, candidate string) error {
+	var cr *campaign.CandidateResult
+	for i := range res.Candidates {
+		if res.Candidates[i].ID == candidate {
+			cr = &res.Candidates[i]
+		}
+	}
+	g.emit(res, func(w io.Writer) {
+		fmt.Fprintf(w, "recovery trials %s of candidate %s (gate %s: never a pass)\n", res.CampaignID, candidate, res.Gate.Outcome)
+		if cr == nil || len(cr.Recovery) == 0 {
+			fmt.Fprintln(w, "  no checkpoint was tested")
+			for _, u := range res.Coverage.Untested {
+				fmt.Fprintf(w, "  untested: %s\n", u)
+			}
+			if cr != nil {
+				for _, n := range cr.Notes {
+					fmt.Fprintf(w, "  note: %s\n", n)
+				}
+			}
+			return
+		}
+		for _, rv := range cr.Recovery {
+			fmt.Fprintf(w, "  after %d steps: %s", rv.AfterSteps, rv.Verdict)
+			if rv.Method != "" {
+				fmt.Fprintf(w, " (via %s)", rv.Method)
+			}
+			fmt.Fprintln(w)
+		}
+	})
+	if cr == nil || len(cr.Recovery) == 0 {
+		return exitf(ExitInconclusive, "no checkpoint was tested")
+	}
+	worst := ExitOK
+	for _, rv := range cr.Recovery {
+		switch rv.Verdict {
+		case domain.RecoveryUnsafe:
+			worst = ExitUnsafe
+		case domain.RecoveryUnknown:
+			if worst == ExitOK {
+				worst = ExitInconclusive
+			}
+		}
+	}
+	if worst != ExitOK {
+		return exitf(worst, "recovery trials found an UNSAFE or UNKNOWN checkpoint")
+	}
+	return nil
+}
+
 func cancelCmd(g *globals) *cobra.Command {
 	return &cobra.Command{
 		Use:   "cancel <campaign>",
@@ -802,6 +926,79 @@ func cancelCmd(g *globals) *cobra.Command {
 			g.emit(c, func(w io.Writer) { printCampaign(w, c) })
 			return nil
 		},
+	}
+}
+
+// artifactsCmd deletes a finished campaign's evidence or places a legal hold on it (RL-FR-34).
+func artifactsCmd(g *globals) *cobra.Command {
+	root := &cobra.Command{Use: "artifacts", Short: "Delete a finished campaign's evidence, or hold it (project owners)"}
+	var reason string
+	run := func(op string, hold bool) func(*cobra.Command, []string) error {
+		return func(cmd *cobra.Command, args []string) error {
+			id := url.PathEscape(args[0])
+			if g.server != "" {
+				var b []byte
+				var err error
+				if op == "delete" {
+					b, err = g.remote(cmd.Context()).raw("POST", "/campaigns/"+id+"/artifacts:delete", map[string]any{"reason": reason})
+				} else {
+					b, err = g.remote(cmd.Context()).raw("PUT", "/campaigns/"+id+"/legal-hold", map[string]any{"hold": hold, "reason": reason})
+				}
+				if err != nil {
+					return err
+				}
+				var c campaign.Campaign
+				if err := json.Unmarshal(b, &c); err != nil {
+					return err
+				}
+				g.emit(c, func(w io.Writer) { printArtifacts(w, &c) })
+				return nil
+			}
+			p, ctx, err := g.open(cmd.Context())
+			if p == nil {
+				return &ExitError{ExitInfra, err}
+			}
+			defer p.Close()
+			project, c, err := g.campaign(ctx, p, args[0])
+			if err != nil {
+				return err
+			}
+			if op == "delete" {
+				c, err = p.App.DeleteArtifacts(ctx, project, c.ID, reason)
+			} else {
+				c, err = p.App.SetLegalHold(ctx, project, c.ID, hold, reason)
+			}
+			if err != nil {
+				return err
+			}
+			g.emit(c, func(w io.Writer) { printArtifacts(w, c) })
+			return nil
+		}
+	}
+	mk := func(use, short, op string, hold bool) *cobra.Command {
+		c := &cobra.Command{Use: use + " <campaign>", Short: short, Args: cobra.ExactArgs(1), RunE: run(op, hold)}
+		c.Flags().StringVar(&reason, "reason", "", "why (required, audited)")
+		return c
+	}
+	root.AddCommand(
+		mk("delete", "Delete the result, lab traces, bundles, evidence records and event data; metadata and audit stay", "delete", false),
+		mk("hold", "Place a legal hold: blocks deletion and the retention sweep", "hold", true),
+		mk("release", "Release a legal hold", "hold", false))
+	return root
+}
+
+func printArtifacts(w io.Writer, c *campaign.Campaign) {
+	printCampaign(w, c)
+	switch {
+	case c.ArtifactsDeleted != nil:
+		fmt.Fprintf(w, "artifacts deleted %s by %s: %s\n", c.ArtifactsDeleted.At.Format(time.RFC3339), c.ArtifactsDeleted.By, c.ArtifactsDeleted.Reason)
+		if n := len(c.ArtifactsDeleted.Pending); n > 0 {
+			fmt.Fprintf(w, "  %d blobs still pending removal (retried by the retention sweep)\n", n)
+		}
+	case c.LegalHold != nil:
+		fmt.Fprintf(w, "legal hold since %s by %s: %s\n", c.LegalHold.At.Format(time.RFC3339), c.LegalHold.By, c.LegalHold.Reason)
+	default:
+		fmt.Fprintln(w, "no legal hold")
 	}
 }
 

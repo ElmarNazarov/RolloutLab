@@ -323,6 +323,14 @@ func (s *PGStore) Commit(ctx context.Context, b Batch) (Record, error) {
 	return out, nil
 }
 
+func (s *PGStore) RedactEvents(ctx context.Context, project, campaign string) (int, error) {
+	tag, err := s.pool.Exec(ctx, "UPDATE campaign_events SET data=$3::jsonb WHERE project_id=$1 AND campaign_id=$2 AND data<>$3::jsonb", project, campaign, string(RedactedEvent))
+	if err != nil {
+		return 0, err
+	}
+	return int(tag.RowsAffected()), nil
+}
+
 func (s *PGStore) Events(ctx context.Context, project, campaign string, after int64, limit int) ([]Event, error) {
 	if limit <= 0 || limit > 1000 {
 		limit = 1000

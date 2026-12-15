@@ -46,6 +46,24 @@ prints whether the lab resources were removed or why the reap failed.
   protected: promote another owner first).
 * Rotate webhook secrets (`ROLLOUTLAB_WEBHOOK_SECRET_*`) and restart the API after a leak.
 
+## Evidence retention and deletion
+
+Finished campaigns keep their evidence (result, lab traces, bundles, evidence records, event data)
+until `retainUntil`, set from the policy's `retention.evidenceDays` (default 30 days). Every
+`serve`/`worker`/`mcp` process runs a retention sweep at start and then hourly.
+
+```bash
+rolloutlab artifacts hold    <campaign> --reason "legal request 42"   # blocks deletion and the sweep
+rolloutlab artifacts release <campaign> --reason "request closed"
+rolloutlab artifacts delete  <campaign> --reason "customer erasure"   # project owners only
+```
+
+Deletion needs project administration and a reason, is audited, and is refused while the campaign
+runs or is under legal hold. It revokes the campaign's bundles, removes the CAS blobs and evidence
+records, and replaces event data with `{"redacted":true}` (sequence numbers stay). State, verdict,
+summary, history, plan and audit trail stay. Blobs that could not be removed are listed as pending
+and retried by the next deletion call or sweep. Backups keep deleted data until they expire.
+
 ## Health checks
 
 `rolloutlab doctor` reports the data dir, the planner, the lab runtime and the `metadata-store`

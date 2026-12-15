@@ -58,6 +58,8 @@ class Fake(BaseHTTPRequestHandler):
             self._send(201, {"id": "rel_1", "resolved": {"digest": "sha256:x"}})
         elif self.path.endswith("/campaigns"):
             self._send(201, {"id": "cmp_1", "state": "QUEUED", "verdict": "PENDING"})
+        elif self.path.endswith("/recovery-trials"):
+            self._send(201, {"id": "cmp_2", "state": "QUEUED", "verdict": "PENDING", "mode": "full", "trial": json.loads(body or b"{}")})
         elif self.path.endswith("/approvals"):
             self._send(
                 403,
@@ -123,6 +125,16 @@ def test_service_tokens(client: Client) -> None:
         client.revoke_service_token("prn/../x")
     assert e.value.code == "NOT_FOUND"
     assert SEEN[-1]["p"] == "/v1/projects/demo-order/tokens/prn%2F..%2Fx"
+
+
+def test_recovery_trials(client: Client) -> None:
+    """RL-FR-29: start on-demand recovery trials for a candidate, with an idempotency key."""
+    c = client.start_recovery_trials("cmp_1", "cand-01", [1, 3])
+    assert SEEN[-1]["m"] == "POST" and SEEN[-1]["p"] == "/v1/projects/demo-order/campaigns/cmp_1/candidates/cand-01/recovery-trials"
+    assert SEEN[-1]["key"] and json.loads(SEEN[-1]["body"]) == {"checkpoints": [1, 3]}
+    assert c["id"] == "cmp_2" and c["mode"] == "full"
+    client.start_recovery_trials("cmp_1", "cand/x", idempotency_key="k1")
+    assert SEEN[-1]["p"].endswith("/candidates/cand%2Fx/recovery-trials") and SEEN[-1]["key"] == "k1"
 
 
 def test_plain_http_only_on_loopback() -> None:

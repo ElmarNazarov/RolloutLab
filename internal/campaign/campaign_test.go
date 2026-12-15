@@ -259,4 +259,32 @@ func TestFullCampaignAndReplay(t *testing.T) {
 	if err != nil || rres.Replay == nil || !rres.Replay.Matches {
 		t.Fatalf("replay: %v %+v", err, rres.Replay)
 	}
+	// RL-FR-29: on-demand recovery trials of the selected candidate after its first step re-run
+	// the candidate and test recovery there; the trial reports it but never gates as pass.
+	tc, err := e.StartRecoveryTrials(ctx, "demo-order", c.ID, *res.SelectedCandidate, []int{1}, "", "dev")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tc = approveAll(t, e, tc)
+	tc, err = e.RunToCompletion(rctx, tc.Project, tc.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tres, err := e.Result(ctx, tc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tres.Trial == nil || tres.Verdict != domain.VerdictInconclusive || tres.Gate.Passed || tres.Gate.Outcome != "RECOVERY_TRIALS_ONLY" {
+		t.Fatalf("trial result: verdict %s gate %+v", tres.Verdict, tres.Gate)
+	}
+	var tried *CandidateResult
+	for i := range tres.Candidates {
+		if tres.Candidates[i].ID == *res.SelectedCandidate {
+			tried = &tres.Candidates[i]
+		}
+	}
+	if tried == nil || len(tried.Recovery) != 1 || tried.Recovery[0].AfterSteps != 1 || tried.Recovery[0].Verdict == "" {
+		t.Fatalf("trial recovery: %+v", tried)
+	}
+	t.Logf("trial recovery@1 %s via %s", tried.Recovery[0].Verdict, tried.Recovery[0].Method)
 }
