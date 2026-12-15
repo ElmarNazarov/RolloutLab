@@ -200,6 +200,43 @@ func TestAPIFlow(t *testing.T) {
 	if m["valid"] == true {
 		t.Fatal("tampered bundle reported valid")
 	}
+	// RL-FR-29: on-demand recovery trials for a candidate of the finished campaign; they never gate
+	// as pass.
+	resp, m = e.do(t, "reviewer", "GET", "/v1/projects/demo-order/campaigns/"+cid+"/candidates", nil)
+	expect(t, resp, m, 200)
+	cand := m["items"].([]any)[0].(map[string]any)["id"].(string)
+	resp, m = e.do(t, "dev", "POST", "/v1/projects/demo-order/campaigns/"+cid+"/candidates/"+cand+"/recovery-trials", map[string]any{"checkpoints": []int{0}})
+	expect(t, resp, m, 422)
+	resp, m = e.do(t, "reviewer", "POST", "/v1/projects/demo-order/campaigns/"+cid+"/candidates/"+cand+"/recovery-trials", map[string]any{})
+	expect(t, resp, m, 403)
+	resp, m = e.do(t, "dev", "POST", "/v1/projects/demo-order/campaigns/"+cid+"/candidates/"+cand+"/recovery-trials", map[string]any{"checkpoints": []int{1}}, "Idempotency-Key", "trial-1")
+	expect(t, resp, m, 201)
+	tid := m["id"].(string)
+	if tr := m["trial"].(map[string]any); tr["parent"] != cid || tr["candidate"] != cand || m["mode"] != "full" {
+		t.Fatalf("trial campaign: %v", m)
+	}
+	resp, m = e.do(t, "dev", "POST", "/v1/projects/demo-order/campaigns/"+cid+"/candidates/"+cand+"/recovery-trials", map[string]any{"checkpoints": []int{1}}, "Idempotency-Key", "trial-1")
+	expect(t, resp, m, 200)
+	if m["id"] != tid {
+		t.Fatalf("idempotent retry started another trial: %v", m["id"])
+	}
+	if pend, ok := m["pendingApproval"].([]any); ok {
+		for _, p := range pend {
+			pm := p.(map[string]any)
+			resp, m = e.do(t, "reviewer", "POST", "/v1/projects/demo-order/campaigns/"+tid+"/approvals", map[string]any{"resource": pm["resource"], "digest": pm["digest"]})
+			expect(t, resp, m, 200)
+		}
+	}
+	if _, err := e.eng.RunToCompletion(context.Background(), "demo-order", tid); err != nil {
+		t.Fatal(err)
+	}
+	resp, m = e.do(t, "dev", "GET", "/v1/projects/demo-order/campaigns/"+tid+"/gate", nil)
+	expect(t, resp, m, 200)
+	// The example's images are not pinned in this environment: the lab trial waits for them and
+	// its gate blocks (the docker suite runs a trial to completion).
+	if m["passed"] != false || m["state"] != "WAITING_INPUT" {
+		t.Fatalf("trial gate: %v", m)
+	}
 	// Service token with read scope cannot start work and can never approve.
 	resp, m = e.do(t, "owner", "POST", "/v1/projects/demo-order/tokens", map[string]any{"name": "ci", "scopes": []string{"read"}})
 	expect(t, resp, m, 201)
@@ -212,6 +249,26 @@ func TestAPIFlow(t *testing.T) {
 	expect(t, resp, m, 403)
 	resp, m = e.do(t, "owner", "GET", "/v1/projects/demo-order/audit", nil)
 	expect(t, resp, m, 200)
+	// RL-FR-34: artifact deletion needs project administration and a reason; a legal hold blocks it;
+	// afterwards the result is gone and the campaign metadata stays.
+	art := "/v1/projects/demo-order/campaigns/" + cid + "/artifacts:delete"
+	resp, m = e.do(t, "dev", "POST", art, map[string]any{"reason": "cleanup"})
+	expect(t, resp, m, 403)
+	resp, m = e.do(t, "owner", "POST", art, map[string]any{"reason": " "})
+	expect(t, resp, m, 422)
+	resp, m = e.do(t, "owner", "PUT", "/v1/projects/demo-order/campaigns/"+cid+"/legal-hold", map[string]any{"hold": true, "reason": "audit"})
+	expect(t, resp, m, 200)
+	resp, m = e.do(t, "owner", "POST", art, map[string]any{"reason": "cleanup"})
+	expect(t, resp, m, 403)
+	resp, m = e.do(t, "owner", "PUT", "/v1/projects/demo-order/campaigns/"+cid+"/legal-hold", map[string]any{"hold": false, "reason": "audit closed"})
+	expect(t, resp, m, 200)
+	resp, m = e.do(t, "owner", "POST", art, map[string]any{"reason": "cleanup"})
+	expect(t, resp, m, 200)
+	if m["artifactsDeleted"] == nil || m["verdict"] != "MODEL_ONLY" {
+		t.Fatalf("after deletion: %v", m)
+	}
+	resp, m = e.do(t, "dev", "GET", "/v1/projects/demo-order/campaigns/"+cid+"/results", nil)
+	expect(t, resp, m, 404)
 	resp, m = e.do(t, "", "GET", "/v1/openapi.yaml", nil)
 	expect(t, resp, m, 200)
 }

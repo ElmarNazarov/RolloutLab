@@ -463,6 +463,9 @@ func (r *run) rehearse(ctx context.Context) error {
 	if err := r.stage(ctx, domain.StateRehearsing, "rehearse candidates"); err != nil {
 		return err
 	}
+	if r.c.Trial != nil {
+		return r.rehearseTrial(ctx)
+	}
 	budget := max(r.c.Budget.MaxCandidateRuns, 1)
 	used := 0
 	// Supplied candidates that the model refuted double as negative controls; run up to budget-1.
@@ -552,7 +555,52 @@ func (r *run) rehearse(ctx context.Context) error {
 	if err := r.stage(ctx, domain.StateRecoveryTesting, "test recovery at checkpoints"); err != nil {
 		return err
 	}
-	selected.Recovery = r.recovery(ctx, selected, mainTrace)
+	selected.Recovery = r.recovery(ctx, selected, mainTrace, r.checkpoints(selected))
+	return nil
+}
+
+// rehearseTrial runs on-demand recovery trials (RL-FR-29): the requested candidate once (its
+// trace is the reference for recovery), then recovery at the requested checkpoints. A candidate
+// that is no longer in the plan, or whose actions changed since the parent campaign, is not run.
+func (r *run) rehearseTrial(ctx context.Context) error {
+	tr := r.c.Trial
+	var pc *compiler.PlannedCandidate
+	for i := range r.plan.Candidates {
+		if r.plan.Candidates[i].ID == tr.Candidate {
+			pc = &r.plan.Candidates[i]
+		}
+	}
+	cr := r.cand(tr.Candidate)
+	if pc == nil || cr == nil {
+		r.res.Coverage.Untested = append(r.res.Coverage.Untested, "recovery trials: candidate "+tr.Candidate+" is not a model candidate of this plan; nothing was run")
+		return nil
+	}
+	if len(tr.Actions) > 0 && !slices.Equal(tr.Actions, cr.Actions) {
+		r.res.Coverage.Untested = append(r.res.Coverage.Untested, "recovery trials: candidate "+tr.Candidate+" has different actions than in campaign "+tr.Parent+"; nothing was run")
+		return nil
+	}
+	snaps := []int{}
+	if pc.FirstIrreversibleIndex != nil {
+		snaps = append(snaps, *pc.FirstIrreversibleIndex)
+	}
+	t, run, err := r.labRun(ctx, "primary", pc.ID, pc.Actions, rehearsal.RunOptions{Snapshots: snaps})
+	if err != nil {
+		return err
+	}
+	cr.Runs = append(cr.Runs, run)
+	cr.LabVerdict = labVerdict(t)
+	if cr.LabVerdict != "LAB_PASS" {
+		cr.Notes = append(cr.Notes, "recovery trials: the reference run did not pass ("+cr.LabVerdict+"); recovery was not tested")
+		return nil
+	}
+	if err := r.stage(ctx, domain.StateRecoveryTesting, "test recovery at checkpoints"); err != nil {
+		return err
+	}
+	ks := tr.Checkpoints
+	if len(ks) == 0 {
+		ks = r.checkpoints(cr)
+	}
+	cr.Recovery = r.recovery(ctx, cr, t, ks)
 	return nil
 }
 
@@ -595,8 +643,7 @@ func (r *run) checkpoints(cr *CandidateResult) []int {
 	return slices.Compact(ks)
 }
 
-func (r *run) recovery(ctx context.Context, cr *CandidateResult, main *rehearsal.Trace) []rehearsal.Recovery {
-	ks := r.checkpoints(cr)
+func (r *run) recovery(ctx context.Context, cr *CandidateResult, main *rehearsal.Trace, ks []int) []rehearsal.Recovery {
 	out := make([]rehearsal.Recovery, len(ks))
 	sem := make(chan struct{}, max(r.c.Budget.ParallelLabs, 1))
 	var wg sync.WaitGroup
@@ -730,6 +777,24 @@ func (r *run) decide(labOK, forward bool) {
 		res.Verdict = domain.VerdictModelUnsafe
 	}
 	res.Gate = r.pol.Decide(policy.GateInput{Verdict: res.Verdict, Recovery: recov, ForwardOnlyOK: forward, SignatureValid: true, ScopeMatches: true})
+	if r.c.Trial != nil {
+		// On-demand recovery trials answer "does recovery work at these checkpoints", not "is the
+		// rollout safe": they never select a candidate and never gate as pass (RL-FR-29).
+		tr := *r.c.Trial
+		res.Trial = &tr
+		res.SelectedCandidate = nil
+		for i := range res.Candidates {
+			if res.Candidates[i].LabVerdict == string(domain.VerdictTestedPass) {
+				res.Candidates[i].LabVerdict = "LAB_PASS"
+			}
+		}
+		res.Verdict = domain.VerdictInconclusive
+		res.Gate = policy.GateDecision{Passed: false, ExitCode: policy.ExitInconclusive, Mode: r.pol.Gate.Mode, Outcome: "RECOVERY_TRIALS_ONLY",
+			Reason: "recovery trials of candidate " + tr.Candidate + " from campaign " + tr.Parent + "; the rollout gate is decided by the original campaign"}
+		if r.pol.Gate.Mode == "advisory" {
+			res.Gate.ExitCode, res.Gate.Outcome = policy.ExitOK, "ADVISORY_RECOVERY_TRIALS_ONLY"
+		}
+	}
 	res.State = domain.StateCompleted
 	res.FinishedAt = domain.Now()
 }
@@ -801,6 +866,11 @@ func (r *run) storeResult(ctx context.Context, state domain.CampaignState) error
 	}
 	c, err := r.e.mutateF(ctx, r.c.Project, r.c.ID, r.fence, func(x *Campaign) error {
 		x.ResultDigest, x.Summary = d, sum
+		days := r.pol.Retention.EvidenceDays
+		if days <= 0 {
+			days = DefaultEvidenceDays
+		}
+		x.RetainUntil = domain.Now().Add(time.Duration(days) * 24 * time.Hour)
 		return nil
 	})
 	if err != nil {

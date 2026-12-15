@@ -140,6 +140,9 @@ func IsConflict(err error) bool {
 	return errors.Is(err, ErrConflict) || domain.CodeOf(err) == domain.CodeConflict
 }
 
+// RedactedEvent is the data of an event whose campaign artifacts were deleted (RL-FR-34).
+var RedactedEvent = []byte(`{"redacted":true}`)
+
 // Store is the metadata store contract shared by all implementations.
 type Store interface {
 	// Put inserts a new record; ErrConflict if (kind, id) or (kind, project, key) exists.
@@ -154,6 +157,10 @@ type Store interface {
 	Delete(ctx context.Context, kind Kind, project, id string) error
 	AppendEvent(ctx context.Context, project, campaign, typ string, data any) (int64, error)
 	Events(ctx context.Context, project, campaign string, afterSeq int64, limit int) ([]Event, error)
+	// RedactEvents replaces the data of every event of a campaign with RedactedEvent, keeping the
+	// sequence and type so followers stay consistent (artifact deletion, RL-FR-34). It returns the
+	// number of events redacted.
+	RedactEvents(ctx context.Context, project, campaign string) (int, error)
 	// Commit applies a batch atomically (RL-NFR-09): an optional compare-and-swap update, inserts and
 	// campaign events either all take effect or none does. A lost compare-and-swap or a duplicate
 	// id/key among the inserts rejects the whole batch with ErrConflict.

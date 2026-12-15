@@ -623,6 +623,9 @@ func (a *App) StartCampaign(ctx context.Context, project, release string, opt ca
 	if opt.Replay != nil {
 		return nil, false, domain.E(domain.CodeInvalidInput, "replays are started from a bundle")
 	}
+	if opt.Trial != nil {
+		return nil, false, domain.E(domain.CodeInvalidInput, "recovery trials are started from a candidate of a finished campaign")
+	}
 	rel, err := a.Engine.GetRelease(ctx, project, release)
 	if err != nil {
 		return nil, false, err
@@ -631,6 +634,41 @@ func (a *App) StartCampaign(ctx context.Context, project, release string, opt ca
 		return nil, false, domain.E(domain.CodePolicyDenied, "release %s was imported from a replay bundle; start it by replaying the bundle", release)
 	}
 	return a.Engine.Start(ctx, project, release, opt, p.Subject)
+}
+
+// StartRecoveryTrials starts on-demand recovery trials for a candidate of a finished campaign
+// (RL-FR-29). It needs the same permission as starting a campaign; trials of a release imported
+// from a replay bundle are refused like any direct start of such a release.
+func (a *App) StartRecoveryTrials(ctx context.Context, project, campaignID, candidate string, checkpoints []int, idempotencyKey string) (*campaign.Campaign, bool, error) {
+	p, err := a.authorize(ctx, project, auth.ActCampaignStart)
+	if err != nil {
+		return nil, false, err
+	}
+	parent, _, err := a.Engine.Get(ctx, project, campaignID)
+	if err != nil {
+		return nil, false, err
+	}
+	rel, err := a.Engine.GetRelease(ctx, project, parent.Release)
+	if err != nil {
+		return nil, false, err
+	}
+	if IsReplayRelease(rel) {
+		return nil, false, domain.E(domain.CodePolicyDenied, "campaign %s ran a release imported from a replay bundle; replay the bundle instead", campaignID)
+	}
+	if idempotencyKey != "" {
+		if r, err := a.Store.GetByKey(ctx, storage.KindCampaign, project, idempotencyKey); err == nil {
+			var c campaign.Campaign
+			if err := r.Decode(&c); err != nil {
+				return nil, false, err
+			}
+			if c.Trial == nil || c.Trial.Parent != campaignID || c.Trial.Candidate != candidate {
+				return nil, false, domain.E(domain.CodeConflict, "idempotency key reused with different parameters")
+			}
+			return &c, false, nil
+		}
+	}
+	c, err := a.Engine.StartRecoveryTrials(ctx, project, campaignID, candidate, checkpoints, idempotencyKey, p.Subject)
+	return c, err == nil, err
 }
 
 func (a *App) GetCampaign(ctx context.Context, project, id string) (*campaign.Campaign, error) {
@@ -669,6 +707,39 @@ func (a *App) Cancel(ctx context.Context, project, id string) (*campaign.Campaig
 		return c, nil // idempotent
 	}
 	return a.Engine.Cancel(ctx, project, id, p.Subject)
+}
+
+// DeleteArtifacts deletes the evidence of a finished campaign (RL-FR-34). It needs project
+// administration and a reason; the deletion is audited and the campaign's metadata stays.
+func (a *App) DeleteArtifacts(ctx context.Context, project, id, reason string) (*campaign.Campaign, error) {
+	p, err := a.authorize(ctx, project, auth.ActProjectAdmin)
+	if err != nil {
+		return nil, err
+	}
+	if err := retentionReason(reason); err != nil {
+		return nil, err
+	}
+	return a.Engine.DeleteArtifacts(ctx, project, id, p.Subject, reason)
+}
+
+// SetLegalHold places or releases a legal hold on a campaign's artifacts (RL-FR-34). It needs
+// project administration and a reason, and is audited.
+func (a *App) SetLegalHold(ctx context.Context, project, id string, hold bool, reason string) (*campaign.Campaign, error) {
+	p, err := a.authorize(ctx, project, auth.ActProjectAdmin)
+	if err != nil {
+		return nil, err
+	}
+	if err := retentionReason(reason); err != nil {
+		return nil, err
+	}
+	return a.Engine.SetLegalHold(ctx, project, id, hold, p.Subject, reason)
+}
+
+func retentionReason(reason string) error {
+	if strings.TrimSpace(reason) == "" || len(reason) > 500 {
+		return domain.E(domain.CodeInvalidInput, "a reason of 1..500 characters is required")
+	}
+	return nil
 }
 
 // Resume re-validates a waiting campaign, or retries a failed one as a new attempt.

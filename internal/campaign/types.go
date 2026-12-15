@@ -71,11 +71,28 @@ type Options struct {
 	Mode           string      `json:"mode"` // full | model
 	IdempotencyKey string      `json:"idempotencyKey,omitempty"`
 	Replay         *ReplaySpec `json:"replay,omitempty"`
+	// Trial makes the campaign an on-demand recovery-trials run (RL-FR-29); set by
+	// Engine.StartRecoveryTrials only.
+	Trial *TrialSpec `json:"trial,omitempty"`
 	// attempt and retryOf are set only by Retry (never by API callers) and are written in the campaign's
 	// first record, so no later write can race a worker's (worker, attempt) fence (RL-NFR-10).
 	attempt int
 	retryOf string
 }
+
+// TrialSpec describes on-demand recovery trials: re-run one candidate of a finished campaign and
+// test recovery at the given checkpoints (Master §9 POST /candidates/{id}/recovery-trials). The
+// candidate's actions are copied from the parent result so the trial can refuse a plan that no
+// longer matches (RL-FR-29).
+type TrialSpec struct {
+	Parent      string   `json:"parent"`
+	Candidate   string   `json:"candidate"`
+	Checkpoints []int    `json:"checkpoints,omitempty"`
+	Actions     []string `json:"actions,omitempty"`
+}
+
+// MaxTrialCheckpoints caps the checkpoints of one recovery-trials request.
+const MaxTrialCheckpoints = 8
 
 // ReplaySpec is what a replay must reproduce (taken from a verified bundle).
 type ReplaySpec struct {
@@ -110,6 +127,7 @@ type Campaign struct {
 	Mode           string               `json:"mode"`
 	IdempotencyKey string               `json:"idempotencyKey,omitempty"`
 	Replay         *ReplaySpec          `json:"replay,omitempty"`
+	Trial          *TrialSpec           `json:"trial,omitempty"`
 	CreatedBy      string               `json:"createdBy"`
 	Attempt        int                  `json:"attempt"`
 	RetryOf        string               `json:"retryOf,omitempty"`
@@ -129,9 +147,17 @@ type Campaign struct {
 	GraphDigest      string                  `json:"graphDigest,omitempty"`
 	BundleID         string                  `json:"bundleId,omitempty"`
 	Summary          *Summary                `json:"summary,omitempty"`
-	History          []Transition            `json:"history"`
-	CreatedAt        time.Time               `json:"createdAt"`
-	UpdatedAt        time.Time               `json:"updatedAt"`
+	// RetainUntil is when the sanitized evidence of a finished campaign expires (policy
+	// retention.evidenceDays, RL-FR-34). Zero means the default retention from UpdatedAt.
+	RetainUntil time.Time `json:"retainUntil,omitzero"`
+	// LegalHold blocks artifact deletion and the retention sweep while set (RL-FR-34).
+	LegalHold *Hold `json:"legalHold,omitempty"`
+	// ArtifactsDeleted records the deletion of this campaign's evidence; state, verdict, summary
+	// and history stay as audited metadata (RL-FR-34).
+	ArtifactsDeleted *ArtifactDeletion `json:"artifactsDeleted,omitempty"`
+	History          []Transition      `json:"history"`
+	CreatedAt        time.Time         `json:"createdAt"`
+	UpdatedAt        time.Time         `json:"updatedAt"`
 }
 
 // Summary is the small denormalised view shown in lists.
@@ -212,4 +238,23 @@ type Result struct {
 	FinishedAt         time.Time                     `json:"finishedAt"`
 	Engine             map[string]string             `json:"engine"`
 	Replay             *ReplayReport                 `json:"replay,omitempty"`
+	// Trial is set on on-demand recovery-trials results; such results never select a candidate
+	// and never gate as pass (RL-FR-29).
+	Trial *TrialSpec `json:"trial,omitempty"`
+}
+
+// Hold is a legal hold on a campaign's artifacts.
+type Hold struct {
+	By     string    `json:"by"`
+	Reason string    `json:"reason"`
+	At     time.Time `json:"at"`
+}
+
+// ArtifactDeletion records who deleted a campaign's evidence and what is still to be removed.
+type ArtifactDeletion struct {
+	By     string    `json:"by"`
+	Reason string    `json:"reason"`
+	At     time.Time `json:"at"`
+	// Pending lists CAS digests not removed yet; a repeated deletion or the retention sweep retries them.
+	Pending []string `json:"pending,omitempty"`
 }

@@ -171,6 +171,8 @@ func (s *Server) Handler() http.Handler {
 			r.Get("/campaigns/{campaign}/results", s.results)
 			r.Get("/campaigns/{campaign}/gate", s.gate)
 			r.Post("/campaigns/{campaign}/cancel", s.cancel)
+			r.Post("/campaigns/{campaign}/artifacts:delete", s.deleteArtifacts)
+			r.Put("/campaigns/{campaign}/legal-hold", s.legalHold)
 			r.Post("/campaigns/{campaign}/resume", s.resume)
 			r.Post("/campaigns/{campaign}/approvals", s.approve)
 			r.Get("/campaigns/{campaign}/candidates/{candidate}/steps", s.candidatePart("steps"))
@@ -178,6 +180,7 @@ func (s *Server) Handler() http.Handler {
 			r.Get("/campaigns/{campaign}/candidates/{candidate}/evidence", s.candidatePart("evidence"))
 			r.Get("/campaigns/{campaign}/evidence/{digest}", s.evidence)
 			r.Post("/campaigns/{campaign}/candidates/{candidate}/bundle", s.candidateBundle)
+			r.Post("/campaigns/{campaign}/candidates/{candidate}/recovery-trials", s.recoveryTrials)
 			r.Get("/bundles/{bundle}", s.getBundle)
 			r.Get("/bundles/{bundle}/manifest", s.bundleManifest)
 			r.Get("/bundles/{bundle}/download", s.downloadBundle)
@@ -666,6 +669,41 @@ func (s *Server) cancel(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 202, c)
 }
 
+// deleteArtifacts deletes a finished campaign's evidence (RL-FR-34).
+func (s *Server) deleteArtifacts(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Reason string `json:"reason"`
+	}
+	if err := decode(r, &in); err != nil {
+		s.problem(w, r, err)
+		return
+	}
+	c, err := s.App.DeleteArtifacts(r.Context(), pid(r), chi.URLParam(r, "campaign"), in.Reason)
+	if err != nil {
+		s.problem(w, r, err)
+		return
+	}
+	writeJSON(w, 200, c)
+}
+
+// legalHold places or releases a legal hold on a campaign's artifacts (RL-FR-34).
+func (s *Server) legalHold(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Hold   bool   `json:"hold"`
+		Reason string `json:"reason"`
+	}
+	if err := decode(r, &in); err != nil {
+		s.problem(w, r, err)
+		return
+	}
+	c, err := s.App.SetLegalHold(r.Context(), pid(r), chi.URLParam(r, "campaign"), in.Hold, in.Reason)
+	if err != nil {
+		s.problem(w, r, err)
+		return
+	}
+	writeJSON(w, 200, c)
+}
+
 func (s *Server) resume(w http.ResponseWriter, r *http.Request) {
 	c, err := s.App.Resume(r.Context(), pid(r), chi.URLParam(r, "campaign"))
 	if err != nil {
@@ -691,6 +729,37 @@ func (s *Server) approve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, c)
+}
+
+// recoveryTrials starts on-demand recovery trials for a candidate (Master §9, RL-FR-29).
+func (s *Server) recoveryTrials(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Checkpoints []int `json:"checkpoints"`
+	}
+	if err := decode(r, &in); err != nil {
+		s.problem(w, r, err)
+		return
+	}
+	key := r.Header.Get("Idempotency-Key")
+	if len(key) > 200 {
+		s.problem(w, r, domain.E(domain.CodeInvalidInput, "Idempotency-Key too long"))
+		return
+	}
+	cid, cand := chi.URLParam(r, "campaign"), chi.URLParam(r, "candidate")
+	if key != "" {
+		key = "trial:" + cid + ":" + cand + ":" + key
+	}
+	c, created, err := s.App.StartRecoveryTrials(r.Context(), pid(r), cid, cand, in.Checkpoints, key)
+	if err != nil {
+		s.problem(w, r, err)
+		return
+	}
+	code := 200
+	if created {
+		code = 201
+	}
+	w.Header().Set("Location", fmt.Sprintf("/v1/projects/%s/campaigns/%s", c.Project, c.ID))
+	writeJSON(w, code, c)
 }
 
 func (s *Server) candidateBundle(w http.ResponseWriter, r *http.Request) {

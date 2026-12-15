@@ -306,6 +306,30 @@ func (s *MemStore) Delete(_ context.Context, kind Kind, project, id string) erro
 	return nil
 }
 
+func (s *MemStore) RedactEvents(_ context.Context, project, campaign string) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	prev := s.events[campaign]
+	next := make([]Event, len(prev))
+	n := 0
+	for i, e := range prev {
+		if e.Project == project && string(e.Data) != string(RedactedEvent) {
+			e.Data = append([]byte(nil), RedactedEvent...)
+			n++
+		}
+		next[i] = e
+	}
+	if n == 0 {
+		return 0, nil
+	}
+	s.events[campaign] = next
+	if err := s.persist(); err != nil {
+		s.events[campaign] = prev
+		return 0, err
+	}
+	return n, nil
+}
+
 func (s *MemStore) AppendEvent(_ context.Context, project, campaign, typ string, data any) (int64, error) {
 	b, err := json.Marshal(data)
 	if err != nil {

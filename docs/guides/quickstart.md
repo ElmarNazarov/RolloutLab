@@ -60,6 +60,7 @@ Expected result: the planned candidate is `TESTED_PASS` (two matching runs), the
 ```bash
 rolloutlab matrix <campaign>
 rolloutlab recover-check <campaign> --checkpoint 2   # recovery verdict after step 2
+rolloutlab recovery-trials <campaign> <candidate> --checkpoint 1   # test recovery at another checkpoint now
 rolloutlab export <campaign> -f plan.zip          # signed Rollout Plan Bundle
 rolloutlab inspect plan.zip                       # verifies the signature first
 rolloutlab replay plan.zip                        # fresh lab replay, no model involved
@@ -77,7 +78,7 @@ Sign in to the UI with a token. MCP clients can use `rolloutlab mcp` (stdio) or 
 
 While `serve` (or `mcp`, or `worker`) runs on a data dir without PostgreSQL, other local commands
 on the same data dir fail with `CONFLICT` "data dir ... is in use by another rolloutlab process".
-Only `status`, `matrix`, `gate`, `recover-check`, `report`, `cancel`, `export` and `token` can be sent to the
+Only `status`, `matrix`, `gate`, `recover-check`, `recovery-trials` (starts them), `report`, `cancel`, `export` and `token` can be sent to the
 running server, for example
 `rolloutlab --server http://127.0.0.1:8480 --token "$(cat ~/.rolloutlab/bootstrap-token)" status <campaign>`.
 The token is the bootstrap admin token that the first `serve` prints once and stores 0600 in

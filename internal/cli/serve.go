@@ -221,10 +221,34 @@ func startWorker(ctx context.Context, work func(context.Context), grace time.Dur
 // removed at once, labs of campaigns under a live lease never, unowned labs after their lease
 // (RL-NFR-10, RL-FR-34, §17.3 cleanup drills).
 func startReaper(ctx context.Context, p *boot.Plane, log *slog.Logger) {
+	go runRetention(ctx, p, time.Hour, log)
 	if p.Docker == nil {
 		return
 	}
 	go lab.RunReaper(ctx, p.Docker, p.Store, time.Minute, log)
+}
+
+// runRetention deletes the evidence of finished campaigns whose retention expired, honouring legal
+// holds, once at start and then every interval (RL-FR-34, Master §17 retention).
+func runRetention(ctx context.Context, p *boot.Plane, interval time.Duration, log *slog.Logger) {
+	for {
+		n, err := p.Engine.SweepRetention(ctx, time.Now().UTC())
+		if log != nil && (n > 0 || err != nil) {
+			log.Info("retention sweep", "campaigns", n, "error", errString(err))
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(interval):
+		}
+	}
+}
+
+func errString(err error) string {
+	if err == nil {
+		return ""
+	}
+	return err.Error()
 }
 
 // ---------- remote mode ----------

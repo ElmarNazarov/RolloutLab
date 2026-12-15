@@ -665,6 +665,72 @@ paths:
       parameters:
       - $ref: '#/components/parameters/project'
       - $ref: '#/components/parameters/campaign'
+  /projects/{project}/campaigns/{campaign}/artifacts:delete:
+    post:
+      summary: Delete a finished campaign's evidence (result, lab traces, bundles, evidence records, event data); metadata and audit stay (RL-FR-34)
+      description: Needs project administration. Refused while the campaign runs (409) or is under legal hold (403). Idempotent.
+      tags:
+      - campaigns
+      x-rolloutlab-effect: write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [reason]
+              properties:
+                reason:
+                  type: string
+                  minLength: 1
+                  maxLength: 500
+      responses:
+        '200':
+          description: The campaign with its artifactsDeleted record
+          content:
+            application/json:
+              schema:
+                type: object
+        default:
+          $ref: '#/components/responses/Problem'
+      parameters:
+      - $ref: '#/components/parameters/project'
+      - $ref: '#/components/parameters/campaign'
+  /projects/{project}/campaigns/{campaign}/legal-hold:
+    put:
+      summary: Place or release a legal hold on a campaign's artifacts; a hold blocks deletion and the retention sweep (RL-FR-34)
+      description: Needs project administration. Audited.
+      tags:
+      - campaigns
+      x-rolloutlab-effect: write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [hold, reason]
+              properties:
+                hold:
+                  type: boolean
+                reason:
+                  type: string
+                  minLength: 1
+                  maxLength: 500
+      responses:
+        '200':
+          description: The campaign with its legalHold
+          content:
+            application/json:
+              schema:
+                type: object
+        default:
+          $ref: '#/components/responses/Problem'
+      parameters:
+      - $ref: '#/components/parameters/project'
+      - $ref: '#/components/parameters/campaign'
   /projects/{project}/campaigns/{campaign}/resume:
     post:
       summary: Re-validate a waiting campaign or retry a failed one
@@ -794,6 +860,53 @@ paths:
       - $ref: '#/components/parameters/project'
       - $ref: '#/components/parameters/campaign'
       - $ref: '#/components/parameters/candidate'
+  /projects/{project}/campaigns/{campaign}/candidates/{candidate}/recovery-trials:
+    post:
+      summary: Start on-demand recovery trials for a candidate of a finished campaign (RL-FR-29)
+      description: >-
+        Starts a lab campaign on the same release that re-runs the candidate once and tests recovery
+        at the given checkpoints (completed steps, 1..number of actions; default the candidate's
+        default checkpoints; at most 8). Requires campaign.start. The result lists the recovery
+        verdicts under the candidate and carries trial; it never selects a candidate and its gate is
+        never a pass (outcome RECOVERY_TRIALS_ONLY). A candidate whose actions changed since the
+        parent campaign is not run. Campaigns of releases imported from replay bundles are refused.
+        Supports Idempotency-Key.
+      tags:
+      - candidates
+      x-rolloutlab-effect: write
+      responses:
+        '201':
+          description: trial campaign created
+          content:
+            application/json:
+              schema:
+                type: object
+        '200':
+          description: existing trial campaign for this Idempotency-Key
+          content:
+            application/json:
+              schema:
+                type: object
+        default:
+          $ref: '#/components/responses/Problem'
+      parameters:
+      - $ref: '#/components/parameters/project'
+      - $ref: '#/components/parameters/campaign'
+      - $ref: '#/components/parameters/candidate'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                checkpoints:
+                  type: array
+                  maxItems: 8
+                  items:
+                    type: integer
+                    minimum: 1
   /projects/{project}/campaigns/{campaign}/evidence/{digest}:
     get:
       summary: Lab trace referenced by the campaign

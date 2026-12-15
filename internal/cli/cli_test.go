@@ -77,6 +77,27 @@ func TestCLIModelOnlyFlow(t *testing.T) {
 	if code, out = run(t, data, "matrix", res.CampaignID); code != 0 || !strings.Contains(out, "pr-author") {
 		t.Fatalf("matrix %d %s", code, out)
 	}
+	// RL-FR-29: on-demand recovery trials start from a candidate of the finished campaign. The
+	// scaffold's images are not pinned, so the lab trial waits for input (exit 2); an unknown
+	// candidate or an out-of-range checkpoint is refused.
+	var full struct {
+		Candidates []struct {
+			ID string `json:"id"`
+		} `json:"candidates"`
+	}
+	_ = json.Unmarshal([]byte(out0(t, data, res.CampaignID)), &full)
+	if len(full.Candidates) == 0 {
+		t.Fatal("no candidates in the model result")
+	}
+	if code, out = run(t, data, "recovery-trials", res.CampaignID, full.Candidates[0].ID, "--checkpoint", "1"); code != ExitPolicy || !strings.Contains(out, "WAITING_INPUT") {
+		t.Fatalf("recovery-trials %d %s", code, out)
+	}
+	if code, out = run(t, data, "recovery-trials", res.CampaignID, "cand-missing"); code != ExitPolicy {
+		t.Fatalf("recovery-trials unknown candidate %d %s", code, out)
+	}
+	if code, out = run(t, data, "recovery-trials", res.CampaignID, full.Candidates[0].ID, "--checkpoint", "999"); code != ExitPolicy {
+		t.Fatalf("recovery-trials bad checkpoint %d %s", code, out)
+	}
 	if code, _ = run(t, data, "recover-check", res.CampaignID, "--checkpoint", "2"); code != ExitInconclusive {
 		t.Fatalf("untested checkpoint must be UNKNOWN (4), got %d", code)
 	}
@@ -108,6 +129,22 @@ func TestCLIModelOnlyFlow(t *testing.T) {
 	}
 	if code, _ = run(t, data, "status", "cmp_missing"); code != ExitPolicy {
 		t.Fatalf("unknown campaign %d", code)
+	}
+	// RL-FR-34: hold, then delete artifacts; the matrix (result) is gone afterwards.
+	if code, out = run(t, data, "artifacts", "hold", res.CampaignID, "--reason", "audit"); code != 0 || !strings.Contains(out, "legal hold since") {
+		t.Fatalf("artifacts hold %d %s", code, out)
+	}
+	if code, out = run(t, data, "artifacts", "delete", res.CampaignID, "--reason", "cleanup"); code != ExitPolicy {
+		t.Fatalf("artifacts delete under hold %d %s", code, out)
+	}
+	if code, out = run(t, data, "artifacts", "release", res.CampaignID, "--reason", "closed"); code != 0 {
+		t.Fatalf("artifacts release %d %s", code, out)
+	}
+	if code, out = run(t, data, "artifacts", "delete", res.CampaignID, "--reason", "cleanup"); code != 0 || !strings.Contains(out, "artifacts deleted") {
+		t.Fatalf("artifacts delete %d %s", code, out)
+	}
+	if code, _ = run(t, data, "matrix", res.CampaignID); code == 0 {
+		t.Fatal("matrix after artifact deletion must fail")
 	}
 }
 
@@ -621,4 +658,11 @@ func TestTokenUserRevokeLocal(t *testing.T) {
 	if code, _ := run(t, data, "token", "revoke", "--user", "prn_missing"); code != ExitPolicy {
 		t.Fatalf("revoking an unknown user token must exit 2, got %d", code)
 	}
+}
+
+// out0 returns the JSON result of a campaign (matrix -o json).
+func out0(t *testing.T, data, id string) string {
+	t.Helper()
+	_, out := run(t, data, "-o", "json", "matrix", id)
+	return out
 }
