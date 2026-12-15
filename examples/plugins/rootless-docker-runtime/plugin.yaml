@@ -1,0 +1,20 @@
+# Reference runtime-adapter plugin (RL-FR-33): a rootless Docker or Podman service on this host,
+# driven by the built-in docker-api driver with the same lab isolation. Local sockets only.
+apiVersion: rolloutlab.io/plugin/v1
+kind: Plugin
+name: rootless-docker-runtime
+version: 1.0.0
+license: Apache-2.0
+publisher: Example Extensions (fictional)
+description: Rootless Docker / Podman (Docker-compatible API) as the lab runtime of a worker.
+compatibility: {rolloutlab: "0.1", contract: runtime-adapter/v1}
+capabilities: [runtime-adapter]
+runtimeAdapters:
+  - kind: rootless
+    driver: docker-api
+    rootless: true
+    endpoints:
+      - unix:///run/user/*/docker.sock
+      - unix:///run/user/*/podman/podman.sock
+      - unix:///run/podman/podman.sock
+      - unix:///var/run/docker.sock

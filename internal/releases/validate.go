@@ -142,6 +142,24 @@ func toJSONValue(v any) (any, error) {
 }
 
 // Decode parses YAML or JSON bytes, validates against the schema, then decodes strictly into out.
+// DecodeAny parses one YAML or JSON document into JSON-compatible values (maps, slices, strings,
+// numbers, booleans) without a schema. It is used for foreign documents that plugins map.
+func DecodeAny(data []byte) (any, error) {
+	if len(data) > MaxDocBytes {
+		return nil, domain.E(domain.CodeResourceLimit, "document exceeds %d bytes", MaxDocBytes)
+	}
+	var raw any
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	if err := dec.Decode(&raw); err != nil {
+		return nil, domain.Wrap(domain.CodeInvalidInput, err, "invalid YAML/JSON")
+	}
+	var extra any
+	if err := dec.Decode(&extra); err == nil {
+		return nil, domain.E(domain.CodeInvalidInput, "multiple documents are not allowed")
+	}
+	return toJSONValue(raw)
+}
+
 func Decode(data []byte, schema string, out any) error {
 	if len(data) > MaxDocBytes {
 		return domain.E(domain.CodeResourceLimit, "document exceeds %d bytes", MaxDocBytes)

@@ -1,0 +1,12 @@
+asyncapi: 2.6.0
+info: {title: orders, version: "2"}
+channels:
+  orders/created:
+    x-rolloutlab-duplicates-allowed: true
+    publish:
+      message: {name: order-created-v2}
+    subscribe:
+      message:
+        oneOf:
+          - {name: order-created-v1}
+          - {name: order-created-v2}

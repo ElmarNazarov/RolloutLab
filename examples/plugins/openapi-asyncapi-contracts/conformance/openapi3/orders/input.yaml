@@ -1,0 +1,28 @@
+openapi: 3.0.3
+info: {title: orders, version: "2"}
+paths:
+  /orders:
+    post:
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [sku, qty]
+              properties: {sku: {type: string}, qty: {type: integer}}
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                properties: {id: {type: string}, sku: {type: string}, qty: {type: integer}, status: {type: string}}
+        "422": {description: invalid}
+  /orders/{id}:
+    get:
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                properties: {id: {type: string}, status: {type: string}}
+        "404": {description: missing}

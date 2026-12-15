@@ -60,7 +60,32 @@ At least one normal and one denied case per adapter are mandatory.
 Without an activated adapter, a recipe of an unknown kind remains `UNKNOWN` in the inventory and
 `UNSUPPORTED` in the lab — never silently valid.
 
-## Not in v1
+## Contract adapters (`contract-adapter/v1`)
 
-Runtime adapters (new lab runtimes) and contract adapters (new API/event schema formats) are not
-pluggable yet; they are built in. See `docs/specifications/traceability.yaml` (RL-FR-33).
+A contract adapter imports a contract document in a foreign format into RolloutLab's `api` or
+`event` contract model. It is a list of pointers into the document (slash-separated, `~1` is `/`,
+`*` visits every child); `$ref` is never followed and nothing is fetched. The reference plugin
+`examples/plugins/openapi-asyncapi-contracts` imports OpenAPI 3 (`openapi3`) and AsyncAPI 2
+(`asyncapi2`). A contract uses it with `source: {format: openapi3, file: contracts/x.openapi.yaml}`
+(plus `channel` for event contracts) instead of inline `api`/`event`.
+
+Conformance cases live under `conformance/<format>/<case>/` as `input.yaml` or `input.json`,
+`source.json` (the contract's source fields, optional) and `expected.json` or `expected.error`.
+The host adds oversize, cancellation, deterministic-retry and foreign-document checks.
+
+Until a pinned plugin imports it, a sourced contract is a missing input (`WAITING_INPUT`). The
+contract digest that reviewers approve binds the contract file, the source document and the plugin
+digest.
+
+## Runtime adapters (`runtime-adapter/v1`)
+
+A runtime adapter names a local container engine that the built-in `docker-api` driver can drive,
+for example rootless Docker or Podman's Docker-compatible service
+(`examples/plugins/rootless-docker-runtime`). Endpoints must be local `unix:///` sockets (one `*`
+path segment allowed); remote or TCP engines are refused. The lab keeps every isolation control
+(internal networks, read-only rootfs, dropped capabilities, leases, reaper) because the trusted
+driver, not the plugin, creates the containers.
+
+A worker activates it with `ROLLOUTLAB_LAB_RUNTIME=name@version/kind@sha256:<digest>`. The pin
+must match the installed, untampered tree, one endpoint must exist and the engine must answer;
+otherwise the worker refuses to start instead of falling back to another engine.

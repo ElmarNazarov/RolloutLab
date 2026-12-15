@@ -2,32 +2,85 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://rolloutlab.io/schemas/plugin/plugin.v1.schema.json",
   "title": "RolloutLab plugin manifest v1 (plugin.yaml)",
-  "description": "Declarative extension (RL-FR-33). Plugins carry data, never code: a migration adapter maps a tool-specific migration file to plain SQL that the trusted engine analyzes and executes. Installation is an explicit administrator action; activation is a per-project digest pin.",
+  "description": "Declarative extension (RL-FR-33). Plugins carry data, never code: a migration adapter maps a tool-specific migration file to plain SQL that the trusted engine analyzes and executes; a contract adapter maps a foreign contract document (OpenAPI, AsyncAPI, ...) to api/event contracts; a runtime adapter names a local container engine served by a built-in driver. Installation is an explicit administrator action; activation is a per-project (migration, contract) or per-worker (runtime) digest pin.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["apiVersion", "kind", "name", "version", "license", "capabilities", "compatibility"],
+  "required": [
+    "apiVersion",
+    "kind",
+    "name",
+    "version",
+    "license",
+    "capabilities",
+    "compatibility"
+  ],
   "properties": {
-    "apiVersion": {"const": "rolloutlab.io/plugin/v1"},
-    "kind": {"const": "Plugin"},
-    "name": {"type": "string", "pattern": "^[a-z][a-z0-9-]{1,63}$"},
-    "version": {"type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"},
-    "license": {"enum": ["Apache-2.0", "MIT", "BSD-2-Clause", "BSD-3-Clause", "MPL-2.0", "ISC"]},
-    "publisher": {"type": "string", "maxLength": 128},
-    "description": {"type": "string", "maxLength": 1024},
+    "apiVersion": {
+      "const": "rolloutlab.io/plugin/v1"
+    },
+    "kind": {
+      "const": "Plugin"
+    },
+    "name": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]{1,63}$"
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+    },
+    "license": {
+      "enum": [
+        "Apache-2.0",
+        "MIT",
+        "BSD-2-Clause",
+        "BSD-3-Clause",
+        "MPL-2.0",
+        "ISC"
+      ]
+    },
+    "publisher": {
+      "type": "string",
+      "maxLength": 128
+    },
+    "description": {
+      "type": "string",
+      "maxLength": 1024
+    },
     "compatibility": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["rolloutlab", "contract"],
+      "required": [
+        "rolloutlab",
+        "contract"
+      ],
       "properties": {
-        "rolloutlab": {"type": "string", "pattern": "^[0-9]+\\.[0-9]+$", "description": "major.minor of RolloutLab the plugin was certified against"},
-        "contract": {"const": "migration-adapter/v1"}
+        "rolloutlab": {
+          "type": "string",
+          "pattern": "^[0-9]+\\.[0-9]+$",
+          "description": "major.minor of RolloutLab the plugin was certified against"
+        },
+        "contract": {
+          "enum": [
+            "migration-adapter/v1",
+            "contract-adapter/v1",
+            "runtime-adapter/v1"
+          ],
+          "description": "the primary extension contract; it must be one of the capabilities"
+        }
       }
     },
     "capabilities": {
       "type": "array",
       "minItems": 1,
       "uniqueItems": true,
-      "items": {"enum": ["migration-adapter"]}
+      "items": {
+        "enum": [
+          "migration-adapter",
+          "contract-adapter",
+          "runtime-adapter"
+        ]
+      }
     },
     "migrationAdapters": {
       "type": "array",
@@ -36,21 +89,217 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["kind", "dialect"],
+        "required": [
+          "kind",
+          "dialect"
+        ],
         "properties": {
-          "kind": {"type": "string", "pattern": "^[a-z][a-z0-9-]{1,31}$", "not": {"enum": ["sql", "backfill"]}},
-          "dialect": {"const": "postgres"},
-          "header": {"type": "string", "maxLength": 128},
-          "dropLines": {"type": "array", "maxItems": 16, "items": {"type": "string", "maxLength": 256}},
-          "rollbackPrefix": {"type": "string", "maxLength": 64},
-          "nonTransactionalMarker": {"type": "string", "maxLength": 64},
+          "kind": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{1,31}$",
+            "not": {
+              "enum": [
+                "sql",
+                "backfill"
+              ]
+            }
+          },
+          "dialect": {
+            "const": "postgres"
+          },
+          "header": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "dropLines": {
+            "type": "array",
+            "maxItems": 16,
+            "items": {
+              "type": "string",
+              "maxLength": 256
+            }
+          },
+          "rollbackPrefix": {
+            "type": "string",
+            "maxLength": 64
+          },
+          "nonTransactionalMarker": {
+            "type": "string",
+            "maxLength": 64
+          },
           "placeholders": {
             "type": "object",
             "maxProperties": 32,
-            "propertyNames": {"pattern": "^[A-Za-z_][A-Za-z0-9_.]{0,63}$"},
-            "additionalProperties": {"type": "string", "pattern": "^[A-Za-z0-9_.-]{0,128}$"}
+            "propertyNames": {
+              "pattern": "^[A-Za-z_][A-Za-z0-9_.]{0,63}$"
+            },
+            "additionalProperties": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_.-]{0,128}$"
+            }
           },
-          "maxBytes": {"type": "integer", "minimum": 1024, "maximum": 1048576}
+          "maxBytes": {
+            "type": "integer",
+            "minimum": 1024,
+            "maximum": 1048576
+          }
+        }
+      }
+    },
+    "contractAdapters": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 4,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "kind",
+          "contractKind"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{1,31}$"
+          },
+          "contractKind": {
+            "enum": [
+              "api",
+              "event"
+            ]
+          },
+          "maxBytes": {
+            "type": "integer",
+            "minimum": 1024,
+            "maximum": 1048576
+          },
+          "require": {
+            "type": "array",
+            "maxItems": 8,
+            "items": {
+              "type": "string",
+              "maxLength": 256,
+              "pattern": "^[A-Za-z0-9_.*{}~/$-]{0,256}$"
+            }
+          },
+          "api": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "paths",
+              "methods",
+              "responses",
+              "successStatus",
+              "rejectStatus"
+            ],
+            "properties": {
+              "paths": {
+                "type": "string",
+                "maxLength": 256,
+                "pattern": "^[A-Za-z0-9_.*{}~/$-]{0,256}$"
+              },
+              "methods": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 8,
+                "items": {
+                  "enum": [
+                    "get",
+                    "post",
+                    "put",
+                    "patch",
+                    "delete",
+                    "head",
+                    "options"
+                  ]
+                }
+              },
+              "requiredFields": {
+                "type": "string",
+                "maxLength": 256,
+                "pattern": "^[A-Za-z0-9_.*{}~/$-]{0,256}$"
+              },
+              "responses": {
+                "type": "string",
+                "maxLength": 256,
+                "pattern": "^[A-Za-z0-9_.*{}~/$-]{0,256}$"
+              },
+              "successStatus": {
+                "type": "string",
+                "maxLength": 64
+              },
+              "responseFields": {
+                "type": "string",
+                "maxLength": 256,
+                "pattern": "^[A-Za-z0-9_.*{}~/$-]{0,256}$"
+              },
+              "rejectStatus": {
+                "type": "string",
+                "maxLength": 64
+              }
+            }
+          },
+          "event": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "writes": {
+                "type": "string",
+                "maxLength": 256,
+                "pattern": "^[A-Za-z0-9_.*{}~/$-]{0,256}$"
+              },
+              "reads": {
+                "type": "string",
+                "maxLength": 256,
+                "pattern": "^[A-Za-z0-9_.*{}~/$-]{0,256}$"
+              },
+              "duplicatesAllowed": {
+                "type": "string",
+                "maxLength": 256,
+                "pattern": "^[A-Za-z0-9_.*{}~/$-]{0,256}$"
+              },
+              "outOfOrderAllowed": {
+                "type": "string",
+                "maxLength": 256,
+                "pattern": "^[A-Za-z0-9_.*{}~/$-]{0,256}$"
+              }
+            }
+          }
+        }
+      }
+    },
+    "runtimeAdapters": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 4,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "kind",
+          "driver",
+          "endpoints"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{1,31}$"
+          },
+          "driver": {
+            "const": "docker-api"
+          },
+          "endpoints": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 8,
+            "items": {
+              "type": "string",
+              "pattern": "^unix:///[A-Za-z0-9_./*-]{1,200}$"
+            }
+          },
+          "rootless": {
+            "type": "boolean"
+          }
         }
       }
     }

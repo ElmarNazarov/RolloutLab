@@ -184,6 +184,13 @@ type APIContract struct {
 	Routes []Route `json:"routes,omitempty"`
 }
 
+// ContractSource names a foreign-format contract document imported by a contract-adapter plugin.
+type ContractSource struct {
+	Format  string `json:"format"`
+	File    string `json:"file"`
+	Channel string `json:"channel,omitempty"`
+}
+
 // Contract v1.
 type Contract struct {
 	APIVersion     string            `json:"apiVersion"`
@@ -195,6 +202,7 @@ type Contract struct {
 	Service        string            `json:"service"`
 	ServiceVersion string            `json:"serviceVersion"`
 	SchemaRef      string            `json:"schemaRef,omitempty"`
+	Source         *ContractSource   `json:"source,omitempty"`
 	DB             *DBContract       `json:"db,omitempty"`
 	Event          *ChannelContract  `json:"event,omitempty"`
 	Cache          *ChannelContract  `json:"cache,omitempty"`

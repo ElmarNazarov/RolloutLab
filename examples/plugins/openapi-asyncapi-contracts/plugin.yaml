@@ -1,0 +1,34 @@
+# Reference contract-adapter plugin (RL-FR-33): imports OpenAPI 3 documents as api contracts and
+# AsyncAPI 2 channels as event contracts. Pure data: pointers into the document; no $ref is
+# fetched and nothing is executed.
+apiVersion: rolloutlab.io/plugin/v1
+kind: Plugin
+name: openapi-asyncapi-contracts
+version: 1.0.0
+license: Apache-2.0
+publisher: Example Extensions (fictional)
+description: OpenAPI 3 api contracts and AsyncAPI 2 event contracts (source formats openapi3, asyncapi2).
+compatibility: {rolloutlab: "0.1", contract: contract-adapter/v1}
+capabilities: [contract-adapter]
+contractAdapters:
+  - kind: openapi3
+    contractKind: api
+    maxBytes: 524288
+    require: [openapi, paths]
+    api:
+      paths: paths
+      methods: [get, post, put, patch, delete]
+      requiredFields: requestBody/content/application~1json/schema/required
+      responses: responses
+      successStatus: "^2[0-9][0-9]$"
+      responseFields: content/application~1json/schema/properties
+      rejectStatus: "^[45][0-9][0-9]$"
+  - kind: asyncapi2
+    contractKind: event
+    maxBytes: 524288
+    require: [asyncapi, channels]
+    event:
+      writes: "channels/{channel}/publish/message/name"
+      reads: "channels/{channel}/subscribe/message/oneOf/*/name"
+      duplicatesAllowed: "channels/{channel}/x-rolloutlab-duplicates-allowed"
+      outOfOrderAllowed: "channels/{channel}/x-rolloutlab-out-of-order-allowed"

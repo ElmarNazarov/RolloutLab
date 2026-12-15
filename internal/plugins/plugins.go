@@ -44,8 +44,10 @@ type Manifest struct {
 		RolloutLab string `json:"rolloutlab"`
 		Contract   string `json:"contract"`
 	} `json:"compatibility"`
-	Capabilities      []string      `json:"capabilities"`
-	MigrationAdapters []AdapterSpec `json:"migrationAdapters,omitempty"`
+	Capabilities      []string              `json:"capabilities"`
+	MigrationAdapters []AdapterSpec         `json:"migrationAdapters,omitempty"`
+	ContractAdapters  []ContractAdapterSpec `json:"contractAdapters,omitempty"`
+	RuntimeAdapters   []RuntimeAdapterSpec  `json:"runtimeAdapters,omitempty"`
 }
 
 // AdapterSpec declares one migration adapter.
@@ -71,7 +73,7 @@ const (
 )
 
 // allowed plugin tree: data files only; anything else (binaries, scripts) is refused.
-var allowedFile = regexp.MustCompile(`^(plugin\.yaml|README\.md|LICENSE|conformance/[a-z0-9-]+/[a-z0-9-]+/(input\.sql|expected\.sql|expected\.rollback\.sql|expected\.error))$`)
+var allowedFile = regexp.MustCompile(`^(plugin\.yaml|README\.md|LICENSE|conformance/[a-z0-9-]+/[a-z0-9-]+/(input\.sql|expected\.sql|expected\.rollback\.sql|expected\.error|input\.yaml|input\.json|expected\.json|source\.json))$`)
 
 // Adapter is a compiled AdapterSpec.
 type Adapter struct {
@@ -170,6 +172,9 @@ type Plugin struct {
 	Digest   string
 	Files    map[string][]byte
 	Adapters map[string]*Adapter
+	// Contracts are contract adapters by source format; Runtimes are runtime adapters by kind.
+	Contracts map[string]*ContractAdapter
+	Runtimes  map[string]*RuntimeAdapter
 }
 
 // Load reads and validates a plugin directory. It never executes anything in it.
@@ -223,10 +228,35 @@ func fromFiles(files map[string][]byte) (*Plugin, error) {
 	if m.Compatibility.RolloutLab != HostVersion {
 		return nil, domain.E(domain.CodeUnsupported, "plugin %s certified for RolloutLab %s, host is %s", m.Name, m.Compatibility.RolloutLab, HostVersion)
 	}
-	if slices.Contains(m.Capabilities, "migration-adapter") != (len(m.MigrationAdapters) > 0) {
+	if slices.Contains(m.Capabilities, "migration-adapter") != (len(m.MigrationAdapters) > 0) ||
+		slices.Contains(m.Capabilities, "contract-adapter") != (len(m.ContractAdapters) > 0) ||
+		slices.Contains(m.Capabilities, "runtime-adapter") != (len(m.RuntimeAdapters) > 0) {
 		return nil, domain.E(domain.CodeInvalidInput, "plugin %s: capabilities do not match declared adapters", m.Name)
 	}
-	p := &Plugin{Manifest: m, Digest: treeDigest(files), Files: files, Adapters: map[string]*Adapter{}}
+	if !slices.Contains(m.Capabilities, strings.TrimSuffix(m.Compatibility.Contract, "/v1")) {
+		return nil, domain.E(domain.CodeInvalidInput, "plugin %s: compatibility.contract %s is not among its capabilities", m.Name, m.Compatibility.Contract)
+	}
+	p := &Plugin{Manifest: m, Digest: treeDigest(files), Files: files, Adapters: map[string]*Adapter{},
+		Contracts: map[string]*ContractAdapter{}, Runtimes: map[string]*RuntimeAdapter{}}
+	for _, s := range m.ContractAdapters {
+		if _, dup := p.Contracts[s.Kind]; dup {
+			return nil, domain.E(domain.CodeInvalidInput, "plugin %s: duplicate contract adapter %s", m.Name, s.Kind)
+		}
+		a, err := compileContractAdapter(s, m.Name+"@"+m.Version, p.Digest)
+		if err != nil {
+			return nil, domain.E(domain.CodeInvalidInput, "plugin %s: %v", m.Name, err)
+		}
+		p.Contracts[s.Kind] = a
+	}
+	for _, s := range m.RuntimeAdapters {
+		if _, dup := p.Runtimes[s.Kind]; dup {
+			return nil, domain.E(domain.CodeInvalidInput, "plugin %s: duplicate runtime adapter %s", m.Name, s.Kind)
+		}
+		if err := checkRuntimeAdapter(s); err != nil {
+			return nil, domain.E(domain.CodePolicyDenied, "plugin %s: %v", m.Name, err)
+		}
+		p.Runtimes[s.Kind] = &RuntimeAdapter{Spec: s, Plugin: m.Name + "@" + m.Version, Digest: p.Digest}
+	}
 	for _, s := range m.MigrationAdapters {
 		if _, dup := p.Adapters[s.Kind]; dup {
 			return nil, domain.E(domain.CodeInvalidInput, "plugin %s: duplicate adapter kind %s", m.Name, s.Kind)
@@ -351,7 +381,25 @@ func Conformance(p *Plugin) ([]CaseResult, bool) {
 		add(CaseResult{Adapter: kind, Case: "deterministic-retry", Kind: "retry", Pass: e1 == nil && e2 == nil && r1 == r2})
 		add(CaseResult{Adapter: kind, Case: "no-side-effects", Kind: "cleanup", Pass: true, Detail: "adapters are pure data transforms: no filesystem, network or process access exists to clean up"})
 	}
-	if len(kinds) == 0 {
+	ckinds := make([]string, 0, len(p.Contracts))
+	for k := range p.Contracts {
+		ckinds = append(ckinds, k)
+	}
+	sort.Strings(ckinds)
+	for _, k := range ckinds {
+		contractConformance(p, k, p.Contracts[k], add)
+	}
+	rkinds := make([]string, 0, len(p.Runtimes))
+	for k := range p.Runtimes {
+		rkinds = append(rkinds, k)
+	}
+	sort.Strings(rkinds)
+	for _, k := range rkinds {
+		// Static host suite; the live probe runs when a worker activates the runtime (boot).
+		add(CaseResult{Adapter: k, Case: "local-endpoints-only", Kind: "denied", Pass: checkRuntimeAdapter(p.Runtimes[k].Spec) == nil,
+			Detail: "endpoints are local unix sockets; the trusted docker-api driver keeps every lab isolation control"})
+	}
+	if len(kinds)+len(ckinds)+len(rkinds) == 0 {
 		add(CaseResult{Case: "adapters", Kind: "normal", Detail: "no adapters declared"})
 	}
 	return out, ok
@@ -426,6 +474,12 @@ func (s *Store) Install(src string, o InstallOptions) (Entry, []CaseResult, erro
 	for k := range p.Adapters {
 		kinds = append(kinds, k)
 	}
+	for k := range p.Contracts {
+		kinds = append(kinds, "contract:"+k)
+	}
+	for k := range p.Runtimes {
+		kinds = append(kinds, "runtime:"+k)
+	}
 	sort.Strings(kinds)
 	caps := slices.Sorted(slices.Values(p.Manifest.Capabilities))
 	e := Entry{Name: p.Manifest.Name, Version: p.Manifest.Version, Digest: p.Digest, License: p.Manifest.License,
@@ -468,6 +522,44 @@ func (s *Store) Install(src string, o InstallOptions) (Entry, []CaseResult, erro
 // Resolve implements releases.PluginResolver: the pin must match an installed entry and the
 // installed tree must still hash to the pinned digest.
 func (s *Store) Resolve(pin releases.PluginPin) (map[string]releases.MigrationAdapter, error) {
+	p, err := s.load(pin)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]releases.MigrationAdapter{}
+	for k, a := range p.Adapters {
+		out[k] = a
+	}
+	return out, nil
+}
+
+// ResolveContracts implements releases.ContractResolver with the same pin checks as Resolve.
+func (s *Store) ResolveContracts(pin releases.PluginPin) (map[string]releases.ContractAdapter, error) {
+	p, err := s.load(pin)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]releases.ContractAdapter{}
+	for k, a := range p.Contracts {
+		out[k] = a
+	}
+	return out, nil
+}
+
+// ResolveRuntime returns the runtime adapter kind of an installed plugin, with the same pin checks.
+func (s *Store) ResolveRuntime(pin releases.PluginPin, kind string) (*RuntimeAdapter, error) {
+	p, err := s.load(pin)
+	if err != nil {
+		return nil, err
+	}
+	a, ok := p.Runtimes[kind]
+	if !ok {
+		return nil, domain.E(domain.CodeNotFound, "plugin %s@%s has no runtime adapter %s", pin.Name, pin.Version, kind)
+	}
+	return a, nil
+}
+
+func (s *Store) load(pin releases.PluginPin) (*Plugin, error) {
 	s.mu.Lock()
 	idx, err := s.index()
 	s.mu.Unlock()
@@ -488,9 +580,5 @@ func (s *Store) Resolve(pin releases.PluginPin) (map[string]releases.MigrationAd
 	if p.Digest != pin.Digest {
 		return nil, domain.E(domain.CodePolicyDenied, "plugin %s@%s: installed files were modified (digest %s)", pin.Name, pin.Version, p.Digest)
 	}
-	out := map[string]releases.MigrationAdapter{}
-	for k, a := range p.Adapters {
-		out[k] = a
-	}
-	return out, nil
+	return p, nil
 }

@@ -37,9 +37,12 @@ type Config struct {
 	TrustedKeys   []string // extra bundle signing keys trusted for replay/gate
 	PlannerPath   string
 	NoLab         bool // model-only: never touch a container runtime
-	Worker        string
-	OIDCIssuer    string
-	OIDCClientID  string
+	// LabRuntime activates an installed runtime-adapter plugin for this worker (RL-FR-33), written
+	// "name@version/kind@sha256:<digest>". Empty uses DOCKER_HOST (or the default socket).
+	LabRuntime   string
+	Worker       string
+	OIDCIssuer   string
+	OIDCClientID string
 
 	// envErr records a configuration error found by FromEnv; Open refuses to start with it.
 	envErr error
@@ -95,6 +98,9 @@ func (c *Config) FromEnv() {
 	}
 	if os.Getenv("ROLLOUTLAB_NO_LAB") == "1" {
 		c.NoLab = true
+	}
+	if c.LabRuntime == "" {
+		c.LabRuntime = os.Getenv("ROLLOUTLAB_LAB_RUNTIME")
 	}
 	if c.Worker == "" {
 		h, _ := os.Hostname()
@@ -175,7 +181,15 @@ func Open(ctx context.Context, cfg Config) (*Plane, error) {
 		}
 		p.Auth.OIDC = v
 	}
-	if !cfg.NoLab {
+	if !cfg.NoLab && cfg.LabRuntime != "" {
+		// A configured runtime plugin that cannot be activated is an error, never a silent fallback
+		// to another engine.
+		rt, err := pluginRuntime(ctx, plugins.Open(cfg.DataDir), cfg.LabRuntime, fileExists)
+		if err != nil {
+			return nil, err
+		}
+		p.Docker = rt
+	} else if !cfg.NoLab {
 		if rt, err := lab.NewDockerRuntime(); err == nil {
 			pctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 			if rt.C.Ping(pctx) == nil {
@@ -298,4 +312,55 @@ func (p *Plane) BootstrapToken(ctx context.Context, subject string) (string, boo
 		return "", false, err
 	}
 	return tok, true, nil
+}
+
+func fileExists(p string) bool {
+	st, err := os.Stat(p)
+	return err == nil && !st.IsDir()
+}
+
+// ParseLabRuntime splits "name@version/kind@sha256:<hex>" into a plugin pin and adapter kind.
+func ParseLabRuntime(s string) (releases.PluginPin, string, error) {
+	bad := domain.E(domain.CodeInvalidInput, "lab runtime %q: want name@version/kind@sha256:<digest>", s)
+	head, digest, ok := strings.Cut(s, "@sha256:")
+	if !ok || len(digest) != 64 {
+		return releases.PluginPin{}, "", bad
+	}
+	nv, kind, ok := strings.Cut(head, "/")
+	if !ok || kind == "" {
+		return releases.PluginPin{}, "", bad
+	}
+	name, version, ok := strings.Cut(nv, "@")
+	if !ok || name == "" || version == "" {
+		return releases.PluginPin{}, "", bad
+	}
+	return releases.PluginPin{Name: name, Version: version, Digest: "sha256:" + digest}, kind, nil
+}
+
+// pluginRuntime activates a runtime-adapter plugin (RL-FR-33): the pin must match the installed,
+// untampered tree, one of its local endpoints must exist, and the engine must answer. The lab then
+// runs through the trusted docker-api driver with all isolation controls unchanged.
+func pluginRuntime(ctx context.Context, st *plugins.Store, spec string, exists func(string) bool) (*lab.DockerRuntime, error) {
+	pin, kind, err := ParseLabRuntime(spec)
+	if err != nil {
+		return nil, err
+	}
+	a, err := st.ResolveRuntime(pin, kind)
+	if err != nil {
+		return nil, err
+	}
+	ep, err := a.Endpoint(exists)
+	if err != nil {
+		return nil, err
+	}
+	c, err := lab.NewDockerClient(ep)
+	if err != nil {
+		return nil, err
+	}
+	pctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	if err := c.Ping(pctx); err != nil {
+		return nil, domain.Wrap(domain.CodeUnsupported, err, "runtime adapter %s (%s) at %s does not answer", kind, a.Plugin, ep)
+	}
+	return &lab.DockerRuntime{C: c, Self: lab.SelfContainer()}, nil
 }
