@@ -128,8 +128,11 @@ silently truncated.
 
 ## Backup and restore (procedure)
 
-Targets for the persistent profile: RPO ≤ 15 min, RTO ≤ 2 h. These are targets; no timed drill has
-been recorded yet.
+Targets for the persistent profile: RPO ≤ 15 min, RTO ≤ 2 h. `scripts/drills/restore-drill.sh`
+runs a timed drill (seed, `pg_dump -Fc` plus data-dir snapshot, destroy, restore, verify that the
+campaign, its result and a still-trusted bundle survived); the last run is recorded in
+`docs/benchmarks/restore-drill.md`. Snapshot the data dir with permissions preserved
+(`tar -p`): a restored `signing.key` that is readable by group or other is refused at startup.
 
 1. PostgreSQL metadata: continuous WAL archiving or `pg_dump -Fc` every 15 minutes.
 2. `$ROLLOUTLAB_HOME`: snapshot `cas/` (content-addressed, append-only), `signing.key` (the
