@@ -123,11 +123,29 @@ First complete build against the Master specification 1.0-draft (2026-11-20).
 - Inventory reports symlinks and special files in source trees with the reason they were excluded
   instead of "exceeds MaxFileBytes" (RL-FR-04).
 
+### Added (operations, recovery and plugins)
+- Notifications go through an atomic outbox: state, events and outbox rows commit together and a
+  dispatcher delivers them (RL-NFR-09); `maxParallelLabs` is a per-project budget across
+  campaigns (RL-NFR-01).
+- User tokens can be listed and revoked (`GET/DELETE /v1/tokens`, `token list|revoke --user`); a
+  revoked bootstrap token is rotated at the next start (RL-FR-01).
+- Lab hardening: read-only root filesystem for every container, declared writable paths as
+  size-capped tmpfs, an UNKNOWN note when an image ships content under a `VOLUME`, and
+  value-based credential scrubbing of lab environments (RL-FR-11, RL-NFR-12).
+- The registry policy is an approvable resource; unapproved, it applies only with the builtin
+  floors (RL-FR-26). The `signing.key` DACL is checked and restricted on Windows (RL-FR-27).
+- On-demand recovery trials for a candidate of a finished campaign (REST, CLI
+  `recovery-trials`, SDKs); they never gate as pass (RL-FR-29).
+- Campaign artifact deletion with legal hold and an hourly retention sweep (`artifacts
+  delete|hold|release`, REST); event data is redacted, metadata and audit stay (RL-FR-34).
+- Contract adapters (OpenAPI 3, AsyncAPI 2) and local runtime adapters as data plugins with
+  conformance suites (RL-FR-33).
+- Timed restore drill `scripts/drills/restore-drill.sh` (measured RTO 11 s on the reference data
+  set) and a 50-client metadata load test (p95 71 ms on PostgreSQL); see `docs/benchmarks/`
+  (RL-NFR-11, RL-NFR-07).
+
 ### Known gaps
 - See `docs/specifications/traceability.yaml` (`status: partial`).
-- Documented limitations: personal mode is single-process per data dir; the `signing.key` ACL is
-  not checked on Windows; the outbox is write-only and state/event/outbox writes are not atomic;
-  `maxParallelLabs` is per campaign; the policy file is PR-editable and not approvable; user
-  tokens have no revocation surface; the bundle gate does not compare `Manifest.Scope` beyond the
-  spec digest and project (see `docs/guides/operations.md`, `docs/guides/deployment.md`,
-  `docs/guides/ci-integration.md`).
+- Documented limitations: personal mode is single-process per data dir; the bundle gate does not
+  compare `Manifest.Scope` beyond the spec digest and project (see `docs/guides/operations.md`,
+  `docs/guides/deployment.md`, `docs/guides/ci-integration.md`).
