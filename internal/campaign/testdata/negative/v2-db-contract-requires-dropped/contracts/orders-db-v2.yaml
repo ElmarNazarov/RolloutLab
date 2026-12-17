@@ -1,0 +1,11 @@
+apiVersion: rolloutlab.io/v1
+kind: Contract
+id: orders-db-v2
+contractKind: db
+owner: team-orders
+version: "2"
+service: api
+serviceVersion: v2
+db:
+  requires: ["col:orders.created_at", "col:orders.shipping_status"]
+provenance: {kind: declared, reference: internal/campaign/testdata/negative/v2-db-contract-requires-dropped}
