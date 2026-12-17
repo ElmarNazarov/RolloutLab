@@ -207,10 +207,10 @@ entries:
     notes: RolloutBench v0 (model level) - 0 false MODEL_PASS on 59 unsafe orders; this is model-level evidence, not lab TESTED_PASS evidence.
     gaps: ["The lab-level known-negative fixture suite is one or two cases (TestWarehouseNegativeNulls, the PR-order negative control); the planned >= 60 lab campaigns of benchmarks/README.md are not built."]
   RL-NFR-07:
-    status: partial
-    artifacts: [internal/api/api.go]
-    tests: [internal/api/api_test.go::TestAPIFlow]
-    gaps: [No load test at 50 concurrent clients has been run.]
+    status: implemented
+    artifacts: [internal/api/api.go, docs/benchmarks/api-load.md]
+    tests: [internal/api/api_test.go::TestAPIFlow, internal/api/load_test.go::TestMetadataReadLoad]
+    notes: "50-client metadata read load test on PostgreSQL - 40,005 requests in 20 s, 0 errors, p95 71 ms (target 500 ms); one host, to be re-measured on the reference server (docs/benchmarks/api-load.md)."
   RL-NFR-08:
     status: partial
     artifacts: [internal/campaign/engine.go, internal/policy/policy.go]
