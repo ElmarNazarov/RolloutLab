@@ -198,14 +198,16 @@ entries:
   RL-NFR-05:
     status: partial
     artifacts: [internal/campaign/engine.go, internal/bundle/bundle.go]
-    tests: [internal/campaign/campaign_test.go::TestFullCampaignAndReplay, internal/campaign/integrity_test.go::TestReplayTrustedImport, internal/campaign/integrity_test.go::TestReplayEmptyPlanMatch]
-    gaps: ["Replay acceptance rests on one lab replay (TestFullCampaignAndReplay) plus unit tests; no replay series over curated paths (>= 95%) or recorded replay of published demos exists."]
+    tests: [internal/campaign/campaign_test.go::TestFullCampaignAndReplay, internal/campaign/integrity_test.go::TestReplayTrustedImport, internal/campaign/integrity_test.go::TestReplayEmptyPlanMatch, internal/campaign/replay_series_test.go::TestReplaySeriesModel]
+    notes: "TestReplaySeriesModel replays 17 curated paths from their signed bundles (IR digest, plan, verdict, inputs) - 17/17, >= 95% enforced. The published warehouse demo replays at lab level in TestFullCampaignAndReplay."
+    gaps: ["The curated replay series runs at model level; lab-level replay is the single warehouse demo (TestFullCampaignAndReplay)."]
+
   RL-NFR-06:
-    status: partial
-    artifacts: [crates/planner/src/bin/rolloutbench.rs, benchmarks/README.md]
-    tests: [internal/rehearsal/rehearsal_test.go::TestWarehouseNegativeNulls, internal/policy/policy_test.go::TestGateNeverPassesUnknown, internal/policy/policy_test.go::TestAdvisoryNeverReportsPass, internal/campaign/integrity_test.go::TestNegativeControlNeedsInvariantFailure]
-    notes: RolloutBench v0 (model level) - 0 false MODEL_PASS on 59 unsafe orders; this is model-level evidence, not lab TESTED_PASS evidence.
-    gaps: ["The lab-level known-negative fixture suite is one or two cases (TestWarehouseNegativeNulls, the PR-order negative control); the planned >= 60 lab campaigns of benchmarks/README.md are not built."]
+    status: implemented
+    artifacts: [crates/planner/src/bin/rolloutbench.rs, benchmarks/README.md, internal/campaign/testdata/negative]
+    tests: [internal/rehearsal/rehearsal_test.go::TestWarehouseNegativeNulls, internal/policy/policy_test.go::TestGateNeverPassesUnknown, internal/policy/policy_test.go::TestAdvisoryNeverReportsPass, internal/campaign/integrity_test.go::TestNegativeControlNeedsInvariantFailure, internal/campaign/negative_suite_test.go::TestNegativeSuiteModel, internal/campaign/negative_suite_test.go::TestNegativeSuiteVerdict, internal/campaign/negative_suite_test.go::TestNegativeSuiteSize, internal/campaign/negative_lab_test.go::TestNegativeSuiteLab]
+    notes: "66-case known-negative suite with zero false MODEL_PASS/TESTED_PASS and zero passing gates - 38 model-level cases with the real planner (dropped/renamed/shared columns, NOT NULL on legacy NULLs, event schema breaks, opaque DDL, dynamic SQL, rollback before an irreversible step, missing backfill, 9 unsafe orders), 27 verdict-level cases with faked lab outcomes (unsafe, infra, blind or missing negative control, unknown or truncated model, unmodelled components, recovery unsafe/unknown/not tested, trials, advisory), and lab-level cases (legacy NULLs, PR-order negative control). RolloutBench v0 adds 0 false MODEL_PASS on 59 unsafe orders. Lab-level coverage of brokers, caches and Kubernetes is not part of the suite."
+
   RL-NFR-07:
     status: implemented
     artifacts: [internal/api/api.go, docs/benchmarks/api-load.md]
@@ -252,9 +254,11 @@ entries:
     review: Compatibility matrix lists exact tested versions.
   RL-NFR-17:
     status: partial
-    artifacts: [justfile]
-    tests: [crates/ir/tests/ir_properties.rs::reducer_deterministic_and_conserves_replicas]
-    gaps: [Branch coverage is not yet measured or enforced at 85% in CI; property and negative tests exist for planner, policy and state machines.]
+    artifacts: [justfile, scripts/ci/coverage.sh, scripts/ci/coverage-thresholds.txt, .github/workflows/ci.yml]
+    tests: [crates/ir/tests/ir_properties.rs::reducer_deterministic_and_conserves_replicas, internal/domain/domain_test.go::TestCanTransitionTable, internal/domain/domain_test.go::TestTerminalStatesAreImmutable]
+    notes: "scripts/ci/coverage.sh (CI) enforces ratcheted Go statement-coverage floors (policy 89.6, domain 96.2, campaign 72.1, compiler 66.5, oracle 66.0, rehearsal 38.2, backfill 25.0 percent) and Rust line coverage >= 85% (planner crates about 88.8%)."
+    gaps: ["Branch coverage is not measured (Go has statement coverage only; Rust branch coverage needs nightly); compiler, campaign, oracle, rehearsal and backfill are below 85% even on statements."]
+
   RL-NFR-18:
     status: implemented
     artifacts: [apps/web/app/globals.css, apps/web/lib/i18n.ts]

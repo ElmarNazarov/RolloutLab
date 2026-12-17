@@ -1,0 +1,10 @@
+apiVersion: rolloutlab.io/v1
+kind: Contract
+id: orders-events-v2
+contractKind: event
+owner: team-orders
+version: "2"
+service: api
+serviceVersion: v2
+event: {channel: orders.events, writes: order.v2, reads: [order.v2]}
+provenance: {kind: declared, reference: internal/campaign/testdata/negative/event-new-reader-old-writer}

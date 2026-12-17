@@ -1,0 +1,11 @@
+# RL-NFR-17 statement-coverage floors (Go measures statements, not branches). Ratchet: raise, never
+# lower. Target: 85 % branch-aware coverage for critical control/policy/planner logic. Floors are the
+# levels measured without Docker lab tests (recorded 2026-12-17), rounded down.
+# package                 floor %
+internal/compiler         65
+internal/policy           88
+internal/campaign         70
+internal/oracle           64
+internal/rehearsal        35
+internal/domain           95
+internal/backfill         24

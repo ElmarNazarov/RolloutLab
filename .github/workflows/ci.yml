@@ -29,6 +29,11 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
+      # RL-NFR-17: line coverage of the planner crates (stable Rust: no branch coverage), floor 85 %.
+      - uses: taiki-e/install-action@v2
+        with: {tool: cargo-llvm-cov}
+      - run: rustup component add llvm-tools-preview
+      - run: COVERAGE_RUST=1 RUST_MIN_LINES=85 bash scripts/ci/coverage.sh
       - run: cargo run -q --release --locked -p rolloutlab-planner --bin rolloutbench > rolloutbench.json
       - run: cargo build --release --locked -p rolloutlab-planner
       - uses: actions/upload-artifact@v4
@@ -61,6 +66,13 @@ jobs:
           ROLLOUTLAB_PLANNER: ${{ github.workspace }}/bin/rolloutlab-planner
           ROLLOUTLAB_TEST_PG_DSN: postgres://postgres:ci-only@localhost:5432/rolloutlab?sslmode=disable
         run: go test -count=1 ./...
+      # RL-NFR-17: statement coverage (Go has no branch coverage) of the critical packages against the
+      # ratcheted floors in scripts/ci/coverage-thresholds.txt; target 85 % branch-aware.
+      - name: critical-logic coverage floors
+        env:
+          ROLLOUTLAB_PLANNER: ${{ github.workspace }}/bin/rolloutlab-planner
+          ROLLOUTLAB_TEST_PG_DSN: postgres://postgres:ci-only@localhost:5432/rolloutlab?sslmode=disable
+        run: bash scripts/ci/coverage.sh
       - name: lab tests (local Docker engine, internal networks only)
         env:
           ROLLOUTLAB_PLANNER: ${{ github.workspace }}/bin/rolloutlab-planner
