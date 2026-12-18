@@ -52,8 +52,17 @@ type Request struct {
 	Path      string         `json:"path,omitempty"`
 	Body      map[string]any `json:"body,omitempty"`
 	LedgerRef string         `json:"ledgerRef,omitempty"`
-	decl      *releases.WorkloadAction
-	targetSvc string
+	// Channel and EventClass describe a publish action (RL-FR-16).
+	Channel    string `json:"channel,omitempty"`
+	EventClass string `json:"eventClass,omitempty"`
+	// Duplicate delivers the event twice with the same message id (only on channels whose
+	// contracts allow duplicates); Pending marks an event of a class whose producers are all retired.
+	Duplicate bool `json:"duplicate,omitempty"`
+	Pending   bool `json:"pending,omitempty"`
+	// SkipReason explains a request planned but not executed (Kind "skip").
+	SkipReason string `json:"skipReason,omitempty"`
+	decl       *releases.WorkloadAction
+	targetSvc  string
 }
 
 // Outcome classifications.
@@ -78,6 +87,9 @@ type Outcome struct {
 	LatencyMs int64  `json:"latencyMs"`
 	Detail    string `json:"detail,omitempty"`
 	AckID     string `json:"ackId,omitempty"`
+	// AckStep is the step of the ledger entry a read was compared against (-1: none found). The
+	// oracle only counts reads of writes acknowledged before the read's window (RL-FR-23).
+	AckStep int `json:"ackStep,omitempty"`
 }
 
 // Ack is an acknowledged write.
@@ -93,6 +105,9 @@ type Ack struct {
 	// Seq is the request sequence number within its step; (Step, Seq) identifies the ledger entry.
 	Seq int       `json:"seq"`
 	At  time.Time `json:"at"`
+	// Channel is set for an acknowledged (routed) event: its effect is applied asynchronously by a
+	// consumer, so the oracle treats it as pending while the channel still holds events (RL-FR-16).
+	Channel string `json:"channel,omitempty"`
 }
 
 // Ref identifies this ledger entry independently of the database id, which a restore can reuse
@@ -345,15 +360,21 @@ func Plan(w *releases.Workload, seed int64, step int, phase string, versions map
 					}
 				}
 				req.Path = path
-				if len(act.Body) > 0 {
+				fields := act.Body
+				if act.Kind == "publish" {
+					// An event's payload is materialised like a request body (RL-FR-16).
+					fields = act.Payload
+					req.Channel, req.EventClass = act.Channel, act.EventClass
+				}
+				if len(fields) > 0 {
 					req.Body = map[string]any{}
-					keys := make([]string, 0, len(act.Body))
-					for k := range act.Body {
+					keys := make([]string, 0, len(fields))
+					for k := range fields {
 						keys = append(keys, k)
 					}
 					sort.Strings(keys)
 					for _, k := range keys {
-						v, _, good := generate(act.Body[k], r, ledger)
+						v, _, good := generate(fields[k], r, ledger)
 						if !good {
 							ok = false
 						}
@@ -361,7 +382,7 @@ func Plan(w *releases.Workload, seed int64, step int, phase string, versions map
 					}
 				}
 				if !ok {
-					req.Kind = "skip"
+					req.Kind, req.SkipReason = "skip", "no acknowledged write to reference yet"
 				}
 				out = append(out, req)
 			}
@@ -377,9 +398,25 @@ type Runner struct {
 	MaxRPS      float64
 	Targets     func(service, version string) []Target
 	Ledger      *Ledger
-	hosts       *LabHosts
-	mu          sync.Mutex
-	rr          map[string]int
+	// Publisher delivers publish actions to the lab broker; nil means the lab has no broker and
+	// publish actions are UNSUPPORTED outcomes (RL-FR-16).
+	Publisher Publisher
+	hosts     *LabHosts
+	mu        sync.Mutex
+	rr        map[string]int
+}
+
+// Event is one message a publish action delivers to a lab channel.
+type Event struct {
+	ID    string // message id, identical for a duplicate delivery
+	Class string // event class (schema version) the simulated producer writes
+	Body  []byte // JSON payload
+}
+
+// Publisher delivers events to a lab channel. routed is false when the broker accepted the event
+// but no queue received it.
+type Publisher interface {
+	Publish(ctx context.Context, channel string, ev Event) (routed bool, err error)
 }
 
 func NewRunner(w *releases.Workload, targets func(service, version string) []Target, ledger *Ledger) *Runner {
@@ -442,8 +479,13 @@ func (r *Runner) one(ctx context.Context, q Request) Outcome {
 	o := Outcome{Request: q}
 	switch q.Kind {
 	case "skip":
-		o.Class, o.Detail = Skipped, "no acknowledged write to reference yet"
+		o.Class, o.Detail = Skipped, q.SkipReason
+		if o.Detail == "" {
+			o.Detail = "no acknowledged write to reference yet"
+		}
 		return o
+	case "publish":
+		return r.publish(ctx, q)
 	case "http":
 	default:
 		o.Class, o.Detail = Unsupported, "action kind "+q.Kind+" is not executed by the HTTP runner"
@@ -511,6 +553,12 @@ func (r *Runner) one(ctx context.Context, q Request) Outcome {
 				Step: q.Step, Phase: q.Phase, Action: q.Action, Seq: q.Seq, At: domain.Now()})
 		}
 	}
+	if q.LedgerRef != "" {
+		o.AckStep = -1
+		if a, ok := r.Ledger.Get(q.LedgerRef); ok {
+			o.AckStep = a.Step
+		}
+	}
 	if o.Class == OK && len(d.Compare) > 0 && q.LedgerRef != "" {
 		if a, ok := r.Ledger.Get(q.LedgerRef); ok {
 			for _, f := range d.Compare {
@@ -520,6 +568,62 @@ func (r *Runner) one(ctx context.Context, q Request) Outcome {
 					break
 				}
 			}
+		}
+	}
+	return o
+}
+
+// publish delivers an event (twice for a duplicate delivery). A routed event is acknowledged: with an
+// ack declaration its id (taken from the payload) enters the ledger with its channel, so the oracle
+// checks that a consumer applied it (RL-FR-16).
+func (r *Runner) publish(ctx context.Context, q Request) Outcome {
+	o := Outcome{Request: q, Served: q.Version}
+	if r.Publisher == nil {
+		o.Class, o.Detail = Unsupported, "publish to "+q.Channel+": the lab has no event broker"
+		return o
+	}
+	if q.Channel == "" {
+		o.Class, o.Detail = Unsupported, "publish action without a channel"
+		return o
+	}
+	body, err := json.Marshal(q.Body)
+	if err != nil {
+		o.Class, o.Detail = Transport, err.Error()
+		return o
+	}
+	ev := Event{ID: fmt.Sprintf("rl-%d-%d", q.Step, q.Seq), Class: q.EventClass, Body: body}
+	deliveries := 1
+	if q.Duplicate {
+		deliveries = 2
+	}
+	start := time.Now()
+	for i := 0; i < deliveries; i++ {
+		routed, err := r.Publisher.Publish(ctx, q.Channel, ev)
+		if err != nil {
+			o.Class, o.Detail = Transport, "publish to "+q.Channel+": "+err.Error()
+			o.LatencyMs = time.Since(start).Milliseconds()
+			return o
+		}
+		if !routed {
+			o.Class, o.Detail = Transport, "event not routed: no queue receives channel "+q.Channel
+			o.LatencyMs = time.Since(start).Milliseconds()
+			return o
+		}
+	}
+	o.LatencyMs = time.Since(start).Milliseconds()
+	o.Class = OK
+	if q.Duplicate {
+		o.Detail = "delivered twice (duplicate delivery)"
+	}
+	if d := q.decl; d != nil && d.Ack != nil {
+		if id, ok := q.Body[d.Ack.IDField]; ok && id != nil {
+			o.AckID = fmt.Sprint(id)
+			fields := map[string]any{}
+			for _, f := range d.Ack.Fields {
+				fields[f] = q.Body[f]
+			}
+			r.Ledger.Add(Ack{ID: o.AckID, Table: d.Ack.Table, Key: d.Ack.IDField, Fields: fields, Version: q.Version,
+				Step: q.Step, Phase: q.Phase, Action: q.Action, Seq: q.Seq, At: domain.Now(), Channel: q.Channel})
 		}
 	}
 	return o
