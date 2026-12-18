@@ -67,6 +67,13 @@
               "migration"
             ]
           },
+          "engine": {
+            "description": "Infrastructure engine the launcher knows how to drive (readiness, event delivery, cache access).",
+            "enum": [
+              "rabbitmq",
+              "redis"
+            ]
+          },
           "service": {
             "type": "string",
             "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"

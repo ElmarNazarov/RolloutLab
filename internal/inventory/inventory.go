@@ -57,6 +57,10 @@ type ChannelUse struct {
 	Kind    string   `json:"kind"` // queue|cache
 	Writes  string   `json:"writes,omitempty"`
 	Reads   []string `json:"reads,omitempty"`
+	// DuplicatesAllowed and OutOfOrderAllowed come from the approved contract: the lab injects
+	// duplicate deliveries only on channels that allow them (RL-FR-16).
+	DuplicatesAllowed bool `json:"duplicatesAllowed,omitempty"`
+	OutOfOrderAllowed bool `json:"outOfOrderAllowed,omitempty"`
 }
 
 // VersionUsage is the per service-version compatibility summary consumed by the IR compiler.
@@ -453,7 +457,8 @@ func Build(reg *releases.Registry, spec releases.ReleaseSpec, opt Options) (*Inv
 					if ch == c.Cache {
 						kind = "cache"
 					}
-					vu.Channels = append(vu.Channels, ChannelUse{Channel: ch.Channel, Kind: kind, Writes: ch.Writes, Reads: ch.Reads})
+					vu.Channels = append(vu.Channels, ChannelUse{Channel: ch.Channel, Kind: kind, Writes: ch.Writes, Reads: ch.Reads,
+						DuplicatesAllowed: ch.DuplicatesAllowed, OutOfOrderAllowed: ch.OutOfOrderAllowed})
 					vu.Provenance = append(vu.Provenance, ref)
 				}
 			}

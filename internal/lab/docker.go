@@ -310,6 +310,16 @@ func (c *DockerClient) ContainerKill(ctx context.Context, id string) error {
 	return err
 }
 
+// ContainerPause freezes every process of a container (cgroup freezer); used by delay fault
+// injection: peers see their requests stall until ContainerUnpause (RL-FR-19).
+func (c *DockerClient) ContainerPause(ctx context.Context, id string) error {
+	return c.do(ctx, http.MethodPost, "/containers/"+url.PathEscape(id)+"/pause", nil, nil, nil)
+}
+
+func (c *DockerClient) ContainerUnpause(ctx context.Context, id string) error {
+	return c.do(ctx, http.MethodPost, "/containers/"+url.PathEscape(id)+"/unpause", nil, nil, nil)
+}
+
 func (c *DockerClient) ContainerRemove(ctx context.Context, id string) error {
 	err := c.do(ctx, http.MethodDelete, "/containers/"+url.PathEscape(id), url.Values{"force": {"true"}, "v": {"true"}}, nil, nil)
 	if isStatus(err, 404) {
@@ -433,12 +443,21 @@ const MaxExecOutput = 256 << 20
 
 // Exec runs a fixed argv inside a container (never through a shell), optionally feeding stdin.
 func (c *DockerClient) Exec(ctx context.Context, id string, argv []string, env []string, stdin []byte) (*ExecResult, error) {
+	return c.ExecAs(ctx, id, "", argv, env, stdin)
+}
+
+// ExecAs is Exec as the given container user ("" is the image's user).
+func (c *DockerClient) ExecAs(ctx context.Context, id, user string, argv []string, env []string, stdin []byte) (*ExecResult, error) {
 	var created struct {
 		ID string `json:"Id"`
 	}
-	if err := c.do(ctx, http.MethodPost, "/containers/"+url.PathEscape(id)+"/exec", nil, map[string]any{
+	body := map[string]any{
 		"Cmd": argv, "Env": env, "AttachStdout": true, "AttachStderr": true, "AttachStdin": stdin != nil, "Tty": false,
-	}, &created); err != nil {
+	}
+	if user != "" {
+		body["User"] = user
+	}
+	if err := c.do(ctx, http.MethodPost, "/containers/"+url.PathEscape(id)+"/exec", nil, body, &created); err != nil {
 		return nil, err
 	}
 	res, err := c.execStart(ctx, created.ID, stdin)

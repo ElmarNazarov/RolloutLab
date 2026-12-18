@@ -48,7 +48,16 @@ type ContainerDecl struct {
 	MemoryMB int               `json:"memoryMb,omitempty"`
 	CPUs     float64           `json:"cpus,omitempty"`
 	Tmpfs    []string          `json:"tmpfs,omitempty"`
+	// Engine names infrastructure the launcher can drive (EngineRabbitMQ, EngineRedis); empty for
+	// anything else, which is started but never exercised beyond reachability.
+	Engine string `json:"engine,omitempty"`
 }
+
+// Infrastructure engines the lab drives (RL-FR-16, RL-FR-17).
+const (
+	EngineRabbitMQ = "rabbitmq"
+	EngineRedis    = "redis"
+)
 
 type Manifest struct {
 	APIVersion string `json:"apiVersion"`
@@ -107,6 +116,9 @@ type Instance struct {
 	Host    string `json:"host"`  // unique container name the worker dials (see start)
 	Alias   string `json:"alias"` // stable in-lab alias (e.g. api-v1-0), identical across labs
 	Port    int    `json:"port,omitempty"`
+	// Aliases are every in-lab alias of the instance (restored when a partition heals).
+	Aliases []string `json:"aliases,omitempty"`
+	Engine  string   `json:"engine,omitempty"`
 }
 
 // Lab is a provisioned isolated environment.
@@ -172,6 +184,20 @@ func (l *Lab) Replicas(service, version string) []*Instance {
 	return out
 }
 
+// ByAlias returns the instance with the given in-lab alias (infrastructure and out-of-scope
+// services are aliased by their declared name).
+func (l *Lab) ByAlias(alias string) *Instance {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	var out *Instance
+	for _, in := range l.Instances {
+		if in.Alias == alias && (out == nil || in.Name < out.Name) {
+			out = in
+		}
+	}
+	return out
+}
+
 func (l *Lab) ByRole(role string) *Instance {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -197,6 +223,14 @@ type Runtime interface {
 	Kill(ctx context.Context, l *Lab, in *Instance) error
 	Exec(ctx context.Context, l *Lab, in *Instance, argv []string, stdin []byte) (*ExecResult, error)
 	Logs(ctx context.Context, l *Lab, in *Instance) (string, error)
+	// Network faults (RL-FR-19). Partition disconnects an instance from the lab network (peers'
+	// requests time out) and Heal reconnects it with its aliases; Freeze stalls every process of the
+	// instance (peers' requests are delayed) and Thaw resumes it. Lab-only: the instance is always
+	// a container of this lab.
+	Partition(ctx context.Context, l *Lab, in *Instance) error
+	Heal(ctx context.Context, l *Lab, in *Instance) error
+	Freeze(ctx context.Context, l *Lab, in *Instance) error
+	Thaw(ctx context.Context, l *Lab, in *Instance) error
 	Down(ctx context.Context, l *Lab) error
 	Reap(ctx context.Context, now time.Time, active func(labID string) bool) ([]string, error)
 }
@@ -404,7 +438,8 @@ func (d *DockerRuntime) start(ctx context.Context, l *Lab, c ContainerDecl, inde
 	// The worker joins several lab networks at once (parallel labs), where shared aliases such as
 	// "postgres" are ambiguous. It therefore addresses instances by their globally unique container
 	// name; the aliases stay for traffic inside the lab network.
-	in := &Instance{Name: name, ID: id, Role: c.Role, Service: c.Service, Version: c.Version, Index: index, Host: name, Alias: aliases[0], Port: c.Port}
+	in := &Instance{Name: name, ID: id, Role: c.Role, Service: c.Service, Version: c.Version, Index: index, Host: name, Alias: aliases[0], Port: c.Port,
+		Aliases: append([]string(nil), aliases...), Engine: c.Engine}
 	l.mu.Lock()
 	l.Instances[name] = in
 	l.mu.Unlock()
@@ -434,6 +469,19 @@ func (d *DockerRuntime) waitReady(ctx context.Context, l *Lab, in *Instance, c C
 					return nil
 				}
 			}
+		} else if argv := engineReady(c.Engine); argv != nil {
+			// Engines the lab drives are ready only when they answer, not when the process started:
+			// services connect to them at start-up (RL-FR-16, RL-FR-17). Fixed argv, no shell.
+			ok := true
+			for _, a := range argv {
+				if r, err := d.C.ExecAs(ctx, in.ID, execUser(c.Engine, a), a, nil, nil); err != nil || r.ExitCode != 0 {
+					ok = false
+					break
+				}
+			}
+			if ok {
+				return nil
+			}
 		} else if ci.State.Health == nil || ci.State.Health.Status == "healthy" {
 			return nil
 		}
@@ -444,6 +492,17 @@ func (d *DockerRuntime) waitReady(ctx context.Context, l *Lab, in *Instance, c C
 		}
 	}
 	return domain.E(domain.CodeInconclusive, "%s not ready within 90s", in.Name)
+}
+
+// engineReady is the readiness probe of an engine the lab drives (nil: container state only).
+func engineReady(engine string) [][]string {
+	switch engine {
+	case EngineRabbitMQ:
+		return [][]string{{"rabbitmq-diagnostics", "-q", "check_running"}, {"rabbitmq-diagnostics", "-q", "check_port_listener", strconv.Itoa(BrokerAdminPort)}}
+	case EngineRedis:
+		return [][]string{{"redis-cli", "-h", "127.0.0.1", "ping"}}
+	}
+	return nil
 }
 
 func tail(s string, n int) string {
@@ -489,11 +548,43 @@ func (d *DockerRuntime) Kill(ctx context.Context, l *Lab, in *Instance) error {
 }
 
 func (d *DockerRuntime) Exec(ctx context.Context, l *Lab, in *Instance, argv []string, stdin []byte) (*ExecResult, error) {
-	return d.C.Exec(ctx, in.ID, argv, nil, stdin)
+	return d.C.ExecAs(ctx, in.ID, execUser(in.Engine, argv), argv, nil, stdin)
+}
+
+// execUser is the container user an exec runs as. RabbitMQ CLI tools run as the broker's own user:
+// run as root they would create the Erlang cookie in the broker's home before the server does,
+// and the server could then no longer read it and would fail to boot.
+func execUser(engine string, argv []string) string {
+	if engine == EngineRabbitMQ && len(argv) > 0 && strings.HasPrefix(argv[0], "rabbitmq") {
+		return "rabbitmq"
+	}
+	return ""
 }
 
 func (d *DockerRuntime) Logs(ctx context.Context, l *Lab, in *Instance) (string, error) {
 	return d.C.Logs(ctx, in.ID, 200)
+}
+
+// Partition disconnects the instance from the lab network (RL-FR-19).
+func (d *DockerRuntime) Partition(ctx context.Context, l *Lab, in *Instance) error {
+	return d.C.NetworkDisconnect(ctx, l.Network, in.ID)
+}
+
+// Heal reconnects a partitioned instance with all of its aliases.
+func (d *DockerRuntime) Heal(ctx context.Context, l *Lab, in *Instance) error {
+	aliases := in.Aliases
+	if len(aliases) == 0 && in.Alias != "" {
+		aliases = []string{in.Alias}
+	}
+	return d.C.NetworkConnect(ctx, l.Network, in.ID, aliases)
+}
+
+func (d *DockerRuntime) Freeze(ctx context.Context, l *Lab, in *Instance) error {
+	return d.C.ContainerPause(ctx, in.ID)
+}
+
+func (d *DockerRuntime) Thaw(ctx context.Context, l *Lab, in *Instance) error {
+	return d.C.ContainerUnpause(ctx, in.ID)
 }
 
 // clearStale removes objects of an earlier lab with this ID when every one of them carries an
