@@ -311,8 +311,22 @@ func Build(labID, project string, inv *inventory.Inventory, images map[string]st
 			c.Port = 5672
 			// Broker URLs are rewritten to this identity (labURL).
 			c.Env = map[string]string{"RABBITMQ_DEFAULT_USER": DBUser, "RABBITMQ_DEFAULT_PASS": LabSecretValue}
+			if imageIs(s.Image, "rabbitmq") {
+				// The management API delivers workload events to lab channels (RL-FR-16). The
+				// plugins file lives on the data tmpfs: the root filesystem is read-only.
+				c.Engine = EngineRabbitMQ
+				c.Env["RABBITMQ_ENABLED_PLUGINS_FILE"] = "/var/lib/rabbitmq/enabled_plugins"
+				c.Env["RABBITMQ_ENABLED_PLUGINS"] = "rabbitmq_management"
+			} else {
+				notes = append(notes, fmt.Sprintf(UnknownNotePrefix+"out-of-scope broker %s (image %s) is not a RabbitMQ broker: lab events are not delivered to it", s.Name, s.Image))
+			}
 		case "cache":
 			c.Port = 6379
+			if imageIs(s.Image, "redis") || imageIs(s.Image, "valkey") {
+				c.Engine = EngineRedis
+			} else {
+				notes = append(notes, fmt.Sprintf(UnknownNotePrefix+"out-of-scope cache %s (image %s) is not a Redis-protocol cache: flag mirroring and invalidation are not exercised", s.Name, s.Image))
+			}
 		}
 		m.Containers = append(m.Containers, c)
 	}
@@ -346,6 +360,22 @@ func Build(labID, project string, inv *inventory.Inventory, images map[string]st
 		return m, nil, err
 	}
 	return m, notes, nil
+}
+
+// imageIs reports whether an image reference names the given repository (last path element,
+// before tag or digest), e.g. "docker.io/library/rabbitmq:4.0-alpine" is "rabbitmq".
+func imageIs(ref, repo string) bool {
+	r := strings.ToLower(ref)
+	if i := strings.Index(r, "@"); i >= 0 {
+		r = r[:i]
+	}
+	if i := strings.LastIndex(r, "/"); i >= 0 {
+		r = r[i+1:]
+	}
+	if i := strings.Index(r, ":"); i >= 0 {
+		r = r[:i]
+	}
+	return r == repo
 }
 
 // scratch is /tmp plus the paths the workload declares writable (RL-FR-11): each becomes a
