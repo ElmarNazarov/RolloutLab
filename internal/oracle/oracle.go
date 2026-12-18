@@ -42,6 +42,10 @@ type Observations struct {
 	// workload.Ack.Ref (ledger entry), never by database id: a restore can rewind a sequence so a
 	// new acknowledged write reuses a lost id, and that new write must still be checked (RL-FR-23).
 	ExcludedAcks map[string]bool
+	// Pending is the broker's observed depth (ready plus unacknowledged events) per channel after the
+	// window settled; nil means the lab has no broker observation. A negative depth marks a channel
+	// whose depth could not be read (RL-FR-16).
+	Pending map[string]int
 }
 
 type Result struct {
@@ -101,6 +105,8 @@ func Evaluate(ctx context.Context, inv releases.Invariant, o Observations) Resul
 			readAfterWrite(&r, o)
 		case "p95LatencyMs":
 			latency(&r, inv, args, o)
+		case "queueLag":
+			queueLag(&r, args, o)
 		case "readyReplicas":
 			ready(&r, args, o)
 		case "notNull":
@@ -137,6 +143,9 @@ func ackedPresent(ctx context.Context, r *Result, args map[string]any, o Observa
 	table, key := str(args, "table"), str(args, "key")
 	var ids []string
 	seen := map[string]bool{}
+	// channelOf maps an id acknowledged as a routed event to its channel: its effect is written
+	// asynchronously by a consumer, so while the channel still holds events it may be pending, not lost.
+	channelOf := map[string]string{}
 	for _, a := range o.Ledger {
 		// Only acks recorded for this table (legacy acks without a table are assumed to be).
 		if a.Table != "" && a.Table != table {
@@ -147,6 +156,9 @@ func ackedPresent(ctx context.Context, r *Result, args map[string]any, o Observa
 		}
 		seen[a.ID] = true
 		ids = append(ids, a.ID)
+		if a.Channel != "" {
+			channelOf[a.ID] = a.Channel
+		}
 	}
 	if len(ids) == 0 {
 		r.Status, r.Detail = Inconclusive, "no acknowledged writes to check"
@@ -162,18 +174,29 @@ func ackedPresent(ctx context.Context, r *Result, args map[string]any, o Observa
 	for _, row := range rows {
 		present[fmt.Sprint(row[0])] = true
 	}
-	var missing []string
+	var missing, pending []string
 	for _, id := range ids {
 		if !present[id] {
+			if ch := channelOf[id]; ch != "" && o.Pending != nil && o.Pending[ch] != 0 {
+				pending = append(pending, id)
+				continue
+			}
 			missing = append(missing, id)
 		}
 	}
-	r.Observed = map[string]any{"acked": len(ids), "missing": len(missing), "excluded": len(o.ExcludedAcks)}
+	r.Observed = map[string]any{"acked": len(ids), "missing": len(missing), "pending": len(pending), "excluded": len(o.ExcludedAcks)}
 	if len(missing) > 0 {
 		sort.Strings(missing)
 		r.Status = Fail
 		r.Detail = fmt.Sprintf("%d of %d acknowledged writes missing from %s", len(missing), len(ids), table)
 		r.Evidence = append(r.Evidence, "missing ids: "+strings.Join(missing[:min(20, len(missing))], ","))
+		return
+	}
+	if len(pending) > 0 {
+		sort.Strings(pending)
+		r.Status = Inconclusive
+		r.Detail = fmt.Sprintf("%d acknowledged events not yet applied to %s while their channel still holds events", len(pending), table)
+		r.Evidence = append(r.Evidence, "pending ids: "+strings.Join(pending[:min(20, len(pending))], ","))
 		return
 	}
 	r.Status, r.Detail = Pass, fmt.Sprintf("%d acknowledged writes present", len(ids))
@@ -230,31 +253,73 @@ func errorRate(r *Result, inv releases.Invariant, args map[string]any, o Observa
 	r.Status, r.Detail = Pass, fmt.Sprintf("error rate %.3f over %d actions", rate, len(outs))
 }
 
+// readAfterWrite judges reads of acknowledged writes. Only reads compared against a write that
+// was acknowledged before this window started (Outcome.AckStep < Outcome.Step) are evidence: a read
+// of a write from the same window could pass on the replica's own fresh write and says nothing
+// about what the versions under test wrote earlier. Violations fail whichever window wrote the
+// ack (RL-FR-23; recovery windows additionally plan only pre-recovery writes, see planLedger).
 func readAfterWrite(r *Result, o Observations) {
-	reads, bad := 0, 0
+	reads, bad, same := 0, 0, 0
 	var ev []string
 	for _, x := range phaseOutcomes(o) {
 		if x.LedgerRef == "" {
 			continue
 		}
-		reads++
 		if x.Class == workload.Mismatch || x.Class == workload.LostAck {
 			bad++
 			if len(ev) < 10 {
 				ev = append(ev, fmt.Sprintf("seq %d %s via %s: %s", x.Seq, x.Path, x.Replica, x.Detail))
 			}
+			continue
 		}
+		if x.AckStep < 0 || x.AckStep >= x.Step {
+			same++
+			continue
+		}
+		reads++
 	}
-	r.Observed = map[string]any{"reads": reads, "violations": bad}
+	r.Observed = map[string]any{"reads": reads, "violations": bad, "sameWindow": same}
 	r.Evidence = ev
 	switch {
-	case reads == 0:
-		r.Status, r.Detail = Inconclusive, "no reads of acknowledged writes in this window"
-		r.Sparse = true
 	case bad > 0:
-		r.Status, r.Detail = Fail, fmt.Sprintf("%d of %d reads did not return the acknowledged write", bad, reads)
+		r.Status, r.Detail = Fail, fmt.Sprintf("%d of %d reads did not return the acknowledged write", bad, reads+bad+same)
+	case reads == 0:
+		r.Status, r.Detail = Inconclusive, "no reads of writes acknowledged before this window"
+		r.Sparse = true
 	default:
-		r.Status, r.Detail = Pass, fmt.Sprintf("%d reads consistent", reads)
+		r.Status, r.Detail = Pass, fmt.Sprintf("%d reads of earlier writes consistent", reads)
+	}
+}
+
+// queueLag judges the events still pending per channel after the window settled (RL-FR-16).
+func queueLag(r *Result, args map[string]any, o Observations) {
+	if len(o.Pending) == 0 {
+		r.Status, r.Detail = Inconclusive, "no broker observation (no event channel observed in the lab)"
+		return
+	}
+	max := int(num(args, "max"))
+	chs := make([]string, 0, len(o.Pending))
+	for ch := range o.Pending {
+		chs = append(chs, ch)
+	}
+	sort.Strings(chs)
+	r.Observed = map[string]any{"pending": o.Pending}
+	var over, unknown []string
+	for _, ch := range chs {
+		switch n := o.Pending[ch]; {
+		case n < 0:
+			unknown = append(unknown, ch)
+		case n > max:
+			over = append(over, fmt.Sprintf("%s=%d", ch, n))
+		}
+	}
+	switch {
+	case len(over) > 0:
+		r.Status, r.Detail = Fail, fmt.Sprintf("pending events above %d: %s", max, strings.Join(over, ", "))
+	case len(unknown) > 0:
+		r.Status, r.Detail = Inconclusive, "queue depth not observable for "+strings.Join(unknown, ", ")
+	default:
+		r.Status, r.Detail = Pass, fmt.Sprintf("%d channels at most %d pending events", len(chs), max)
 	}
 }
 
