@@ -144,6 +144,14 @@ type session struct {
 	flags   map[string]bool
 	// recoveryRound varies the seed of extended recovery windows (see Env.trial).
 	recoveryRound int
+	// broker and cache drive the lab's RabbitMQ broker and Redis cache (nil when absent).
+	broker *lab.Broker
+	cache  *lab.Cache
+	events eventModel
+	// produced are the event classes with an active producer in the previous window.
+	produced map[string]bool
+	// injected are the ids of the workload faults injected so far.
+	injected map[string]bool
 }
 
 func (e *Env) emit(t *Trace, ev Event) {
@@ -187,6 +195,7 @@ func (e *Env) open(ctx context.Context, labID string) (*session, error) {
 		return nil, err
 	}
 	s.l = l
+	s.connectChannels()
 	e.emit(t, Event{Kind: "lab.up", Detail: fmt.Sprintf("%d infrastructure containers", len(l.Instances)), DurationMs: time.Since(start).Milliseconds()})
 	dsn := e.DSN
 	if dsn == "" {
@@ -218,6 +227,10 @@ func (e *Env) open(ctx context.Context, labID string) (*session, error) {
 			return nil, err
 		}
 		s.flags[f.Name] = f.Initial
+		if err := s.mirrorFlag(ctx, f.Name, f.Initial); err != nil {
+			s.close(ctx)
+			return nil, err
+		}
 	}
 	for _, svc := range e.Inventory.Services {
 		for i := 0; i < max(svc.OldReplicas, 1); i++ {
@@ -227,7 +240,14 @@ func (e *Env) open(ctx context.Context, labID string) (*session, error) {
 			}
 		}
 	}
+	if err := s.ensureChannels(ctx); err != nil {
+		s.close(ctx)
+		return nil, err
+	}
 	s.runner = workload.NewRunner(e.Workload, s.targets, s.ledger)
+	if s.broker != nil {
+		s.runner.Publisher = s.broker
+	}
 	e.emit(t, Event{Kind: "lab.ready", Detail: "baseline, fixture and old revision running", DurationMs: time.Since(start).Milliseconds()})
 	return s, nil
 }
@@ -389,10 +409,16 @@ func (s *session) apply(ctx context.Context, step int, action string) error {
 			return err
 		}
 		s.flags[name] = on
+		if err := s.mirrorFlag(ctx, name, on); err != nil {
+			return err
+		}
+		act, _ := s.active()
+		s.env.emit(s.trace, Event{Kind: "flag.toggled", Step: step, Action: action, Detail: fmt.Sprintf("%s=%v while serving %v", name, on, act)})
 		return nil
-	case "drain", "invalidate":
-		s.trace.Unsupported = append(s.trace.Unsupported, fmt.Sprintf("step %d %s: channel actions need a broker/cache runtime (compose-pg-rabbitmq)", step, action))
-		return nil
+	case "drain":
+		return s.drain(ctx, step, target)
+	case "invalidate":
+		return s.invalidate(ctx, step, target)
 	}
 	return domain.E(domain.CodeInvalidInput, "action kind %s is not in the approved catalog", kind)
 }
@@ -434,8 +460,9 @@ func (s *session) migrate(ctx context.Context, id string, failAfter int) error {
 			return domain.E(domain.CodeInvalidInput, "recipe %s has no backfill", r.ID)
 		}
 		for _, f := range s.env.Workload.Faults {
-			if f.Kind == "backfill-interrupt" && (f.Target == id || f.Target == r.ID) && failAfter == 0 {
+			if faultKind(f.Kind) == "partialBackfill" && (f.Target == id || f.Target == r.ID) && failAfter == 0 {
 				failAfter = max(f.AfterBatches, 1)
+				s.markInjected(f.ID)
 			}
 		}
 		rep, err := backfill.Run(ctx, s.db.Pool, *r.Backfill, backfill.Options{RunID: id, FailAfterBatches: failAfter})
@@ -496,7 +523,7 @@ func (e *stepFailure) Error() string { return e.msg }
 // fault injection at a step boundary (kill one replica abruptly; it is replaced by the same version).
 func (s *session) faults(ctx context.Context, step int) {
 	for _, f := range s.env.Workload.Faults {
-		if f.Kind != "kill-replica" || f.AtStep != step {
+		if faultKind(f.Kind) != "crash" || f.AtStep != step {
 			continue
 		}
 		reps := s.l.Replicas(f.Target, "")
@@ -505,6 +532,7 @@ func (s *session) faults(ctx context.Context, step int) {
 		}
 		victim := reps[0]
 		if err := s.env.Runtime.Kill(ctx, s.l, victim); err == nil {
+			s.markInjected(f.ID)
 			s.env.emit(s.trace, Event{Kind: "fault.injected", Step: step, Detail: "killed " + victim.Name})
 			_ = s.startReplica(ctx, victim.Service, victim.Version)
 		}
@@ -542,8 +570,16 @@ func (s *session) window(ctx context.Context, afterSteps, total int, recovery bo
 		seedStep += 1000 * (1 + s.recoveryRound)
 	}
 	reqs := workload.Plan(s.env.Workload, s.env.Seed, seedStep, phase, act, planLedger(s.ledger.Snapshot(), afterSteps, recovery), count)
+	_, classes := s.env.publishes()
+	produced, pending := s.events.shapeEvents(reqs, classes, act, s.produced)
+	s.produced = produced
+	if len(pending) > 0 {
+		s.env.emit(s.trace, Event{Kind: "events.pending", Step: afterSteps, Detail: "pending old events of retired producers: " + strings.Join(pending, ", ")})
+	}
 	outs := s.runner.Run(ctx, reqs)
 	s.trace.Outcomes = append(s.trace.Outcomes, outs...)
+	s.unsupportedOutcomes(afterSteps, outs)
+	depths := s.settle(ctx, afterSteps, reqs)
 	_, readyAfter := s.active()
 	for k, v := range readyAfter {
 		if v < ready[k] {
@@ -551,7 +587,7 @@ func (s *session) window(ctx context.Context, afterSteps, total int, recovery bo
 		}
 	}
 	cp := Checkpoint{AfterSteps: afterSteps, Phase: phase, Active: act, Ready: ready, Actions: len(outs)}
-	obs := oracle.Observations{Phase: phase, Step: afterSteps, Outcomes: outs, Ledger: s.ledger.Snapshot(), ReadyReplicas: ready, DB: s.db, ExcludedAcks: excluded}
+	obs := oracle.Observations{Phase: phase, Step: afterSteps, Outcomes: outs, Ledger: s.ledger.Snapshot(), ReadyReplicas: ready, DB: s.db, ExcludedAcks: excluded, Pending: depths}
 	for _, inv := range s.env.Invariants {
 		cp.Results = append(cp.Results, oracle.Evaluate(ctx, inv, obs))
 	}
@@ -632,6 +668,10 @@ func (e *Env) Run(ctx context.Context, actions []string, opt RunOptions) *Trace 
 	defer s.close(ctx)
 	s.trace.Actions = actions
 	e.drive(ctx, s, actions, opt)
+	if s.trace.CompletedTo == len(actions) && s.trace.Failure == "" && s.trace.InfraError == "" {
+		// A declared fault this complete run never injected was not tested (RL-FR-19).
+		s.trace.Unsupported = append(s.trace.Unsupported, s.uninjectedFaults()...)
+	}
 	return s.trace
 }
 
@@ -664,7 +704,12 @@ func (e *Env) drive(ctx context.Context, s *session, actions []string, opt RunOp
 			return
 		}
 		s.trace.CompletedTo = i + 1
+		heal := s.netFaults(ctx, i+1)
 		cp := s.window(ctx, i+1, len(actions), false, nil)
+		if err := heal(); err != nil {
+			s.trace.InfraError = fmt.Sprintf("step %d: %v", i+1, err)
+			return
+		}
 		if snap[i+1] {
 			if err := s.snapshot(ctx, i+1); err != nil {
 				s.trace.InfraError = err.Error()
