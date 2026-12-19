@@ -7,12 +7,13 @@ import { apiBase, sessionToken } from "@/lib/session";
 // Next decodes the catch-all segments, so every check runs per decoded segment and every segment is
 // re-encoded before it is forwarded: a segment can never introduce '/', '?', '#' or '%' upstream.
 // SEGMENT admits identifiers and member subjects with RFC 5322 atext characters (user:a+b@example.com).
-const ROOTS = new Set(["projects", "capabilities", "worker-pools"]);
+const ROOTS = new Set(["projects", "capabilities", "worker-pools", "tokens"]);
 const SEGMENT = /^[A-Za-z0-9._:@+=!$&'*~-]+$/;
 const encodeSegment = (s: string) => encodeURIComponent(s).replace(/%(3A|40|2B|3D|24|26)/gi, (m) => decodeURIComponent(m));
 function allowed(path: string[]): boolean {
   if (path.length === 0 || !ROOTS.has(path[0])) return false;
-  if (path[0] !== "projects" && path.length !== 1) return false;
+  // /tokens and /tokens/{principal} (user tokens, RL-FR-01); other non-project roots are one segment.
+  if (path[0] === "tokens" ? path.length > 2 : path[0] !== "projects" && path.length !== 1) return false;
   return path.every((p) => SEGMENT.test(p) && p !== "." && p !== "..");
 }
 const MAX_BODY = 32 << 20;

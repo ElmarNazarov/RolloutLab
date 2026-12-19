@@ -6,6 +6,8 @@ import { EvidenceView } from "./EvidenceView";
 import { useT } from "./I18n";
 import { Matrix, type CandidateRow } from "./Matrix";
 import { Provenance } from "./Provenance";
+import { RecoveryLab, type TrialSpec } from "./RecoveryLab";
+import { ServiceGraph } from "./ServiceGraph";
 import { StateGraph, type PlanGraph } from "./StateGraph";
 import { Timeline, type Ev } from "./Timeline";
 import { Verdict } from "./Verdict";
@@ -22,11 +24,11 @@ interface Gate { passed: boolean; exitCode: number; mode: string; outcome: strin
 interface Campaign {
   id: string; project: string; release: string; state: string; verdict: string; mode: string; attempt: number;
   pendingApproval?: Approvable[]; waitingFor?: { kind: string; ref: string; need: string }[]; bundleId?: string;
-  error?: { code: string; message: string }; summary?: { gate: Gate; selectedCandidate?: string };
+  error?: { code: string; message: string }; summary?: { gate: Gate; selectedCandidate?: string }; trial?: TrialSpec | null;
 }
 interface Result {
   verdict: string; selectedCandidate: string | null; candidates: CandidateRow[]; negativeControl: string; gate: Gate;
-  digests: Record<string, string>;
+  digests: Record<string, string>; trial?: TrialSpec | null;
   coverage: {
     model?: string; statement?: string; proofScope?: { statement?: string };
     gaps?: CoverageGap[] | null; untested?: string[]; unsupported?: string[]; excluded?: { kind: string; ref: string; need: string }[];
@@ -107,6 +109,8 @@ export function CampaignView({ project, campaign }: { project: string; campaign:
   }
   const gate = res?.gate ?? c?.summary?.gate;
   const statement = res?.coverage.statement ?? res?.coverage.proofScope?.statement;
+  // On-demand recovery trials (RL-FR-29) never gate as pass, whatever the stored gate says.
+  const trial = res?.trial ?? c?.trial ?? null;
   return (
     <>
       <h1>{campaign}</h1>
@@ -118,7 +122,7 @@ export function CampaignView({ project, campaign }: { project: string; campaign:
           <dl className="kv" aria-live="polite">
             <dt>{t("state")}</dt><dd>{c.state} <small>(attempt {c.attempt}, {c.mode})</small></dd>
             <dt>{t("verdict")}</dt><dd><Verdict value={c.verdict} label={t("verdict")} /></dd>
-            {gate && (<><dt>{t("gate")}</dt><dd><Verdict value={gate.outcome} /> {gate.passed ? t("passed") : t("blocked")} · exit {gate.exitCode} · {gate.mode}</dd></>)}
+            {trial ? (<><dt>{t("gate")}</dt><dd><Verdict value="RECOVERY_TRIALS_ONLY" /> {t("trialsOnly")}</dd></>) : gate && (<><dt>{t("gate")}</dt><dd><Verdict value={gate.outcome} /> {gate.passed ? t("passed") : t("blocked")} · exit {gate.exitCode} · {gate.mode}</dd></>)}
             {res && (<><dt>{t("selected")}</dt><dd>{res.selectedCandidate ?? "—"}</dd><dt>{t("negativeControl")}</dt><dd>{res.negativeControl}</dd></>)}
             {c.error && (<><dt>{t("error")}</dt><dd className="error">{c.error.code}: {c.error.message}</dd></>)}
           </dl>
@@ -135,6 +139,7 @@ export function CampaignView({ project, campaign }: { project: string; campaign:
             <>
               <h2>{t("matrix")}</h2>
               <Matrix candidates={res.candidates} selected={res.selectedCandidate} />
+              <RecoveryLab project={project} campaign={campaign} candidates={res.candidates} trial={trial} />
               <section aria-labelledby="cov">
                 <h2 id="cov">{t("coverage")}</h2>
                 {statement && <p>{statement} <Provenance kind="modeled" /></p>}
@@ -182,7 +187,12 @@ export function CampaignView({ project, campaign }: { project: string; campaign:
           )}
           <section aria-labelledby="graph-h">
             <h2 id="graph-h">{t("stateGraph")}</h2>
-            {graph ? <StateGraph graph={graph} /> : <button type="button" onClick={() => void loadGraph()}>{t("showGraph")}</button>}
+            {graph ? (
+              <>
+                <StateGraph graph={graph} />
+                <ServiceGraph candidates={graph.candidates ?? []} />
+              </>
+            ) : <button type="button" onClick={() => void loadGraph()}>{t("showGraph")}</button>}
           </section>
           <Timeline events={events} />
         </>

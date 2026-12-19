@@ -40,6 +40,15 @@ describe("API proxy path handling", () => {
     expect(decodeURIComponent(new URL(upstream[0]).pathname)).toBe("/v1/projects/demo/members/user:o'neil=x~y!z@example.com");
   });
 
+  it("forwards GET /tokens and DELETE /tokens/{principal} and refuses deeper token paths", async () => {
+    expect((await call("GET", ["tokens"])).status).toBe(200);
+    expect((await call("DELETE", ["tokens", "prn_u1"])).status).toBe(200);
+    expect(upstream.map((u) => new URL(u).pathname)).toEqual(["/v1/tokens", "/v1/tokens/prn_u1"]);
+    expect((await call("GET", ["tokens", "prn_u1", "x"])).status).toBe(404);
+    expect((await call("GET", ["worker-pools", "x"])).status).toBe(404);
+    expect(upstream).toHaveLength(2);
+  });
+
   it.each([
     [["projects", "demo", "..", "admin"]],
     [["projects", "."]],

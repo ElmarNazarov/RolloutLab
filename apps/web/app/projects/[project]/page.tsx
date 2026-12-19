@@ -29,6 +29,9 @@ export default function ProjectPage({ params }: { params: Promise<{ project: str
       <nav aria-label={project} className="row">
         <Link href={`/projects/${p}/members`}>{t("members")}</Link>
         <Link href={`/projects/${p}/audit`}>{t("audit")}</Link>
+        <Link href={`/projects/${p}/bundles`}>{t("bundles")}</Link>
+        <Link href={`/projects/${p}/ops`}>{t("ops")}</Link>
+        <Link href={`/projects/${p}/settings`}>{t("settings")}</Link>
       </nav>
       {err && <p role="alert" className="error">{err}</p>}
       <ReleaseBuilder
