@@ -7,6 +7,11 @@ import { installFakeApi } from "./fakeApi";
 afterEach(() => vi.unstubAllGlobals());
 
 describe("api problems", () => {
+  it("resolves an empty 204 response to undefined", async () => {
+    installFakeApi({ "DELETE /tokens/prn_1": () => ({ status: 204 }) });
+    await expect(api("/tokens/prn_1", { method: "DELETE" })).resolves.toBeUndefined();
+  });
+
   it("exposes the problem fields map on ApiError", async () => {
     installFakeApi({
       "GET /projects/demo/bundles/b1": () => ({ status: 409, body: { code: "CONFLICT", detail: "bundle b1 is revoked: leaked", request_id: "r9", fields: { revoked: "leaked" } } }),

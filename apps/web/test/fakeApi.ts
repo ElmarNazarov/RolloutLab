@@ -12,7 +12,7 @@ export function installFakeApi(routes: Record<string, unknown | Handler>) {
     const method = (init.method ?? "GET").toUpperCase();
     const path = url.pathname.replace(/^\/api\/rl/, "") + url.search;
     const headers = Object.fromEntries(Object.entries((init.headers ?? {}) as Record<string, string>).map(([k, v]) => [k.toLowerCase(), v]));
-    const call: Call = { method, path, body: init.body ? JSON.parse(String(init.body)) : undefined, headers };
+    const call: Call = { method, path, body: typeof init.body === "string" ? JSON.parse(init.body) : init.body ?? undefined, headers };
     calls.push(call);
     const key = `${method} ${path}`;
     const route = routes[key] ?? routes[`${method} ${url.pathname.replace(/^\/api\/rl/, "")}`];

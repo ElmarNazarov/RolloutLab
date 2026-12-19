@@ -1,12 +1,15 @@
 "use client";
 import { useT } from "./I18n";
 import { Provenance } from "./Provenance";
+import type { PlanCandidate } from "./ServiceGraph";
 import { Verdict } from "./Verdict";
 
 export interface GraphNode { id: number; hash: string; status: string; goal: boolean }
 export interface GraphEdge { from: number; to: number; action: string }
 export interface PlanGraph {
   verdict: string;
+  /** Planner candidates with their steps and guards (source of the service dependency graph). */
+  candidates?: PlanCandidate[];
   stats: { statesExplored: number; edges: number; unsafeStates: number; unknownStates: number; goalStates?: number; truncated?: boolean };
   proofScope?: { exhaustiveWithinBounds?: boolean; statement?: string };
   counterexamples?: { id: string; actions: string[]; violation: { invariant: string; detail?: string } }[];
