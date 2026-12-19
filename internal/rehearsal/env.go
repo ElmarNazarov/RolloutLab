@@ -52,6 +52,10 @@ func NewEnv(in EnvInput) (*Env, []Excluded, []string, error) {
 	if err != nil {
 		return nil, nil, nil, err
 	}
+	if in.Spec.Runtime == "compose-pg-rabbitmq" && !hasEngine(m, lab.EngineRabbitMQ) {
+		// The profile promises a broker; without one, event delivery was never rehearsed (RL-FR-16).
+		notes = append(notes, lab.UnknownNotePrefix+"out-of-scope broker rabbitmq: runtime compose-pg-rabbitmq but the topology declares no RabbitMQ broker; events are not delivered in the lab")
+	}
 	env := &Env{Runtime: in.Runtime, Registry: in.Registry, Spec: in.Spec, Inventory: in.Inventory, Manifest: m,
 		Workload: &w, Invariants: invs, Seed: in.Spec.Seed}
 	if db := in.Registry.Project.Database; db != nil {
@@ -84,4 +88,13 @@ func NewEnv(in EnvInput) (*Env, []Excluded, []string, error) {
 		}
 	}
 	return env, excluded, notes, nil
+}
+
+func hasEngine(m lab.Manifest, engine string) bool {
+	for _, c := range m.Containers {
+		if c.Engine == engine {
+			return true
+		}
+	}
+	return false
 }

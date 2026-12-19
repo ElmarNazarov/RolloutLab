@@ -1057,7 +1057,7 @@ func (a *App) Capabilities(ctx context.Context) map[string]any {
 	return map[string]any{
 		"apiVersion": "v1", "version": a.Version, "labRuntime": lab,
 		"runtimes":        slices.Clone(campaign.LabRuntimes),
-		"plannedRuntimes": map[string]string{"kind-pg": "manifest generation and lab-context guard only", "compose-pg-rabbitmq": "channel actions are modeled; lab broker adapter not shipped"},
+		"plannedRuntimes": map[string]string{"kind-pg": "manifest generation and lab-context guard only", "compose-pg-kafka": "event channels are modeled; no Kafka broker runs in the lab"},
 		"ai":              map[string]string{"provider": "off", "note": "AI assistance is optional and never decides verdicts"},
 		"deploy":          false,
 		"exitCodes":       map[string]int{"ok": 0, "policy": 2, "unsafe": 3, "inconclusive": 4, "infra": 5},

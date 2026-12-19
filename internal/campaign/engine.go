@@ -66,8 +66,10 @@ type Engine struct {
 const MaxAttempts = 3
 
 // LabRuntimes are the runtime profiles the lab actually implements. Full campaigns naming any other
-// profile are UNSUPPORTED: evidence must never claim a profile that did not run.
-var LabRuntimes = []string{"compose-pg"}
+// profile are UNSUPPORTED: evidence must never claim a profile that did not run. compose-pg-rabbitmq
+// runs the topology's RabbitMQ broker and delivers workload events to it (RL-FR-16); without a
+// RabbitMQ broker in the topology the lab reports an UNKNOWN coverage gap (rehearsal.NewEnv).
+var LabRuntimes = []string{"compose-pg", "compose-pg-rabbitmq"}
 
 // ForwardOnlyResource is the approval resource for a forward-only risk exception. The approval is bound
 // to the release spec digest: Approve(project, ForwardOnlyResource, specDigest, ...).
