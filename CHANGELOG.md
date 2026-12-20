@@ -144,6 +144,14 @@ First complete build against the Master specification 1.0-draft (2026-11-20).
   set) and a 50-client metadata load test (p95 71 ms on PostgreSQL); see `docs/benchmarks/`
   (RL-NFR-11, RL-NFR-07).
 
+### Added (event channels, caches and web screens)
+- RabbitMQ broker and Redis-protocol cache in the lab, runtime profile `compose-pg-rabbitmq`,
+  workload event publishing, queue-lag checks, flag and cache steps, and network timeout and delay
+  faults (RL-FR-16, RL-FR-17, RL-FR-19). Kafka stays `UNSUPPORTED` in the lab.
+- Read-after-write evidence counts only writes acknowledged before the window (RL-FR-23).
+- Web: recovery lab, bundle inspect and replay, service graph, settings and operations screens, and
+  a Playwright keyboard test (RL-FR-31, RL-NFR-18).
+
 ### Known gaps
 - See `docs/specifications/traceability.yaml` (`status: partial`).
 - Documented limitations: personal mode is single-process per data dir; the bundle gate does not

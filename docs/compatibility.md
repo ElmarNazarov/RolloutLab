@@ -23,10 +23,12 @@ reports unsupported inputs as `UNSUPPORTED` rather than guessing.
 | HTTP services (JSON) | tested: version-directed workload, error classes, p95 latency |
 | Compose topology files (subset: image, environment, healthcheck, depends_on, deploy.replicas) | tested; hostile fields rejected |
 | Kubernetes Deployments (strategy, replicas) | inventory only |
-| Lab runtime profiles | only `compose-pg` runs a full campaign; any other runtime is `UNSUPPORTED` (`capabilities` lists the engine's runtimes) |
+| Lab runtime profiles | `compose-pg` and `compose-pg-rabbitmq` run full campaigns; any other runtime is `UNSUPPORTED` (`capabilities` lists the engine's runtimes) |
 | Helm workers | `worker.labMode: model-only` only (no in-cluster lab; `dedicated-runner` was removed) |
-| Kafka / RabbitMQ channels | model only (`UNSUPPORTED` in the lab) |
-| Caches, feature-flag services | model only |
+| RabbitMQ channels | run in the lab (`compose-pg-rabbitmq`): publishing, duplicates, queue depth, drain; queues on the default exchange only |
+| Kafka channels | model only (`UNSUPPORTED` in the lab) |
+| Redis-protocol caches | run in the lab: invalidation steps; other caches are `UNKNOWN` |
+| Feature flags | toggles are mirrored to the lab cache and flags table; no external flag service |
 
 ## Migration recipe kinds
 
