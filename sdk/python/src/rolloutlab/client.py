@@ -126,6 +126,17 @@ class Client:
         body = {"resource": resource, "digest": digest, "comment": comment}
         return cast(Campaign, self._json("POST", f"/campaigns/{quote(campaign_id)}/approvals", body))
 
+    def set_legal_hold(self, campaign_id: str, hold: bool, reason: str) -> Campaign:
+        """Place or release a legal hold (RL-FR-34). A hold blocks artifact deletion and the retention
+        sweep. Requires project administration; audited."""
+        body = {"hold": hold, "reason": reason}
+        return cast(Campaign, self._json("PUT", f"/campaigns/{quote(campaign_id, safe='')}/legal-hold", body))
+
+    def delete_artifacts(self, campaign_id: str, reason: str) -> Campaign:
+        """Permanently delete a finished campaign's evidence; metadata and audit stay (RL-FR-34).
+        Refused while the campaign runs or is under legal hold. Requires project administration."""
+        return cast(Campaign, self._json("POST", f"/campaigns/{quote(campaign_id, safe='')}/artifacts:delete", {"reason": reason}))
+
     # -- bundles -----------------------------------------------------------------------------
     def download_bundle(self, bundle_id: str) -> bytes:
         return self._request("GET", self._url(f"/bundles/{quote(bundle_id)}/download"))
@@ -162,6 +173,8 @@ COVERED = {
     ("post", "/projects/{project}/campaigns/{campaign}/cancel"),
     ("post", "/projects/{project}/campaigns/{campaign}/resume"),
     ("post", "/projects/{project}/campaigns/{campaign}/approvals"),
+    ("put", "/projects/{project}/campaigns/{campaign}/legal-hold"),
+    ("post", "/projects/{project}/campaigns/{campaign}/artifacts:delete"),
     ("post", "/projects/{project}/campaigns/{campaign}/candidates/{candidate}/recovery-trials"),
     ("get", "/projects/{project}/bundles/{bundle}/download"),
     ("post", "/projects/{project}/bundles:inspect"),

@@ -60,6 +60,8 @@ class Fake(BaseHTTPRequestHandler):
             self._send(201, {"id": "cmp_1", "state": "QUEUED", "verdict": "PENDING"})
         elif self.path.endswith("/recovery-trials"):
             self._send(201, {"id": "cmp_2", "state": "QUEUED", "verdict": "PENDING", "mode": "full", "trial": json.loads(body or b"{}")})
+        elif self.path.endswith("/artifacts:delete"):
+            self._send(200, {"id": "cmp_1", "state": "COMPLETED", "verdict": "TESTED_PASS"})
         elif self.path.endswith("/approvals"):
             self._send(
                 403,
@@ -74,6 +76,14 @@ class Fake(BaseHTTPRequestHandler):
             )
         else:
             self._send(404, {"code": "NOT_FOUND", "detail": "", "request_id": ""})
+
+    def do_PUT(self) -> None:
+        body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        SEEN.append({"m": "PUT", "p": self.path, "body": body})
+        if self.path.endswith("/campaigns/cmp_1/legal-hold"):
+            self._send(200, {"id": "cmp_1", "state": "COMPLETED", "verdict": "TESTED_PASS"})
+        else:
+            self._send(403, {"code": "POLICY_DENIED", "detail": "needs project administration", "request_id": "req_4"})
 
     def do_DELETE(self) -> None:
         SEEN.append({"m": "DELETE", "p": self.path, "auth": self.headers.get("Authorization")})
@@ -135,6 +145,19 @@ def test_recovery_trials(client: Client) -> None:
     assert c["id"] == "cmp_2" and c["mode"] == "full"
     client.start_recovery_trials("cmp_1", "cand/x", idempotency_key="k1")
     assert SEEN[-1]["p"].endswith("/candidates/cand%2Fx/recovery-trials") and SEEN[-1]["key"] == "k1"
+
+
+def test_retention(client: Client) -> None:
+    """RL-FR-34, RL-FR-29: legal hold and artifact deletion send the reason and surface denials."""
+    assert client.set_legal_hold("cmp_1", True, "review")["id"] == "cmp_1"
+    assert SEEN[-1]["m"] == "PUT" and SEEN[-1]["p"] == "/v1/projects/demo-order/campaigns/cmp_1/legal-hold"
+    assert json.loads(SEEN[-1]["body"]) == {"hold": True, "reason": "review"}
+    assert client.delete_artifacts("cmp_1", "expired")["id"] == "cmp_1"
+    assert SEEN[-1]["m"] == "POST" and SEEN[-1]["p"] == "/v1/projects/demo-order/campaigns/cmp_1/artifacts:delete"
+    assert json.loads(SEEN[-1]["body"]) == {"reason": "expired"}
+    with pytest.raises(RolloutLabError) as e:
+        client.set_legal_hold("cmp_2", False, "done")
+    assert e.value.code == "POLICY_DENIED"
 
 
 def test_plain_http_only_on_loopback() -> None:
