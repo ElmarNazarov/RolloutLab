@@ -2,7 +2,9 @@ package lab_test
 
 import (
 	"context"
+	"fmt"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -130,18 +132,32 @@ func checkOracle(ctx context.Context, t *testing.T, db oracle.Querier) {
 	}
 }
 
+// oracleCount reads an integer cell: pgx returns int16/int32/int64 by column type, the MySQL
+// client a decimal string.
 func oracleCount(v any) int {
-	switch x := v.(type) {
-	case int64:
-		return int(x)
-	case string:
-		n := 0
-		for _, c := range x {
-			n = n*10 + int(c-'0')
-		}
-		return n
+	n, err := strconv.Atoi(fmt.Sprint(v))
+	if err != nil {
+		return -1
 	}
-	return -1
+	return n
+}
+
+// RL-NFR-16: integer cells compare equal whatever integer type the driver returns, and the
+// certified image tags parse to the server major (the comparison TestDockerPostgresMatrix makes).
+func TestOracleCountAndImageMajor(t *testing.T) {
+	for _, v := range []any{int16(16), int32(16), int64(16), 16, "16"} {
+		if oracleCount(v) != 16 {
+			t.Fatalf("%T %v", v, v)
+		}
+	}
+	if oracleCount(nil) != -1 || oracleCount("x") != -1 {
+		t.Fatal("non-integers must not count")
+	}
+	for img, major := range map[string]int{"postgres:16.10-bookworm": 16, "postgres:17.6-bookworm": 17, "mysql:8.4.6": 8} {
+		if _, v := inventory.DatabaseImage(img); oracleCount(inventory.Major(v)) != major {
+			t.Fatalf("%s: major %q", img, inventory.Major(v))
+		}
+	}
 }
 
 // RL-FR-11, RL-FR-20, RL-NFR-16: every certified PostgreSQL image runs as the hardened lab
