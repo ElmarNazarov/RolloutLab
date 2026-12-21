@@ -45,6 +45,12 @@ contract schema. This feature adds a built-in gRPC contract adapter.
    contract cannot decode is a read mismatch. Acknowledged ids and read-after-write comparisons work as
    for HTTP actions.
 
+7. **Readiness.** A gRPC-only service declares `rolloutlab.io/protocol: grpc` (Compose label) or a
+   Kubernetes `readinessProbe.grpc`; its lab replicas are ready only when `grpc.health.v1.Health/Check`
+   reports SERVING (no HTTP health path needed). Other protocol values are rejected as hostile topology.
+8. **Example service.** `examples/grpc-contracts/app` is a grpc-go orders service (one source, wire layout
+   v1, v2 or v2-compatible chosen at build time, stateless, non-root, `scratch` runtime, grpc.health.v1).
+
 ## Deny and edge cases
 
 - grpc contract without source, with a non-built-in format, or with inline api/event/db/cache: `INVALID_INPUT`.

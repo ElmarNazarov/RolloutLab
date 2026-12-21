@@ -16,5 +16,8 @@
   result is no plan rather than a plan that silently breaks old callers. Compatible and mixed-window verdicts
   add nothing to the model (no useless channel, no drain actions in plans).
 - D6: IR mapping uses only approved contracts (RL-FR-05); unapproved non-compatible findings are coverage gaps.
+- D8: the example service hand-encodes its three wire layouts with protowire and grpc-go's raw method
+  handlers (no generated code, no protoc in the build); grpc.health.v1 comes from grpc-go. It is a separate Go
+  module, so the product module does not depend on grpc-go. Runtime image `scratch`, user 65532.
 - D7: the workload caller defaults to `old`: deployed clients are built against the old contract, which is the
   population a new replica must keep serving.

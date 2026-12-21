@@ -9,7 +9,5 @@
 - Model check: no IR or planner schema change; breaking verdicts reuse the channel-compatibility invariant.
   Planner explanations for that channel speak of "pending event class": the class names
   (`grpc.<service>.old`) and the inventory changes identify the gRPC finding.
-- Open assumptions: callers adopt additions after the rollout (D4); the lab gRPC path is verified only
-  against an in-process HTTP/2 server; health checks of gRPC-only services rely on the topology's declared
-  health check (the grpc.health.v1 protocol is not probed). RL-FR-15 stays partial until a lab run with a
-  real gRPC service image exists.
+- Open assumptions: callers adopt additions after the rollout (D4). gRPC-only replicas are ready only via
+  grpc.health.v1. RL-FR-15 stays partial until the Docker rehearsal tests (T12) have run green.

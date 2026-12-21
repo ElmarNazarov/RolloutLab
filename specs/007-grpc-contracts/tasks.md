@@ -12,3 +12,5 @@
 | T8 | Workload grpc actions | internal/workload/grpc_test.go::TestRunnerGRPC, internal/workload/grpc_test.go::TestRunnerGRPCServerErrorAndTransport, internal/workload/grpc_test.go::TestPlanGRPCAction |
 | T9 | Rehearsal codec wiring | internal/rehearsal/grpc_test.go::TestGRPCCallers |
 | T10 | Docs, compatibility matrix and traceability | scripts/spec/check.py |
+| T11 | Protocol declaration and grpc.health.v1 readiness | internal/inventory/protocol_test.go::TestServiceProtocol, internal/lab/protocol_test.go::TestBuildManifestCarriesProtocol, internal/workload/health_test.go::TestGRPCHealthCheck |
+| T12 | Lab rehearsal with real gRPC replicas (docker) | internal/rehearsal/grpc_docker_test.go::TestDockerGRPCBreakingChange, internal/rehearsal/grpc_docker_test.go::TestDockerGRPCCompatibleChange |
