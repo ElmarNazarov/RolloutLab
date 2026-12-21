@@ -72,6 +72,20 @@ type KubeOptions struct {
 	// exec and service rights only inside lab namespaces (Helm worker.labMode: kube).
 	RunnerRole           string
 	RunnerServiceAccount string
+	// ProxyImage is the image holding the lab delay proxy binary at ProxyCommand (the RolloutLab
+	// image; Helm sets it). Empty: delay faults are UNSUPPORTED on the kube lab (RL-FR-19).
+	ProxyImage   string
+	ProxyCommand string
+}
+
+// DefaultProxyCommand is the delay proxy binary in the RolloutLab image.
+const DefaultProxyCommand = "/usr/local/bin/rolloutlab-labproxy"
+
+func (o KubeOptions) proxyCommand() string {
+	if o.ProxyCommand != "" {
+		return o.ProxyCommand
+	}
+	return DefaultProxyCommand
 }
 
 // ParseImageUsers parses "image=uid:gid[,image=uid:gid...]" (ROLLOUTLAB_KUBE_IMAGE_USERS). The uid
@@ -199,6 +213,9 @@ func kubePodName(c ContainerDecl, index int) string {
 func kubeImageVolumes(c ContainerDecl) []string {
 	switch c.Role {
 	case "database":
+		if c.Engine == EngineMySQL {
+			return []string{"/var/lib/mysql"}
+		}
 		return []string{kubePGMount}
 	case "broker":
 		return []string{"/var/lib/rabbitmq"}
@@ -212,7 +229,9 @@ func kubeImageVolumes(c ContainerDecl) []string {
 // all capabilities dropped, RuntimeDefault seccomp, read-only root filesystem, no service account
 // token, and exactly the writable paths of the Docker lab as size-capped memory emptyDirs
 // (writablePaths; RL-FR-11, RL-NFR-12, RL-FR-35).
-func kubePod(m Manifest, c ContainerDecl, index int, alias string, o KubeOptions) obj {
+// A proxied pod (behind a delay proxy, RL-FR-19) carries none of the labels in-lab names select:
+// its proxy pod holds them (kubeProxyPod).
+func kubePod(m Manifest, c ContainerDecl, index int, alias string, o KubeOptions, proxied ...bool) obj {
 	ns := KubeNamespace(m.LabID)
 	labLbl := kubeLabelValue(m.LabID)
 	pod := kubePodName(c, index)
@@ -236,7 +255,7 @@ func kubePod(m Manifest, c ContainerDecl, index int, alias string, o KubeOptions
 		sc["runAsUser"], sc["runAsGroup"] = ids.UID, ids.GID
 		podSC["fsGroup"] = ids.GID
 	}
-	if c.Role == "database" {
+	if c.Role == "database" && c.Engine != EngineMySQL {
 		// PGDATA is a subdirectory of the data mount so initdb can own it.
 		env = append(env, obj{"name": "PGDATA", "value": kubePGMount + "/pgdata"})
 	}
@@ -260,13 +279,11 @@ func kubePod(m Manifest, c ContainerDecl, index int, alias string, o KubeOptions
 	if len(c.Command) > 0 {
 		ctr["args"] = c.Command
 	}
-	podLabels := obj{LabelLab: labLbl, LabelRole: c.Role, "app": kubeLabelValue(c.Name), LabelNet: "on", LabelPod: pod}
-	if c.Service != "" {
-		podLabels[LabelService] = kubeLabelValue(c.Service)
-		podLabels[LabelVersion] = kubeLabelValue(c.Version)
-	}
-	if alias != "" {
-		podLabels[LabelAlias] = kubeLabelValue(alias)
+	podLabels := obj{LabelLab: labLbl, LabelRole: c.Role, LabelNet: "on", LabelPod: pod}
+	if len(proxied) == 0 || !proxied[0] {
+		for k, v := range kubeNameLabels(c, alias) {
+			podLabels[k] = v
+		}
 	}
 	spec := obj{"automountServiceAccountToken": false, "enableServiceLinks": false, "restartPolicy": "Never",
 		"hostname": pod, "subdomain": "lab", "securityContext": podSC, "containers": []obj{ctr}}
@@ -282,6 +299,57 @@ func kubePod(m Manifest, c ContainerDecl, index int, alias string, o KubeOptions
 	}
 	return obj{"apiVersion": "v1", "kind": "Pod",
 		"metadata": obj{"name": pod, "namespace": ns, "labels": podLabels, "annotations": obj{LabelLab: m.LabID}},
+		"spec":     spec}
+}
+
+// kubeNameLabels are the labels the services of a container's in-lab names select (kubeAliases).
+func kubeNameLabels(c ContainerDecl, alias string) obj {
+	l := obj{"app": kubeLabelValue(c.Name)}
+	if c.Service != "" {
+		l[LabelService] = kubeLabelValue(c.Service)
+		l[LabelVersion] = kubeLabelValue(c.Version)
+	}
+	if alias != "" {
+		l[LabelAlias] = kubeLabelValue(alias)
+	}
+	return l
+}
+
+// kubeProxyPodName is the pod of the delay proxy in front of a pod.
+func kubeProxyPodName(target string) string { return dnsLabel(target + "-lp") }
+
+// kubeProxyPod renders the delay proxy in front of a target pod (RL-FR-19, ADR 0007): it holds the
+// target's in-lab names (the labels their services select) and forwards the target's port(s) to
+// the target pod's IP. Restricted like every lab pod, as user 65534, no token, only /run writable
+// (1 MiB); its latency is set by exec'ing the proxy binary with a fixed argv.
+func kubeProxyPod(m Manifest, c ContainerDecl, target, targetIP, alias string, o KubeOptions) obj {
+	name := kubeProxyPodName(target)
+	args := []string{"serve"}
+	for _, p := range proxyPorts(c) {
+		args = append(args, "-route", fmt.Sprintf("%d=%s:%d", p, targetIP, p))
+	}
+	labels := obj{LabelLab: kubeLabelValue(m.LabID), LabelRole: RoleProxy, LabelNet: "on", LabelPod: name}
+	for k, v := range kubeNameLabels(c, alias) {
+		labels[k] = v
+	}
+	nobody := int64(65534)
+	sc := obj{"allowPrivilegeEscalation": false, "capabilities": obj{"drop": []string{"ALL"}}, "seccompProfile": obj{"type": "RuntimeDefault"},
+		"runAsNonRoot": true, "readOnlyRootFilesystem": true, "runAsUser": nobody, "runAsGroup": nobody}
+	spec := obj{"automountServiceAccountToken": false, "enableServiceLinks": false, "restartPolicy": "Never",
+		"securityContext": obj{"runAsNonRoot": true, "seccompProfile": obj{"type": "RuntimeDefault"}},
+		"containers": []obj{{"name": "main", "image": o.ProxyImage, "imagePullPolicy": o.pullPolicy(), "command": []string{o.proxyCommand()}, "args": args,
+			"securityContext": sc, "volumeMounts": []obj{{"name": "run", "mountPath": "/run"}},
+			"resources": obj{"limits": obj{"memory": "64Mi", "cpu": "0.5"}}}},
+		"volumes": []obj{{"name": "run", "emptyDir": obj{"medium": "Memory", "sizeLimit": "1Mi"}}}}
+	if len(o.NodeSelector) > 0 {
+		sel := obj{}
+		for k, v := range o.NodeSelector {
+			sel[k] = v
+		}
+		spec["nodeSelector"] = sel
+	}
+	return obj{"apiVersion": "v1", "kind": "Pod",
+		"metadata": obj{"name": name, "namespace": KubeNamespace(m.LabID), "labels": labels, "annotations": obj{LabelLab: m.LabID}},
 		"spec":     spec}
 }
 

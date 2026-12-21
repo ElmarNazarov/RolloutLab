@@ -20,6 +20,7 @@ import (
 	"k8s.io/client-go/kubernetes"
 
 	"github.com/rolloutlab/rolloutlab/internal/domain"
+	"github.com/rolloutlab/rolloutlab/internal/lab/proxy"
 )
 
 // PodExecutor runs a fixed argv in a container of a lab pod; it never runs shell text.
@@ -53,7 +54,11 @@ const LabModeKube = "kube"
 func KubeOptionsFromEnv(getenv func(string) string) (KubeOptions, error) {
 	o := KubeOptions{WorkerNamespace: getenv("ROLLOUTLAB_KUBE_WORKER_NAMESPACE"),
 		WorkerLabels: map[string]string{"app.kubernetes.io/name": "rolloutlab-worker"},
-		RunnerRole:   getenv("ROLLOUTLAB_KUBE_RUNNER_ROLE"), RunnerServiceAccount: getenv("ROLLOUTLAB_KUBE_RUNNER_SERVICE_ACCOUNT")}
+		RunnerRole:   getenv("ROLLOUTLAB_KUBE_RUNNER_ROLE"), RunnerServiceAccount: getenv("ROLLOUTLAB_KUBE_RUNNER_SERVICE_ACCOUNT"),
+		ProxyImage: getenv("ROLLOUTLAB_KUBE_PROXY_IMAGE"), ProxyCommand: getenv("ROLLOUTLAB_KUBE_PROXY_COMMAND")}
+	if o.ProxyCommand != "" && !strings.HasPrefix(o.ProxyCommand, "/") {
+		return o, domain.E(domain.CodeInvalidInput, "ROLLOUTLAB_KUBE_PROXY_COMMAND %q: want an absolute path", o.ProxyCommand)
+	}
 	if o.WorkerNamespace == "" {
 		if b, err := os.ReadFile("/var/run/secrets/kubernetes.io/serviceaccount/namespace"); err == nil {
 			o.WorkerNamespace = strings.TrimSpace(string(b))
@@ -230,6 +235,15 @@ func (k *KubeRuntime) Up(ctx context.Context, m Manifest) (*Lab, error) {
 	ns := KubeNamespace(m.LabID)
 	l := &Lab{ID: m.LabID, Project: m.Project, Network: ns, Manifest: m, Instances: map[string]*Instance{},
 		LeaseEnd: domain.Now().Add(time.Duration(lease) * time.Second)}
+	if needsProxy(m) {
+		// Without a proxy image the lab still runs; delay faults on its targets are then
+		// UNSUPPORTED with this reason (RL-FR-19).
+		if k.Opts.ProxyImage == "" {
+			l.ProxyUnavailable = "no delay proxy image configured for the kube lab (ROLLOUTLAB_KUBE_PROXY_IMAGE)"
+		} else {
+			l.ProxyImage = k.Opts.ProxyImage
+		}
+	}
 	// Leftovers of an earlier lab with this ID are removed only once their lease expired; a live
 	// lease means another attempt may own the lab (RL-NFR-10, RL-FR-34).
 	if err := k.clearStale(ctx, m.LabID, ns); err != nil {
@@ -272,17 +286,40 @@ func (k *KubeRuntime) Up(ctx context.Context, m Manifest) (*Lab, error) {
 	return l, nil
 }
 
-// start creates the pod and the services of one container and waits until it runs with an IP.
+// start creates the pod and the services of one container and waits until it runs with an IP. A
+// LatencyProxy container starts behind a delay proxy pod that holds its in-lab names (RL-FR-19); a
+// proxy that cannot start leaves the pod unproxied with its names and the reason recorded.
 func (k *KubeRuntime) start(ctx context.Context, l *Lab, c ContainerDecl, index int) (*Instance, error) {
 	aliases := kubeAliases(c, index)
 	alias := ""
 	if (c.Role == "service" || c.Role == "worker") && !isFixed(c) {
 		alias = aliases[0].Name
 	}
-	pod := kubePod(l.Manifest, c, index, alias, k.Opts)
+	proxied := c.LatencyProxy && l.ProxyImage != ""
+	pod := kubePod(l.Manifest, c, index, alias, k.Opts, proxied)
 	name := pod["metadata"].(obj)["name"].(string)
 	if _, err := k.create(ctx, pod); err != nil {
 		return nil, domain.Wrap(domain.CodeInternal, err, "create pod %s", name)
+	}
+	ip, err := k.waitRunning(ctx, l, name)
+	if err != nil {
+		k.deletePod(context.WithoutCancel(ctx), l.Network, name, 0)
+		return nil, err
+	}
+	var px *Instance
+	var pxErr string
+	switch {
+	case c.LatencyProxy && !proxied:
+		pxErr = "no proxy image: " + l.ProxyUnavailable
+	case proxied:
+		if px, err = k.startProxy(ctx, l, c, name, ip, alias); err != nil {
+			pxErr = err.Error()
+			// The pod takes its names back, so peers still reach it (unproxied).
+			if perr := k.patchLabels(ctx, l, name, kubeNameLabels(c, alias)); perr != nil {
+				k.deletePod(context.WithoutCancel(ctx), l.Network, name, 0)
+				return nil, domain.Wrap(domain.CodeInternal, perr, "restore names of %s", name)
+			}
+		}
 	}
 	names := make([]string, 0, len(aliases))
 	for _, a := range aliases {
@@ -292,22 +329,86 @@ func (k *KubeRuntime) start(ctx context.Context, l *Lab, c ContainerDecl, index 
 		}
 		if _, err := k.create(ctx, kubeService(l.Manifest, a, c.Port)); err != nil && !apierrors.IsAlreadyExists(err) {
 			k.deletePod(context.WithoutCancel(ctx), l.Network, name, 0)
+			if px != nil {
+				k.deletePod(context.WithoutCancel(ctx), l.Network, px.ID, 0)
+			}
 			return nil, domain.Wrap(domain.CodeInternal, err, "create service %s", a.Service)
 		}
 	}
-	in := &Instance{Name: name, ID: name, Role: c.Role, Service: c.Service, Version: c.Version, Index: index, Alias: aliases[0].Name, Port: c.Port,
-		Aliases: names, Engine: c.Engine}
-	ip, err := k.waitRunning(ctx, l, name)
-	if err != nil {
-		k.deletePod(context.WithoutCancel(ctx), l.Network, name, 0)
-		return nil, err
-	}
 	// The worker addresses pods by IP: unique across labs, no shared alias is ambiguous.
-	in.Host = ip
+	in := &Instance{Name: name, ID: name, Role: c.Role, Service: c.Service, Version: c.Version, Index: index, Alias: aliases[0].Name, Port: c.Port,
+		Aliases: names, Engine: c.Engine, Host: ip, Proxy: px, ProxyError: pxErr}
 	l.mu.Lock()
 	l.Instances[name] = in
 	l.mu.Unlock()
 	return in, nil
+}
+
+// startProxy starts the delay proxy pod in front of target and waits until it listens. On failure
+// nothing is left running.
+func (k *KubeRuntime) startProxy(ctx context.Context, l *Lab, c ContainerDecl, target, targetIP, alias string) (*Instance, error) {
+	pod := kubeProxyPod(l.Manifest, c, target, targetIP, alias, k.Opts)
+	name := pod["metadata"].(obj)["name"].(string)
+	if _, err := k.create(ctx, pod); err != nil {
+		return nil, err
+	}
+	fail := func(err error) (*Instance, error) {
+		k.deletePod(context.WithoutCancel(ctx), l.Network, name, 0)
+		return nil, err
+	}
+	ip, err := k.waitRunning(ctx, l, name)
+	if err != nil {
+		return fail(err)
+	}
+	px := &Instance{Name: name, ID: name, Role: RoleProxy, Service: c.Service, Version: c.Version, Host: ip, Port: c.Port}
+	argv := []string{k.Opts.proxyCommand(), "ready"}
+	for _, p := range proxyPorts(c) {
+		argv = append(argv, "-port", strconv.Itoa(p))
+	}
+	deadline := time.Now().Add(proxyReadyTimeout)
+	for {
+		r, err := k.Exec(ctx, l, px, argv, nil)
+		if err == nil && r.ExitCode == 0 {
+			return px, nil
+		}
+		if time.Now().After(deadline) {
+			if err == nil {
+				err = fmt.Errorf("exit %d: %s", r.ExitCode, tail(string(r.Stderr), 200))
+			}
+			return fail(fmt.Errorf("delay proxy %s not ready within %s: %v", name, proxyReadyTimeout, err))
+		}
+		if err := k.sleep(ctx); err != nil {
+			return fail(err)
+		}
+	}
+}
+
+func (k *KubeRuntime) patchLabels(ctx context.Context, l *Lab, pod string, labels obj) error {
+	b, err := json.Marshal(obj{"metadata": obj{"labels": labels}})
+	if err != nil {
+		return err
+	}
+	_, err = k.Client.CoreV1().Pods(l.Network).Patch(ctx, pod, types.MergePatchType, b, metav1.PatchOptions{})
+	return err
+}
+
+// SetLatency sets the latency the delay proxy pod in front of in adds per direction (0, 0 removes
+// it). An instance without a proxy is UNSUPPORTED with the reason (RL-FR-19).
+func (k *KubeRuntime) SetLatency(ctx context.Context, l *Lab, in *Instance, latencyMs, jitterMs int) error {
+	if latencyMs < 0 || latencyMs > proxy.MaxMs || jitterMs < 0 || jitterMs > proxy.MaxMs {
+		return domain.E(domain.CodeInvalidInput, "latency %d ms / jitter %d ms outside [0, %d]", latencyMs, jitterMs, proxy.MaxMs)
+	}
+	if in.Proxy == nil {
+		return domain.E(domain.CodeUnsupported, "%s", proxyAbsence(l, in))
+	}
+	r, err := k.Exec(ctx, l, in.Proxy, []string{k.Opts.proxyCommand(), "set", "-latency-ms", strconv.Itoa(latencyMs), "-jitter-ms", strconv.Itoa(jitterMs)}, nil)
+	if err != nil {
+		return err
+	}
+	if r.ExitCode != 0 {
+		return domain.E(domain.CodeInternal, "set latency on %s: exit %d: %s", in.Proxy.Name, r.ExitCode, tail(string(r.Stderr), 200))
+	}
+	return nil
 }
 
 // podStartFailure names container states that never recover by waiting.
@@ -372,8 +473,8 @@ func (k *KubeRuntime) waitReady(ctx context.Context, l *Lab, in *Instance, c Con
 	var probes [][]string
 	switch {
 	case c.Role == "database":
-		// pg_isready can succeed during the init restart; require a real query.
-		probes = [][]string{{"pg_isready", "-q", "-h", "127.0.0.1", "-U", DBUser}, {"psql", "-h", "127.0.0.1", "-U", DBUser, "-d", DBName, "-tAc", "select 1"}}
+		// Fixed argv per engine; the server must answer a real query (RL-FR-11, RL-FR-13).
+		probes = databaseReady(c.Engine)
 	default:
 		probes = engineReady(c.Engine)
 	}
@@ -439,6 +540,11 @@ func (k *KubeRuntime) remove(ctx context.Context, l *Lab, in *Instance, grace in
 			return err
 		}
 	}
+	if in.Proxy != nil {
+		if err := k.Client.CoreV1().Pods(l.Network).Delete(ctx, in.Proxy.ID, metav1.DeleteOptions{GracePeriodSeconds: &grace}); err != nil && !apierrors.IsNotFound(err) {
+			return err
+		}
+	}
 	l.mu.Lock()
 	delete(l.Instances, in.Name)
 	l.mu.Unlock()
@@ -472,10 +578,15 @@ func (k *KubeRuntime) Logs(ctx context.Context, l *Lab, in *Instance) (string, e
 	return k.podLogs(ctx, l.Network, in.ID, 200)
 }
 
+// setNet flips the lab-network label of an instance and of its delay proxy, so a proxied instance
+// is cut together with its proxy and peers time out instead of being refused.
 func (k *KubeRuntime) setNet(ctx context.Context, l *Lab, in *Instance, v string) error {
-	patch := fmt.Sprintf(`{"metadata":{"labels":{%q:%q}}}`, LabelNet, v)
-	_, err := k.Client.CoreV1().Pods(l.Network).Patch(ctx, in.ID, types.MergePatchType, []byte(patch), metav1.PatchOptions{})
-	return err
+	if in.Proxy != nil {
+		if err := k.patchLabels(ctx, l, in.Proxy.ID, obj{LabelNet: v}); err != nil {
+			return err
+		}
+	}
+	return k.patchLabels(ctx, l, in.ID, obj{LabelNet: v})
 }
 
 // Partition removes the instance from the lab network: without LabelNet=on only the default-deny
@@ -489,9 +600,9 @@ func (k *KubeRuntime) Heal(ctx context.Context, l *Lab, in *Instance) error {
 	return k.setNet(ctx, l, in, "on")
 }
 
-// errKubeNoFreeze: the Kubernetes API cannot pause a pod, so delay faults are UNSUPPORTED on the
-// kube lab, never silently skipped (RL-FR-19).
-const errKubeNoFreeze = "the kube lab cannot freeze a pod (the Kubernetes API has no pause); delay faults are unsupported on this runtime"
+// errKubeNoFreeze: the Kubernetes API cannot pause a pod, so stall faults are UNSUPPORTED on the
+// kube lab, never silently skipped (RL-FR-19). Delay faults use the delay proxy (SetLatency).
+const errKubeNoFreeze = "the kube lab cannot freeze a pod (the Kubernetes API has no pause); stall faults are unsupported on this runtime"
 
 func (k *KubeRuntime) Freeze(context.Context, *Lab, *Instance) error {
 	return domain.E(domain.CodeUnsupported, "%s", errKubeNoFreeze)

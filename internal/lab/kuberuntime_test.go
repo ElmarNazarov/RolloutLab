@@ -546,3 +546,177 @@ func TestKubeRuntimeRunnerRoleBinding(t *testing.T) {
 		t.Fatalf("node selector from env: %+v %v", o, err)
 	}
 }
+
+// RL-FR-19, RL-FR-35: a delay fault target starts behind a restricted delay proxy pod that holds
+// its in-lab names and forwards to the target pod; latency is set by exec on the proxy; partition
+// and stop act on both pods.
+func TestKubeRuntimeDelayProxy(t *testing.T) {
+	k, cs, ex := kubeFake(t, nil)
+	k.Opts.ProxyImage = "rolloutlab/rolloutlab:dev"
+	ctx := context.Background()
+	m := warehouseManifest(t)
+	for i := range m.Containers {
+		if m.Containers[i].Name == "api-new" {
+			m.Containers[i].LatencyProxy = true
+		}
+	}
+	l, err := k.Up(ctx, m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in, err := k.StartReplica(ctx, l, "api-new", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if in.Proxy == nil || in.ProxyError != "" || in.Proxy.Host == "" || in.Proxy.Host == in.Host {
+		t.Fatalf("no proxy: %+v", in)
+	}
+	target, _ := cs.CoreV1().Pods(l.Network).Get(ctx, in.ID, metav1.GetOptions{})
+	for _, key := range []string{LabelAlias, LabelService, LabelVersion, "app"} {
+		if _, ok := target.Labels[key]; ok {
+			t.Errorf("proxied target still carries name label %s: %v", key, target.Labels)
+		}
+	}
+	px, err := cs.CoreV1().Pods(l.Network).Get(ctx, in.Proxy.ID, metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if px.Labels[LabelAlias] != "api-new-0" || px.Labels[LabelService] != "api" || px.Labels[LabelRole] != RoleProxy || px.Labels[LabelNet] != "on" {
+		t.Fatalf("proxy labels %v", px.Labels)
+	}
+	c := px.Spec.Containers[0]
+	sc := c.SecurityContext
+	if c.Image != "rolloutlab/rolloutlab:dev" || c.Command[0] != DefaultProxyCommand || strings.Join(c.Args, " ") != "serve -route 8000="+in.Host+":8000" {
+		t.Fatalf("proxy container %+v", c)
+	}
+	if *sc.RunAsUser != 65534 || !*sc.ReadOnlyRootFilesystem || *sc.AllowPrivilegeEscalation || sc.Capabilities.Drop[0] != "ALL" ||
+		px.Spec.AutomountServiceAccountToken == nil || *px.Spec.AutomountServiceAccountToken {
+		t.Fatalf("proxy not restricted: %+v", sc)
+	}
+	if err := k.SetLatency(ctx, l, in, 200, 20); err != nil {
+		t.Fatal(err)
+	}
+	if last := ex.calls[len(ex.calls)-1]; last != l.Network+"/"+in.Proxy.ID+"/main:"+DefaultProxyCommand+" set -latency-ms 200 -jitter-ms 20" {
+		t.Fatalf("set latency exec %s", last)
+	}
+	if err := k.SetLatency(ctx, l, in, -1, 0); domain.CodeOf(err) != domain.CodeInvalidInput {
+		t.Fatalf("negative latency: %v", err)
+	}
+	if err := k.Partition(ctx, l, in); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{in.ID, in.Proxy.ID} {
+		p, _ := cs.CoreV1().Pods(l.Network).Get(ctx, id, metav1.GetOptions{})
+		if p.Labels[LabelNet] != "off" {
+			t.Fatalf("%s not partitioned", id)
+		}
+	}
+	if err := k.Heal(ctx, l, in); err != nil {
+		t.Fatal(err)
+	}
+	if err := k.StopReplica(ctx, l, in); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cs.CoreV1().Pods(l.Network).Get(ctx, in.Proxy.ID, metav1.GetOptions{}); err == nil {
+		t.Fatal("proxy pod outlived its target")
+	}
+	// A pod without a proxy: delay is UNSUPPORTED with the reason.
+	old, err := k.StartReplica(ctx, l, "api-old", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := k.SetLatency(ctx, l, old, 100, 0); domain.CodeOf(err) != domain.CodeUnsupported {
+		t.Fatalf("unproxied delay: %v", err)
+	}
+}
+
+// RL-FR-19: without a proxy image, or with a proxy that never listens, the target runs unproxied
+// with its in-lab names and delay faults are UNSUPPORTED with the reason, never a silent no-op.
+func TestKubeRuntimeDelayProxyUnavailable(t *testing.T) {
+	ctx := context.Background()
+	m := warehouseManifest(t)
+	for i := range m.Containers {
+		if m.Containers[i].Name == "api-new" {
+			m.Containers[i].LatencyProxy = true
+		}
+	}
+	k, cs, _ := kubeFake(t, nil)
+	l, err := k.Up(ctx, m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in, err := k.StartReplica(ctx, l, "api-new", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if in.Proxy != nil || !strings.Contains(in.ProxyError, "ROLLOUTLAB_KUBE_PROXY_IMAGE") {
+		t.Fatalf("instance %+v", in)
+	}
+	if err := k.SetLatency(ctx, l, in, 100, 0); domain.CodeOf(err) != domain.CodeUnsupported || !strings.Contains(err.Error(), "ROLLOUTLAB_KUBE_PROXY_IMAGE") {
+		t.Fatalf("delay without proxy image: %v", err)
+	}
+	if p, _ := cs.CoreV1().Pods(l.Network).Get(ctx, in.ID, metav1.GetOptions{}); p.Labels[LabelAlias] != "api-new-0" {
+		t.Fatalf("unproxied target lost its names: %v", p.Labels)
+	}
+
+	prev := proxyReadyTimeout
+	proxyReadyTimeout = 30 * time.Millisecond
+	t.Cleanup(func() { proxyReadyTimeout = prev })
+	k2, cs2, ex := kubeFake(t, nil)
+	k2.Opts.ProxyImage = "rolloutlab/rolloutlab:dev"
+	ex.code = func(_ string, argv []string) int {
+		if len(argv) > 1 && argv[1] == "ready" {
+			return 1
+		}
+		return 0
+	}
+	l2, err := k2.Up(ctx, m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in2, err := k2.StartReplica(ctx, l2, "api-new", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if in2.Proxy != nil || !strings.Contains(in2.ProxyError, "not ready") {
+		t.Fatalf("instance %+v", in2)
+	}
+	if p, _ := cs2.CoreV1().Pods(l2.Network).Get(ctx, in2.ID, metav1.GetOptions{}); p.Labels[LabelAlias] != "api-new-0" || p.Labels[LabelService] != "api" {
+		t.Fatalf("target names not restored: %v", p.Labels)
+	}
+	if _, err := cs2.CoreV1().Pods(l2.Network).Get(ctx, kubeProxyPodName(in2.ID), metav1.GetOptions{}); err == nil {
+		t.Fatal("failed proxy pod left running")
+	}
+}
+
+// RL-FR-13, RL-FR-35: a MySQL lab database gets its own data directory and the MySQL readiness
+// probes; no PGDATA.
+func TestKubeRuntimeMySQLDatabase(t *testing.T) {
+	k, cs, ex := kubeFake(t, nil)
+	ctx := context.Background()
+	m := Manifest{APIVersion: ManifestVersion, LabID: "kube-mysql", Project: "p", LeaseSeconds: 600}
+	m.Network.Internal = true
+	c := ContainerDecl{Image: fakeDigest, ImageRef: "mysql:8.4", Role: "database", CPUs: 1, Tmpfs: []string{"/tmp"}}
+	databaseDecl(&c, EngineMySQL)
+	m.Containers = []ContainerDecl{c}
+	l, err := k.Up(ctx, m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, _ := cs.CoreV1().Pods(l.Network).Get(ctx, l.ByRole("database").ID, metav1.GetOptions{})
+	mounts := map[string]bool{}
+	for _, vm := range p.Spec.Containers[0].VolumeMounts {
+		mounts[vm.MountPath] = true
+	}
+	for _, e := range p.Spec.Containers[0].Env {
+		if e.Name == "PGDATA" {
+			t.Fatal("PGDATA set for MySQL")
+		}
+	}
+	if !mounts["/var/lib/mysql"] || !mounts["/var/run/mysqld"] {
+		t.Fatalf("mysql writable paths %v", mounts)
+	}
+	if !strings.Contains(strings.Join(ex.calls, "\n"), "mysqladmin") {
+		t.Fatalf("mysql readiness not probed: %v", ex.calls)
+	}
+}

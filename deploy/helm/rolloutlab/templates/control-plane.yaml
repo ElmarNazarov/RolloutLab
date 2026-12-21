@@ -116,6 +116,8 @@ spec:
             - {name: ROLLOUTLAB_KUBE_RUNNER_SERVICE_ACCOUNT, value: "{{ .Release.Namespace }}/rolloutlab-worker"}
             - {name: ROLLOUTLAB_KUBE_IMAGE_USERS, value: {{ .Values.worker.kube.imageUsers | quote }}}
             - {name: ROLLOUTLAB_KUBE_PULL_POLICY, value: {{ .Values.worker.kube.pullPolicy | quote }}}
+            # Delay proxy pods (RL-FR-19) run rolloutlab-labproxy from the RolloutLab image itself.
+            - {name: ROLLOUTLAB_KUBE_PROXY_IMAGE, value: {{ include "rl.image" . | quote }}}
             {{- $sel := list }}{{- range $k, $v := .Values.worker.kube.labNodeSelector }}{{- $sel = append $sel (printf "%s=%s" $k $v) }}{{- end }}
             - {name: ROLLOUTLAB_KUBE_NODE_SELECTOR, value: {{ join "," $sel | quote }}}
             {{- else if eq .Values.worker.labMode "model-only" }}
