@@ -135,7 +135,7 @@ func TestRabbitTopicAndFanoutBindings(t *testing.T) {
 // unreadable depth stays -1.
 func TestRabbitDepthSumsBoundQueues(t *testing.T) {
 	l := &Lab{Instances: map[string]*Instance{"rl-x-queue": {Name: "rl-x-queue", Engine: EngineRabbitMQ, Host: "rl-x-queue"}}}
-	rt := &execRuntime{out: map[string]string{"list_queues": "billing\t2\t0\naudit\t1\t1\nplain\t4\t0\n"}}
+	rt := &execRuntime{out: map[string]string{"list_queues": "billing\t2\t0\nreporting\t1\t1\nplain\t4\t0\n"}}
 	b := NewBroker(rt, l)
 	b.SetRoutes(map[string]ChannelRoute{"orders": {Exchange: "orders-x", ExchangeType: "topic",
 		Bindings: []Binding{{Queue: "billing", Key: "#"}, {Queue: "reporting", Key: "#"}, {Queue: "gone", Key: "#"}}}})

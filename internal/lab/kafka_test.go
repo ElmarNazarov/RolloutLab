@@ -126,8 +126,8 @@ func TestKafkaDepthFromOffsets(t *testing.T) {
 		t.Fatalf("no group: %d %v", d, parts)
 	}
 	d, parts = kafkaDepth(kafkaOffsets{End: ends, Start: starts, Committed: map[string]map[int32]int64{
-		"billing": {0: 10, 1: 5, 2: 0},
-		"reporting":   {0: 7, 1: -1},
+		"billing":   {0: 10, 1: 5, 2: 0},
+		"reporting": {0: 7, 1: -1},
 	}})
 	// reporting: p0 3, p1 5 (no commit: end - start), p2 0 -> 8; billing drained.
 	if d != 8 || !slices.Equal(parts, []int{3, 5, 0}) {
