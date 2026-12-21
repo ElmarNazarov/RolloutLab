@@ -177,6 +177,10 @@ jobs:
       - uses: azure/setup-helm@v4
         with: {version: v3.19.0}
       - run: helm lint deploy/helm/rolloutlab && helm template t deploy/helm/rolloutlab --set operator.enabled=true > /dev/null
+      # RL-FR-35: the kube lab profile renders; it refuses to render without API server egress CIDRs.
+      - run: |
+          helm template t deploy/helm/rolloutlab --set worker.labMode=kube --set 'worker.kube.apiServerCIDRs={172.18.0.2/32}' > /dev/null
+          ! helm template t deploy/helm/rolloutlab --set worker.labMode=kube > /dev/null 2>&1
 
   # RL-NFR-20, RL-T-30: boot the compose reference install, wait for /healthz, assert the metadata
   # store is PostgreSQL and the worker reaches the lab runtime, then `docker compose down -v`.

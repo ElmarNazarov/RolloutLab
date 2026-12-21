@@ -139,6 +139,16 @@ func digestImage(img string) bool {
 
 // create converts a rendered object to its typed form and creates it.
 func (k *KubeRuntime) create(ctx context.Context, o obj) (metav1.Object, error) {
+	return k.createOpts(ctx, o, metav1.CreateOptions{})
+}
+
+// createWith creates with explicit options (server-side dry run in admission tests).
+func (k *KubeRuntime) createWith(ctx context.Context, o obj, opts metav1.CreateOptions) error {
+	_, err := k.createOpts(ctx, o, opts)
+	return err
+}
+
+func (k *KubeRuntime) createOpts(ctx context.Context, o obj, opts metav1.CreateOptions) (metav1.Object, error) {
 	b, err := json.Marshal(o)
 	if err != nil {
 		return nil, err
@@ -148,7 +158,6 @@ func (k *KubeRuntime) create(ctx context.Context, o obj) (metav1.Object, error) 
 	if o["kind"] != "Namespace" && !strings.HasPrefix(ns, "rl-") {
 		return nil, domain.E(domain.CodePolicyDenied, "refusing to create %v outside a lab namespace (%q)", o["kind"], ns)
 	}
-	opts := metav1.CreateOptions{}
 	switch o["kind"] {
 	case "Namespace":
 		var x corev1.Namespace

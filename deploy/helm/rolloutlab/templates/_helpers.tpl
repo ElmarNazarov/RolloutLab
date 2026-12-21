@@ -4,6 +4,8 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
 helm.sh/chart: {{ .Chart.Name }}-{{ .Chart.Version }}
 {{- end -}}
 {{- define "rl.apiURL" -}}{{ if .Values.api.tls.secretName }}https{{ else }}http{{ end }}://rolloutlab-api:8480{{- end -}}
+{{- define "rl.labRunnerRole" -}}{{ .Release.Namespace }}-rolloutlab-lab-runner{{- end -}}
+{{- define "rl.labNamespacesRole" -}}{{ .Release.Namespace }}-rolloutlab-lab-namespaces{{- end -}}
 {{- define "rl.image" -}}{{ .Values.image.repository }}:{{ .Values.image.tag }}{{- end -}}
 {{- define "rl.securityContext" -}}
 runAsNonRoot: true

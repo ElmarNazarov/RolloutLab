@@ -91,8 +91,14 @@ spec:
   template:
     metadata: {labels: {app.kubernetes.io/name: rolloutlab-worker, app.kubernetes.io/part-of: rolloutlab}}
     spec:
+      {{- if eq .Values.worker.labMode "kube" }}
+      # The kube lab talks to the API server with this account (RBAC: templates/worker-lab.yaml).
+      serviceAccountName: rolloutlab-worker
+      automountServiceAccountToken: true
+      {{- else }}
       serviceAccountName: rolloutlab
       automountServiceAccountToken: false
+      {{- end }}
       terminationGracePeriodSeconds: 90   # leases expire and campaigns are re-queued if a worker is lost
       nodeSelector: {{- toYaml .Values.worker.nodeSelector | nindent 8 }}
       tolerations: {{- toYaml .Values.worker.tolerations | nindent 8 }}
@@ -102,10 +108,21 @@ spec:
           args: ["worker"]
           env:
             - {name: ROLLOUTLAB_DATABASE_URL_FILE, value: /secrets/metadata/DATABASE_URL}
-            {{- if ne .Values.worker.labMode "model-only" }}
-            {{- fail "worker.labMode: only model-only is supported in the Helm profile (no in-cluster lab runtime); run rehearsals on a Compose or single-binary install" }}
-            {{- end }}
+            {{- if eq .Values.worker.labMode "kube" }}
+            - {name: ROLLOUTLAB_LAB_MODE, value: kube}
+            - name: ROLLOUTLAB_KUBE_WORKER_NAMESPACE
+              valueFrom: {fieldRef: {fieldPath: metadata.namespace}}
+            - {name: ROLLOUTLAB_KUBE_RUNNER_ROLE, value: {{ include "rl.labRunnerRole" . | quote }}}
+            - {name: ROLLOUTLAB_KUBE_RUNNER_SERVICE_ACCOUNT, value: "{{ .Release.Namespace }}/rolloutlab-worker"}
+            - {name: ROLLOUTLAB_KUBE_IMAGE_USERS, value: {{ .Values.worker.kube.imageUsers | quote }}}
+            - {name: ROLLOUTLAB_KUBE_PULL_POLICY, value: {{ .Values.worker.kube.pullPolicy | quote }}}
+            {{- $sel := list }}{{- range $k, $v := .Values.worker.kube.labNodeSelector }}{{- $sel = append $sel (printf "%s=%s" $k $v) }}{{- end }}
+            - {name: ROLLOUTLAB_KUBE_NODE_SELECTOR, value: {{ join "," $sel | quote }}}
+            {{- else if eq .Values.worker.labMode "model-only" }}
             - {name: ROLLOUTLAB_NO_LAB, value: "1"}
+            {{- else }}
+            {{- fail "worker.labMode must be model-only or kube" }}
+            {{- end }}
           resources: {{- toYaml .Values.resources.worker | nindent 12 }}
           securityContext: {{- include "rl.securityContext" . | nindent 12 }}
           volumeMounts:
