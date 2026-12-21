@@ -55,19 +55,22 @@ func readTreeOf(t *testing.T, dir string) (map[string]File, error) {
 // and are validated: zero, negative, above the ceiling or a tree smaller than one file are refused.
 func TestSourceLimitsValidation(t *testing.T) {
 	d := DefaultSourceLimits()
-	if d.MaxFileBytes != 64<<20 || d.MaxTreeBytes != 256<<20 {
+	if d.MaxFileBytes != 64<<20 || d.MaxTreeBytes != 256<<20 || d.MaxReleaseBytes != 128<<20 {
 		t.Fatalf("unexpected defaults: %+v", d)
 	}
 	if err := d.Validate(); err != nil {
 		t.Fatal(err)
 	}
 	for name, l := range map[string]SourceLimits{
-		"zero file":       {MaxFileBytes: 0, MaxTreeBytes: 1 << 20},
-		"negative file":   {MaxFileBytes: -1, MaxTreeBytes: 1 << 20},
-		"zero tree":       {MaxFileBytes: 1 << 10, MaxTreeBytes: 0},
-		"file above cap":  {MaxFileBytes: MaxSourceFileCeiling + 1, MaxTreeBytes: MaxSourceTreeCeiling},
-		"tree above cap":  {MaxFileBytes: 1 << 10, MaxTreeBytes: MaxSourceTreeCeiling + 1},
-		"tree below file": {MaxFileBytes: 2 << 20, MaxTreeBytes: 1 << 20},
+		"zero file":          {MaxFileBytes: 0, MaxTreeBytes: 1 << 20, MaxReleaseBytes: 1 << 20},
+		"negative file":      {MaxFileBytes: -1, MaxTreeBytes: 1 << 20, MaxReleaseBytes: 1 << 20},
+		"zero tree":          {MaxFileBytes: 1 << 10, MaxTreeBytes: 0, MaxReleaseBytes: 1 << 20},
+		"zero release":       {MaxFileBytes: 1 << 10, MaxTreeBytes: 1 << 20, MaxReleaseBytes: 0},
+		"file above cap":     {MaxFileBytes: MaxSourceFileCeiling + 1, MaxTreeBytes: MaxSourceTreeCeiling, MaxReleaseBytes: MaxSourceReleaseCeiling},
+		"tree above cap":     {MaxFileBytes: 1 << 10, MaxTreeBytes: MaxSourceTreeCeiling + 1, MaxReleaseBytes: 1 << 20},
+		"release above cap":  {MaxFileBytes: 1 << 10, MaxTreeBytes: 1 << 20, MaxReleaseBytes: MaxSourceReleaseCeiling + 1},
+		"tree below file":    {MaxFileBytes: 2 << 20, MaxTreeBytes: 1 << 20, MaxReleaseBytes: 4 << 20},
+		"release below file": {MaxFileBytes: 2 << 20, MaxTreeBytes: 4 << 20, MaxReleaseBytes: 1 << 20},
 	} {
 		if err := l.Validate(); err == nil || domain.CodeOf(err) != domain.CodeInvalidInput {
 			t.Errorf("%s: want INVALID_INPUT, got %v", name, err)
@@ -84,7 +87,7 @@ func TestSourceLimitsValidation(t *testing.T) {
 // RL-FR-27, RL-T-02: just below, at and just above the file cap: below and at are loaded for analysis,
 // above is digested by streaming but never loaded or analysed. The previous 4 MiB threshold is gone.
 func TestReadTreeCapBoundary(t *testing.T) {
-	setLimits(t, SourceLimits{MaxFileBytes: 1000, MaxTreeBytes: 10000})
+	setLimits(t, SourceLimits{MaxFileBytes: 1000, MaxTreeBytes: 10000, MaxReleaseBytes: 10000})
 	dir := t.TempDir()
 	for name, size := range map[string]int64{"below.py": 999, "at.py": 1000, "above.py": 1001} {
 		writeSized(t, filepath.Join(dir, "big"), name, size)
@@ -135,19 +138,33 @@ func TestReadTreeDefaultCap(t *testing.T) {
 	}
 }
 
-// RL-FR-27, RL-T-02: the tree cap stays enforced and a change to a file above the cap is drift.
-func TestReadTreeTreeLimitAndOversizedDrift(t *testing.T) {
-	setLimits(t, SourceLimits{MaxFileBytes: 1000, MaxTreeBytes: 2500})
-	dir := t.TempDir()
-	writeSized(t, filepath.Join(dir, "big"), "a.py", 1000)
-	writeSized(t, filepath.Join(dir, "big"), "b.py", 1000)
-	if _, err := readTreeOf(t, dir); err != nil {
-		t.Fatalf("a tree below the cap must load: %v", err)
+// RL-FR-27, RL-T-02: the tree cap is enforced exactly: one byte below and exactly at it load, one byte
+// above is refused with RESOURCE_LIMIT.
+func TestReadTreeTreeLimitBoundary(t *testing.T) {
+	setLimits(t, SourceLimits{MaxFileBytes: 1000, MaxTreeBytes: 2500, MaxReleaseBytes: 2500})
+	for name, last := range map[string]int64{"just below": 499, "at": 500, "just above": 501} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			writeSized(t, filepath.Join(dir, "big"), "a.py", 1000)
+			writeSized(t, filepath.Join(dir, "big"), "b.py", 1000)
+			writeSized(t, filepath.Join(dir, "big"), "c.py", last)
+			files, err := readTreeOf(t, dir)
+			if last == 501 {
+				if err == nil || domain.CodeOf(err) != domain.CodeResourceLimit {
+					t.Fatalf("a tree above the cap must be refused with RESOURCE_LIMIT, got %v", err)
+				}
+				return
+			}
+			if err != nil || len(files) != 3 {
+				t.Fatalf("a tree of %d bytes must load: %v", 2000+last, err)
+			}
+		})
 	}
-	writeSized(t, filepath.Join(dir, "big"), "c.py", 501)
-	if _, err := readTreeOf(t, dir); err == nil || domain.CodeOf(err) != domain.CodeResourceLimit {
-		t.Fatalf("a tree above the cap must be refused with RESOURCE_LIMIT, got %v", err)
-	}
+}
+
+// RL-FR-27, RL-T-02: a change to a file above the cap is drift (its streamed digest changes).
+func TestOversizedFileChangeChangesDigest(t *testing.T) {
+	setLimits(t, SourceLimits{MaxFileBytes: 1000, MaxTreeBytes: 10000, MaxReleaseBytes: 10000})
 	dir2 := t.TempDir()
 	writeSized(t, filepath.Join(dir2, "big"), "huge.py", 2000)
 	before, err := readTreeOf(t, dir2)
@@ -165,5 +182,43 @@ func TestReadTreeTreeLimitAndOversizedDrift(t *testing.T) {
 	}
 	if before["huge.py"].Digest == after["huge.py"].Digest {
 		t.Fatal("a change to a file above the cap is invisible to its digest")
+	}
+}
+
+// RL-FR-27: the release-wide analysed-bytes budget is exact (just below, at, just above), counts a
+// shared path once however often it is read, adds up across trees, and ignores oversized files.
+func TestReleaseSourceBudget(t *testing.T) {
+	setLimits(t, SourceLimits{MaxFileBytes: 1000, MaxTreeBytes: 100000, MaxReleaseBytes: 2500})
+	load := func(t *testing.T, sizes map[string]int64, trees ...string) error {
+		t.Helper()
+		dir := t.TempDir()
+		copyTree(t, example, dir)
+		for name, size := range sizes {
+			writeSized(t, filepath.Join(dir, filepath.Dir(name)), filepath.Base(name), size)
+		}
+		reg, err := LoadDir(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, tr := range trees {
+			if _, err := reg.ReadTree(tr); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	for name, last := range map[string]int64{"just below": 499, "at": 500, "just above": 501} {
+		err := load(t, map[string]int64{"t1/a.py": 1000, "t1/b.py": 1000, "t2/c.py": last}, "t1", "t2")
+		if (last == 501) != (err != nil) || (err != nil && domain.CodeOf(err) != domain.CodeResourceLimit) {
+			t.Errorf("%s: unexpected result %v", name, err)
+		}
+	}
+	// The same tree read twice, as inventory does per service and side, is charged once.
+	if err := load(t, map[string]int64{"t1/a.py": 1000, "t1/b.py": 1000}, "t1", "t1", "t1"); err != nil {
+		t.Fatalf("repeated reads of one tree were charged repeatedly: %v", err)
+	}
+	// Oversized files are streamed, not loaded, so they do not use the budget.
+	if err := load(t, map[string]int64{"t1/a.py": 1000, "t1/b.py": 1000, "t1/big.bin": 1001, "t1/big2.bin": 5000}, "t1"); err != nil {
+		t.Fatalf("oversized files were charged to the budget: %v", err)
 	}
 }

@@ -288,7 +288,7 @@ func copyWarehouse(t *testing.T) string {
 // given file cap and returns the inventory.
 func buildWithSourceFile(t *testing.T, size, cap int64) *Inventory {
 	t.Helper()
-	if err := releases.SetSourceLimits(releases.SourceLimits{MaxFileBytes: cap, MaxTreeBytes: 256 << 20}); err != nil {
+	if err := releases.SetSourceLimits(releases.SourceLimits{MaxFileBytes: cap, MaxTreeBytes: 256 << 20, MaxReleaseBytes: 256 << 20}); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = releases.SetSourceLimits(releases.DefaultSourceLimits()) })

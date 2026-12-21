@@ -15,7 +15,7 @@ import (
 // RL-FR-27, RL-T-02: a source file above the former 4 MiB threshold but within the analysis cap is
 // snapshotted into the CAS byte for byte; one above the cap is digested but has no snapshot entry.
 func TestLargeSourceFileSnapshotted(t *testing.T) {
-	if err := releases.SetSourceLimits(releases.SourceLimits{MaxFileBytes: 6 << 20, MaxTreeBytes: 64 << 20}); err != nil {
+	if err := releases.SetSourceLimits(releases.SourceLimits{MaxFileBytes: 6 << 20, MaxTreeBytes: 64 << 20, MaxReleaseBytes: 64 << 20}); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = releases.SetSourceLimits(releases.DefaultSourceLimits()) })
