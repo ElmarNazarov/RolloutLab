@@ -18,7 +18,7 @@ import (
 // where the contract allows them) while real replicas serve traffic; nothing consumes them here, so
 // their effects are pending (ackedPresent INCONCLUSIVE, never FAIL), queueLag observes the pending
 // events and FAILs, and drain:<channel> is an observed failure. Flags are mirrored to the cache,
-// invalidation is recorded, and delay/timeout faults are injected during step windows and healed.
+// invalidation is recorded, and stall/timeout faults are injected during step windows and healed.
 func TestDockerRehearsalEventsCacheAndFaults(t *testing.T) {
 	env := warehouseEnv(t, "release.yaml")
 	rt := env.Runtime.(*lab.DockerRuntime)
@@ -51,7 +51,7 @@ func TestDockerRehearsalEventsCacheAndFaults(t *testing.T) {
 		Ack:     &releases.WorkloadAck{IDField: "id", Table: "orders", Fields: []string{"sku"}},
 	}}})
 	env.Workload.Faults = []releases.FaultSpec{
-		{ID: "slow-api", Kind: "delay", Target: "api", AtStep: 2, DurationMs: 1500},
+		{ID: "stall-api", Kind: "stall", Target: "api", AtStep: 2, DurationMs: 1500},
 		{ID: "cut-cache", Kind: "timeout", Target: "redis", AtStep: 3, DurationMs: 1500},
 	}
 	env.Invariants = append(env.Invariants,
