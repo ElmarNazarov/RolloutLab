@@ -1,0 +1,14 @@
+Error: Some checks failed
+/data/umami-visit-id/change.sql:2 E9 Taking dangerous lock without timeout https://kaveland.no/eugene/hints/E9/
+/data/umami-visit-id/change.sql:4 E4 Running more statements after taking `AccessExclusiveLock` https://kaveland.no/eugene/hints/E4/
+/data/umami-visit-id/change.sql:16 E2 Validating table with a new `NOT NULL` column https://kaveland.no/eugene/hints/E2/
+/data/umami-visit-id/change.sql:16 E4 Running more statements after taking `AccessExclusiveLock` https://kaveland.no/eugene/hints/E4/
+/data/umami-visit-id/change.sql:16 E9 Taking dangerous lock without timeout https://kaveland.no/eugene/hints/E9/
+/data/umami-visit-id/change.sql:16 W12 Multiple `ALTER TABLE` statements where one will do https://kaveland.no/eugene/hints/W12/
+/data/umami-visit-id/change.sql:19 E4 Running more statements after taking `AccessExclusiveLock` https://kaveland.no/eugene/hints/E4/
+/data/umami-visit-id/change.sql:19 E6 Creating a new index on an existing table https://kaveland.no/eugene/hints/E6/
+/data/umami-visit-id/change.sql:19 E9 Taking dangerous lock without timeout https://kaveland.no/eugene/hints/E9/
+/data/umami-visit-id/change.sql:22 E4 Running more statements after taking `AccessExclusiveLock` https://kaveland.no/eugene/hints/E4/
+/data/umami-visit-id/change.sql:22 E6 Creating a new index on an existing table https://kaveland.no/eugene/hints/E6/
+/data/umami-visit-id/change.sql:22 E9 Taking dangerous lock without timeout https://kaveland.no/eugene/hints/E9/
+exit 1

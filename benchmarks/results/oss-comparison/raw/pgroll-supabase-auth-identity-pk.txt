@@ -1,0 +1,15 @@
+operations:
+- sql:
+    up: "do $$\nbegin\n    if not exists(select * \n        from information_schema.columns\n
+      \       where table_schema = 'public' and table_name='identities' and column_name='provider_id')\n
+      \   then\n        alter table if exists public.identities \n        rename column
+      id to provider_id;\n    end if;\nend$$"
+- sql:
+    up: "alter table if exists public.identities \n    drop constraint if exists identities_pkey,\n
+      \   add column if not exists id uuid default gen_random_uuid() primary key"
+- sql:
+    up: "do $$\nbegin\n  if not exists\n     (select constraint_name\n      from information_schema.table_constraints\n
+      \     where table_schema = 'public'\n      and table_name = 'identities'\n      and
+      constraint_name = 'identities_provider_id_provider_unique')\n  then\n    alter
+      table if exists public.identities \n    add constraint identities_provider_id_provider_unique
+      \n    unique(provider_id, provider);\n  end if;\nend $$"
