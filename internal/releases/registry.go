@@ -34,8 +34,13 @@ const (
 const (
 	DefaultMaxSourceFileBytes = 64 << 20
 	DefaultMaxSourceTreeBytes = 256 << 20
-	MaxSourceFileCeiling      = 1 << 30
-	MaxSourceTreeCeiling      = 4 << 30
+	// DefaultMaxSourceReleaseBytes bounds the analysed source bytes of a whole release (every service,
+	// old and new). It stays well below the signed bundle limits (internal/bundle) so a release within
+	// it produces an importable bundle.
+	DefaultMaxSourceReleaseBytes = 128 << 20
+	MaxSourceFileCeiling         = 1 << 30
+	MaxSourceTreeCeiling         = 4 << 30
+	MaxSourceReleaseCeiling      = 4 << 30
 )
 
 // SourceLimits are the server-side byte limits for files and trees under sourcePaths. They come from
@@ -45,24 +50,34 @@ type SourceLimits struct {
 	MaxFileBytes int64
 	// MaxTreeBytes bounds the sum of all file sizes of one tree; more is refused (RESOURCE_LIMIT).
 	MaxTreeBytes int64
+	// MaxReleaseBytes bounds the sum of the sizes of all distinct analysed (loaded) source files of one
+	// loaded registry, so peak memory and the snapshot do not grow with services x versions x tree cap.
+	// Oversized files are digested by streaming and do not count. More is refused (RESOURCE_LIMIT).
+	MaxReleaseBytes int64
 }
 
 // DefaultSourceLimits returns the documented defaults (64 MiB per file, 256 MiB per tree).
 func DefaultSourceLimits() SourceLimits {
-	return SourceLimits{MaxFileBytes: DefaultMaxSourceFileBytes, MaxTreeBytes: DefaultMaxSourceTreeBytes}
+	return SourceLimits{MaxFileBytes: DefaultMaxSourceFileBytes, MaxTreeBytes: DefaultMaxSourceTreeBytes,
+		MaxReleaseBytes: DefaultMaxSourceReleaseBytes}
 }
 
 // Validate refuses non-positive limits, limits above the ceilings and a tree cap below the file cap.
 func (l SourceLimits) Validate() error {
 	switch {
-	case l.MaxFileBytes <= 0 || l.MaxTreeBytes <= 0:
-		return domain.E(domain.CodeInvalidInput, "source limits must be positive (file %d, tree %d)", l.MaxFileBytes, l.MaxTreeBytes)
+	case l.MaxFileBytes <= 0 || l.MaxTreeBytes <= 0 || l.MaxReleaseBytes <= 0:
+		return domain.E(domain.CodeInvalidInput, "source limits must be positive (file %d, tree %d, release %d)",
+			l.MaxFileBytes, l.MaxTreeBytes, l.MaxReleaseBytes)
 	case l.MaxFileBytes > MaxSourceFileCeiling:
 		return domain.E(domain.CodeInvalidInput, "source file limit %d exceeds the ceiling %d", l.MaxFileBytes, int64(MaxSourceFileCeiling))
 	case l.MaxTreeBytes > MaxSourceTreeCeiling:
 		return domain.E(domain.CodeInvalidInput, "source tree limit %d exceeds the ceiling %d", l.MaxTreeBytes, int64(MaxSourceTreeCeiling))
 	case l.MaxTreeBytes < l.MaxFileBytes:
 		return domain.E(domain.CodeInvalidInput, "source tree limit %d is below the file limit %d", l.MaxTreeBytes, l.MaxFileBytes)
+	case l.MaxReleaseBytes > MaxSourceReleaseCeiling:
+		return domain.E(domain.CodeInvalidInput, "source release limit %d exceeds the ceiling %d", l.MaxReleaseBytes, int64(MaxSourceReleaseCeiling))
+	case l.MaxReleaseBytes < l.MaxFileBytes:
+		return domain.E(domain.CodeInvalidInput, "source release limit %d is below the file limit %d", l.MaxReleaseBytes, l.MaxFileBytes)
 	}
 	return nil
 }
@@ -129,6 +144,26 @@ type Registry struct {
 	Adapted map[string]AdapterOutput `json:"adapted,omitempty"`
 	// Imported records which plugin imported a contract's api/event from its source (RL-FR-33).
 	Imported map[string]ImportedContract `json:"imported,omitempty"`
+
+	// srcSizes and srcTotal account the analysed source bytes of this registry per distinct path, for
+	// SourceLimits.MaxReleaseBytes.
+	srcSizes map[string]int64
+	srcTotal int64
+}
+
+// chargeSource accounts an analysed source file against the release-wide budget. Reading the same
+// path again replaces its earlier charge, so repeated ReadTree calls over shared trees count once.
+func (r *Registry) chargeSource(path string, size, budget int64) error {
+	if r.srcSizes == nil {
+		r.srcSizes = map[string]int64{}
+	}
+	total := r.srcTotal - r.srcSizes[path] + size
+	if total > budget {
+		return domain.E(domain.CodeResourceLimit, "analysed source files of the release exceed %d bytes (at %s)", budget, path)
+	}
+	r.srcSizes[path] = size
+	r.srcTotal = total
+	return nil
 }
 
 // SafeRel validates a repository-relative path (no absolute, no traversal, forward slashes).
@@ -287,6 +322,9 @@ func (r *Registry) ReadTree(rel string) ([]File, error) {
 			}
 			out = append(out, File{Path: relp, Digest: dg, Size: n, Oversized: true})
 			return nil
+		}
+		if err := r.chargeSource(relp, int64(len(b)), lim.MaxReleaseBytes); err != nil {
+			return err
 		}
 		f := File{Path: relp, Digest: domain.SHA256(b), Size: int64(len(b)), Data: b}
 		r.Files[relp] = f

@@ -239,7 +239,7 @@ func TestDriftDetectsProjectOnlyChange(t *testing.T) {
 // RL-T-02, RL-FR-02, RL-FR-27: a source file above the analysis cap is never
 // silently skipped: it is either refused or still covered by the tree digest.
 func TestOversizedSourceFileIsNotSilentlySkipped(t *testing.T) {
-	setLimits(t, SourceLimits{MaxFileBytes: 1 << 20, MaxTreeBytes: 64 << 20})
+	setLimits(t, SourceLimits{MaxFileBytes: 1 << 20, MaxTreeBytes: 64 << 20, MaxReleaseBytes: 64 << 20})
 	dir := t.TempDir()
 	copyTree(t, example, dir)
 	big := filepath.Join(dir, "app", "v2", "generated.bin")

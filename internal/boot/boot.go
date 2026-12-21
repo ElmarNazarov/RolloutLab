@@ -49,6 +49,8 @@ type Config struct {
 	// the server environment, never from a project or an imported bundle.
 	MaxSourceFileBytes int64
 	MaxSourceTreeBytes int64
+	// MaxSourceReleaseBytes bounds the analysed source bytes of one release (default 128 MiB).
+	MaxSourceReleaseBytes int64
 
 	// envErr records a configuration error found by FromEnv; Open refuses to start with it.
 	envErr error
@@ -114,6 +116,7 @@ func (c *Config) FromEnv() {
 	}
 	c.sourceLimitFromEnv("ROLLOUTLAB_MAX_SOURCE_FILE_BYTES", &c.MaxSourceFileBytes)
 	c.sourceLimitFromEnv("ROLLOUTLAB_MAX_SOURCE_TREE_BYTES", &c.MaxSourceTreeBytes)
+	c.sourceLimitFromEnv("ROLLOUTLAB_MAX_SOURCE_RELEASE_BYTES", &c.MaxSourceReleaseBytes)
 	if c.OIDCIssuer == "" {
 		c.OIDCIssuer = os.Getenv("ROLLOUTLAB_OIDC_ISSUER")
 		c.OIDCClientID = os.Getenv("ROLLOUTLAB_OIDC_CLIENT_ID")
@@ -143,6 +146,9 @@ func (c *Config) sourceLimits() releases.SourceLimits {
 	}
 	if c.MaxSourceTreeBytes != 0 {
 		l.MaxTreeBytes = c.MaxSourceTreeBytes
+	}
+	if c.MaxSourceReleaseBytes != 0 {
+		l.MaxReleaseBytes = c.MaxSourceReleaseBytes
 	}
 	return l
 }

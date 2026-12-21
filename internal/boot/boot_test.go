@@ -148,6 +148,23 @@ func TestSourceLimitsFromEnv(t *testing.T) {
 			t.Errorf("%s: expected a startup error mentioning %q, got %v", name, c.want, err)
 		}
 	}
+	// The release-wide analysed-bytes budget has its own variable.
+	t.Setenv("ROLLOUTLAB_MAX_SOURCE_RELEASE_BYTES", "3145728")
+	p, err = open("2097152", "8388608")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = p.Close()
+	if got := releases.CurrentSourceLimits(); got.MaxReleaseBytes != 3<<20 {
+		t.Fatalf("release limit not applied: %+v", got)
+	}
+	for name, v := range map[string]string{"garbage": "many", "zero": "0", "below file": "1048576"} {
+		t.Setenv("ROLLOUTLAB_MAX_SOURCE_RELEASE_BYTES", v)
+		if p, err := open("2097152", "8388608"); err == nil {
+			_ = p.Close()
+			t.Errorf("%s: invalid release limit %q accepted", name, v)
+		}
+	}
 }
 
 // RL-FR-27, RL-NFR-14: keys trusted through ROLLOUTLAB_TRUSTED_KEYS are also trusted by the engine
