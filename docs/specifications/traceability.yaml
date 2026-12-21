@@ -258,7 +258,7 @@ entries:
     status: partial
     artifacts: [justfile, scripts/ci/coverage.sh, scripts/ci/coverage-thresholds.txt, .github/workflows/ci.yml]
     tests: [crates/ir/tests/ir_properties.rs::reducer_deterministic_and_conserves_replicas, internal/domain/domain_test.go::TestCanTransitionTable, internal/domain/domain_test.go::TestTerminalStatesAreImmutable]
-    notes: "scripts/ci/coverage.sh (CI) enforces ratcheted Go statement-coverage floors (policy 89.6, domain 96.2, campaign 72.1, compiler 66.5, oracle 66.0, rehearsal 38.2, backfill 25.0 percent) and Rust line coverage >= 85% (planner crates about 88.8%)."
+    notes: "scripts/ci/coverage.sh (CI) enforces ratcheted Go statement-coverage floors, measured by the CI job with PostgreSQL (policy 89.6, domain 96.2, campaign 72.2, compiler 66.5, oracle 66.8, rehearsal 42.0, backfill 76.9 percent; floors 88/95/72/66/66/42/76) and Rust line coverage >= 85% (planner crates about 88.8%)."
     gaps: ["Branch coverage is not measured (Go has statement coverage only; Rust branch coverage needs nightly); compiler, campaign, oracle, rehearsal and backfill are below 85% even on statements."]
 
   RL-NFR-18:
