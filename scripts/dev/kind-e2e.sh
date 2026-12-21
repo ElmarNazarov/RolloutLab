@@ -27,9 +27,11 @@ for tool in docker kind kubectl helm jq openssl curl; do
 done
 
 pf_pid=""
+watch_pid=""
 cleanup() {
   status=$?
   [ -n "$pf_pid" ] && kill "$pf_pid" 2>/dev/null || true
+  [ -n "$watch_pid" ] && kill "$watch_pid" 2>/dev/null || true
   if [ "$status" -ne 0 ] && [ -f "$KUBECONFIG" ]; then
     kubectl get pods -A -o wide >&2 || true
     kubectl get ns -l io.rolloutlab.lab >&2 || true
@@ -170,6 +172,11 @@ W=(kubectl -n "$NS" exec deploy/rolloutlab-worker --)
 "${W[@]}" cp -r /opt/rolloutlab/examples/warehouse /tmp/e2e-warehouse
 printf '{"images": {"api-v1": "%s", "api-v2": "%s", "postgres-17": "%s"}}\n' "$PIN_V1" "$PIN_V2" "$PIN_PG" |
   kubectl -n "$NS" exec -i deploy/rolloutlab-worker -- tee /tmp/e2e-warehouse/rolloutlab.lock.json >/dev/null
+# Lab namespaces the rehearsal creates: a watch records every rl-* namespace added during the run,
+# so even a lab that lived for seconds is evidence that the kube runtime ran (RL-FR-35).
+kubectl get ns -l io.rolloutlab.lab -o name >"$WORK/ns-before"
+kubectl get ns -l io.rolloutlab.lab --watch-only -o name >"$WORK/ns-seen" 2>/dev/null &
+watch_pid=$!
 # A private file store for this run, so the chart's own worker process never claims the campaign.
 set +e
 "${W[@]}" env -u ROLLOUTLAB_DATABASE_URL_FILE ROLLOUTLAB_HOME=/tmp/e2e-home \
@@ -184,6 +191,10 @@ if [ "$verdict" != TESTED_PASS ]; then
   echo "kind-e2e: expected TESTED_PASS from the kube lab" >&2
   exit 1
 fi
+if [ "$runtime" != kube ]; then
+  echo "kind-e2e: the result records lab runtime '${runtime:-none}', expected kube" >&2
+  exit 1
+fi
 
 step "lab namespaces are torn down"
 for _ in $(seq 1 60); do
@@ -192,4 +203,9 @@ for _ in $(seq 1 60); do
   sleep 2
 done
 [ "$left" -eq 0 ] || { echo "kind-e2e: lab namespaces left behind" >&2; kubectl get ns -l io.rolloutlab.lab >&2; exit 1; }
-echo "kind-e2e: ok (TESTED_PASS through the kube lab, chart with TLS and operator, restricted lab objects admitted)"
+kill "$watch_pid" 2>/dev/null || true
+wait "$watch_pid" 2>/dev/null || true
+created="$(sort -u "$WORK/ns-seen" | grep '^namespace/rl-' | grep -vxF -f "$WORK/ns-before" | wc -l || true)"
+echo "lab namespaces created and deleted during the rehearsal: $created"
+[ "$created" -ge 1 ] || { echo "kind-e2e: no rl-* lab namespace was created during the rehearsal" >&2; exit 1; }
+echo "kind-e2e: ok (TESTED_PASS recorded on lab runtime kube, $created lab namespace(s) created and deleted, chart with TLS and operator, restricted lab objects admitted)"
