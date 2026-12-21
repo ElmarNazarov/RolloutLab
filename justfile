@@ -65,6 +65,7 @@ test-lab-db:
 example-images:
     docker build -q -t rolloutlab-example/warehouse-api:v1 examples/warehouse/app/v1
     docker build -q -t rolloutlab-example/warehouse-api:v2 examples/warehouse/app/v2
+    for v in v1 v2 v2-compatible; do docker build -q --build-arg VERSION=$v -t rolloutlab-example/grpc-orders:$v examples/grpc-contracts/app; done
     docker pull -q postgres:17.6-bookworm
 
 # Images of the Go net/http (with RabbitMQ worker) and NestJS reference projects (RL-FR-12, RL-FR-16).
