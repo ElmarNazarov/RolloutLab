@@ -1,0 +1,10 @@
+apiVersion: rolloutlab.io/v1
+kind: Invariant
+id: no-server-errors-v1
+version: 1
+domain: service
+source: {kind: declared, reference: examples/warehouse-go}
+observation: httpOutcome
+precondition: {phases: [baseline, transition, mixed, final, recovery], minActions: 3}
+expect:
+  errorRate: {max: 0, intentionalStatuses: [422, 404]}

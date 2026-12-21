@@ -31,6 +31,15 @@ reports unsupported inputs as `UNSUPPORTED` rather than guessing.
 | Feature flags | toggles are mirrored to the lab cache and flags table; no external flag service |
 | Faults (`compose-pg*`) | `crash` and `partialBackfill`; `delay`: TCP latency (`latencyMs`, optional `jitterMs`) per direction through a lab-owned delay proxy on the target's declared ports (ADR 0007; no UDP, packet loss or bandwidth limits); `stall`: target paused; `timeout`: target partitioned; `workerInterrupt`: one replica of an in-scope service or worker killed mid-window, restarted at once (single replica) or after the window (several), verified by an `ackedPresent` invariant (without one: `UNSUPPORTED`). The `delay` proxy needs the `rolloutlab-labproxy` binary next to `rolloutlab` or `ROLLOUTLAB_LABPROXY`; without it delays are `UNSUPPORTED` |
 
+## Reference apps
+
+| App | Status |
+|---|---|
+| FastAPI (`examples/warehouse`, Python 3.12.12) | inventory, planner and lab rehearsal tested |
+| Go `net/http` + RabbitMQ worker (`examples/warehouse-go`, Go 1.27.5, pgx v5.13.0, amqp091-go v1.10.0) | inventory, lab manifest and planner tested; lab rehearsal written, not yet run |
+| NestJS (`examples/warehouse-nestjs`, NestJS 11.1.6, Node 22.21.1, pg 8.16.3) | inventory, lab manifest and planner tested; lab rehearsal written, not yet run |
+| Kafka workers | inventory recognises producers/consumers; no lab (`UNSUPPORTED`) |
+
 ## Migration recipe kinds
 
 | Kind | Static analysis | Lab execution |

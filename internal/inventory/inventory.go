@@ -73,6 +73,10 @@ type VersionUsage struct {
 	Channels    []ChannelUse        `json:"channels,omitempty"`
 	Provenance  []domain.Provenance `json:"provenance"`
 	Dynamic     []string            `json:"dynamic,omitempty"`
+	// Routes and Messaging are recovered from source (RL-FR-04): HTTP routes and message
+	// producers/consumers with path@commit:line provenance.
+	Routes    []SourceRoute   `json:"routes,omitempty"`
+	Messaging []SourceChannel `json:"messaging,omitempty"`
 }
 
 type MigrationEffect struct {
@@ -364,6 +368,7 @@ func Build(reg *releases.Registry, spec releases.ReleaseSpec, opt Options) (*Inv
 	}
 
 	// Per-version data usage: static analysis plus approved db contracts.
+	scanned := map[string]bool{} // service@version whose source was scanned
 	for _, svc := range inv.Services {
 		sp, hasSrc := topo.SourcePaths[svc.Name]
 		for _, side := range []struct{ version, path, commit string }{
@@ -426,6 +431,18 @@ func Build(reg *releases.Registry, spec releases.ReleaseSpec, opt Options) (*Inv
 					vu.Provenance = append(vu.Provenance, domain.Provenance{Kind: domain.EvidenceStatic, Reference: e})
 				}
 				vu.Dynamic = u.Dynamic
+				sf := ScanSurface(m, side.commit)
+				vu.Routes, vu.Messaging = sf.Routes, sf.Channels
+				for _, r := range sf.Routes {
+					vu.Provenance = append(vu.Provenance, domain.Provenance{Kind: domain.EvidenceStatic, Reference: r.Ref})
+				}
+				for _, c := range sf.Channels {
+					vu.Provenance = append(vu.Provenance, domain.Provenance{Kind: domain.EvidenceStatic, Reference: c.Ref})
+				}
+				for _, d := range sf.Dynamic {
+					unknown("source:"+svc.Name+"@"+side.version, "route or channel not statically known at "+d)
+				}
+				scanned[svc.Name+"@"+side.version] = true
 			}
 			approvedDB := false
 			for id, c := range reg.Contracts {
@@ -489,6 +506,7 @@ func Build(reg *releases.Registry, spec releases.ReleaseSpec, opt Options) (*Inv
 		inv.Channels = append(inv.Channels, ChannelUse{Channel: n, Kind: chans[n]})
 	}
 	diffContracts(reg, spec, inv, opt)
+	checkSurface(reg, spec, inv, opt, scanned)
 	for _, f := range spec.Flags {
 		change("flag", f.Name, fmt.Sprintf("%v -> %v", f.Initial, f.Target), "release")
 	}

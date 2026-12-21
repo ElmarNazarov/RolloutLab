@@ -1,0 +1,24 @@
+apiVersion: rolloutlab.io/v1
+kind: ReleaseSpec
+project: demo-order-nestjs
+old: {commit: "c3e6a9d2f5b8c1e4a7d0f3b6e9c2a5d8f1b4e7a0", imageDigestRef: api-v1}
+new: {commit: "e8b1d4a7c0f3e6b9d2a5c8f1e4b7d0a3c6f9b2e5", imageDigestRef: api-v2}
+topologyRef: inventory-nestjs-001
+runtime: compose-pg
+services: [api]
+migrations:
+  - {id: expand_orders, phase: expand, approvedRecipeRef: migration-01}
+  - {id: populate_shipping_status, phase: backfill, approvedRecipeRef: migration-02}
+  - {id: remove_old_status, phase: contract, approvedRecipeRef: migration-03}
+contracts: [orders-api-v1, orders-api-v2]
+workloadRef: warehouse-nestjs-flow-v1
+invariants: [acknowledged-writes-preserved-v1, no-server-errors-v1, read-after-write-v1, shipping-status-complete-v1]
+policyRef: test-only-v1
+budget: {maxPlans: 20, maxStates: 10000, maxWallSeconds: 1800, parallelLabs: 2, maxCandidateRuns: 2}
+seed: 10482
+candidates:
+  # The order proposed in the pull request: migrate everything, then roll the API.
+  - id: pr-author
+    actions: [migrate:expand_orders, migrate:populate_shipping_status, migrate:remove_old_status, deploy:api, deploy:api]
+recovery:
+  checkpoints: [2, 4]

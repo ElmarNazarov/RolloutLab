@@ -1,0 +1,26 @@
+# Topology of revision v2 (input to the importer; the lab never runs this file verbatim).
+services:
+  postgres:
+    image: postgres:17.6-bookworm
+    labels:
+      rolloutlab.io/role: database
+      rolloutlab.io/owner: platform
+    environment:
+      POSTGRES_USER: app
+      POSTGRES_PASSWORD: app-lab-only
+      POSTGRES_DB: app
+  api:
+    image: rolloutlab-example/warehouse-nestjs-api:v2
+    depends_on: [postgres]
+    environment:
+      DATABASE_URL: postgresql://app:app-lab-only@postgres:5432/app
+    deploy:
+      replicas: 2
+      update_config:
+        parallelism: 1
+        order: start-first
+    labels:
+      rolloutlab.io/kind: http
+      rolloutlab.io/owner: team-orders
+      rolloutlab.io/port: "8000"
+      rolloutlab.io/health: /healthz
