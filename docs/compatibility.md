@@ -20,7 +20,7 @@ reports unsupported inputs as `UNSUPPORTED` rather than guessing.
 | Target | Status |
 |---|---|
 | PostgreSQL 17.6 (`postgres:17.6-bookworm`) | tested: migrations, backfill, snapshots (`pg_dump`/`pg_restore`), oracle queries |
-| PostgreSQL 16.10 (`postgres:16.10-bookworm`) | implemented (same container and paths as 17; the image comes from the topology); Docker lab test `TestDockerPostgresMatrix` re-run pending after a fix to its own version assertion; CI job `lab-db-matrix` not yet run |
+| PostgreSQL 16.10 (`postgres:16.10-bookworm`) | implemented (same container and paths as 17; the image comes from the topology); Docker lab test `TestDockerPostgresMatrix` passed; CI job `lab-db-matrix` runs 16.10 and 17.6 |
 | MySQL 8.4.6 (`mysql:8.4.6`) | implemented: hardened lab database, migrations and fixtures through the client, SELECT-only oracle account, acked-write checks, flags, `mysqldump` snapshots and restores; backfill recipes `UNSUPPORTED`; Docker lab test `TestDockerMySQLLab` passed |
 | Other database versions | PostgreSQL other than 16/17, MySQL other than 8 and untagged images run, but are reported as an `UNKNOWN` lab note (no `TESTED_PASS`); MariaDB and other engines are `UNSUPPORTED` |
 | HTTP services (JSON) | tested: version-directed workload, error classes, p95 latency |

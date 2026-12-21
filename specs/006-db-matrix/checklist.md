@@ -12,6 +12,6 @@
 - [x] Unit tests, gofmt and go vet pass for the touched packages.
 - [x] Docker lab tests TestDockerMySQLLab, TestDockerFlywayRunner and TestDockerAlembicRunner green.
 - [ ] Docker lab test TestDockerPostgresMatrix green on postgres:16.10 and 17.6 - its version assertion
-      read pgx int32 values as -1; fixed (TestOracleCountAndImageMajor), re-run pending.
+      read pgx int32 values as -1; fixed (TestOracleCountAndImageMajor); the Docker re-run passed.
 - [ ] CI `lab-db-matrix` job green on both PostgreSQL images.
 - [x] Traceability: RL-FR-11, RL-FR-13 and RL-FR-20 partial with gaps until the Docker tests are green.

@@ -9,7 +9,7 @@
 - Conflict check: the inventory's "command adapters have no static view" rule now applies only to kinds
   without a built-in parser or plugin (Liquibase without its plugin, others). The compatibility matrix
   lists MySQL 8.4.6 and the Flyway and Alembic runners as lab-tested (their Docker tests passed) and
-  PostgreSQL 16.10 as implemented with its Docker re-run pending.
+  PostgreSQL 16.10 as implemented; its Docker test passed.
 - Assumptions confirmed by the passing Docker tests: the official `flyway/flyway:11.14.1` image
   runs as user 65534 with HOME on tmpfs and accepts `-baselineVersion=0` with
   `-ignoreMigrationPatterns=*:missing`; the MySQL entrypoint initialises on a read-only root
