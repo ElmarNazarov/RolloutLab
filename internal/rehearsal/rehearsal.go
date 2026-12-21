@@ -43,6 +43,8 @@ type Env struct {
 	Emit func(Event)
 	// DSN overrides the lab database address (tests); default is the lab's own database container.
 	DSN string
+	// Images maps release image names to immutable digest references (runner images, RL-FR-13).
+	Images map[string]string
 }
 
 type Event struct {
@@ -135,7 +137,7 @@ func (t *Trace) FirstFailure() (Checkpoint, oracle.Result, bool) {
 type session struct {
 	env     *Env
 	l       *lab.Lab
-	db      *labdb.DB
+	db      labdb.Conn
 	trace   *Trace
 	ledger  *workload.Ledger
 	runner  *workload.Runner
@@ -203,11 +205,7 @@ func (e *Env) open(ctx context.Context, labID string) (*session, error) {
 	s.l = l
 	s.connectChannels()
 	e.emit(t, Event{Kind: "lab.up", Detail: fmt.Sprintf("%d infrastructure containers", len(l.Instances)), DurationMs: time.Since(start).Milliseconds()})
-	dsn := e.DSN
-	if dsn == "" {
-		dsn = l.WorkerDSN()
-	}
-	if s.db, err = labdb.Connect(ctx, dsn); err != nil {
+	if s.db, err = s.connect(ctx); err != nil {
 		s.close(ctx)
 		return nil, err
 	}
@@ -218,17 +216,17 @@ func (e *Env) open(ctx context.Context, labID string) (*session, error) {
 		}
 	}
 	if e.FixtureSQL != "" {
-		if err := s.db.Exec(ctx, e.FixtureSQL); err != nil {
+		if err := s.execGenerated(ctx, e.FixtureSQL); err != nil {
 			s.close(ctx)
 			return nil, domain.Wrap(domain.CodeInvalidInput, err, "fixture")
 		}
 	}
-	if err := s.db.Exec(ctx, "CREATE TABLE IF NOT EXISTS rolloutlab_flags (name text PRIMARY KEY, enabled boolean NOT NULL)"); err != nil {
+	if err := labdb.EnsureFlagsTable(ctx, s.db); err != nil {
 		s.close(ctx)
 		return nil, err
 	}
 	for _, f := range e.Spec.Flags {
-		if _, err := s.db.ExecParams(ctx, "INSERT INTO rolloutlab_flags VALUES ($1, $2) ON CONFLICT (name) DO UPDATE SET enabled = EXCLUDED.enabled", f.Name, f.Initial); err != nil {
+		if err := labdb.SetFlag(ctx, s.db, f.Name, f.Initial); err != nil {
 			s.close(ctx)
 			return nil, err
 		}
@@ -414,7 +412,7 @@ func (s *session) apply(ctx context.Context, step int, action string) error {
 	case "flag":
 		name, val, _ := strings.Cut(target, "=")
 		on := val != "off" && val != "false"
-		if _, err := s.db.ExecParams(ctx, "INSERT INTO rolloutlab_flags VALUES ($1, $2) ON CONFLICT (name) DO UPDATE SET enabled = EXCLUDED.enabled", name, on); err != nil {
+		if err := labdb.SetFlag(ctx, s.db, name, on); err != nil {
 			return err
 		}
 		s.flags[name] = on
@@ -456,17 +454,22 @@ func (s *session) migrate(ctx context.Context, id string, failAfter int) error {
 		if err != nil {
 			return err
 		}
-		sql := string(f.Data)
-		if r.Transactional == nil || *r.Transactional {
-			sql = "BEGIN;\n" + sql + "\nCOMMIT;"
-		}
-		if err := s.db.Exec(ctx, sql); err != nil {
+		if err := s.execStep(ctx, string(f.Data), r.Transactional == nil || *r.Transactional); err != nil {
 			return &stepFailure{fmt.Sprintf("migration %s failed: %v", id, err)}
 		}
 		return nil
+	case lab.ToolAlembic, lab.ToolFlyway:
+		return s.runTool(ctx, id, r, false)
 	case "backfill":
 		if r.Backfill == nil {
 			return domain.E(domain.CodeInvalidInput, "recipe %s has no backfill", r.ID)
+		}
+		pg, ok := s.db.(*labdb.DB)
+		if !ok {
+			// The batched, resumable backfill runner is PostgreSQL-only (RL-FR-14).
+			msg := fmt.Sprintf("migrate:%s: backfill recipes are not run on a %s lab database", id, s.db.Dialect())
+			s.trace.Unsupported = append(s.trace.Unsupported, msg)
+			return domain.E(domain.CodeUnsupported, "%s", msg)
 		}
 		for _, f := range s.env.Workload.Faults {
 			if faultKind(f.Kind) == "partialBackfill" && (f.Target == id || f.Target == r.ID) && failAfter == 0 {
@@ -474,11 +477,11 @@ func (s *session) migrate(ctx context.Context, id string, failAfter int) error {
 				s.markInjected(f.ID)
 			}
 		}
-		rep, err := backfill.Run(ctx, s.db.Pool, *r.Backfill, backfill.Options{RunID: id, FailAfterBatches: failAfter})
+		rep, err := backfill.Run(ctx, pg.Pool, *r.Backfill, backfill.Options{RunID: id, FailAfterBatches: failAfter})
 		if errors.Is(err, backfill.ErrInjected) {
 			s.trace.Backfills = append(s.trace.Backfills, *rep)
 			s.env.emit(s.trace, Event{Kind: "fault.injected", Action: "migrate:" + id, Detail: fmt.Sprintf("backfill interrupted after %d batches; resuming", rep.Batches)})
-			rep, err = backfill.Run(ctx, s.db.Pool, *r.Backfill, backfill.Options{RunID: id})
+			rep, err = backfill.Run(ctx, pg.Pool, *r.Backfill, backfill.Options{RunID: id})
 		}
 		if rep != nil {
 			s.trace.Backfills = append(s.trace.Backfills, *rep)
@@ -489,11 +492,7 @@ func (s *session) migrate(ctx context.Context, id string, failAfter int) error {
 		return nil
 	}
 	if ad, ok := s.env.Registry.Adapted[r.ID]; ok {
-		sql := ad.SQL
-		if !ad.NonTransactional && (r.Transactional == nil || *r.Transactional) {
-			sql = "BEGIN;\n" + sql + "\nCOMMIT;"
-		}
-		if err := s.db.Exec(ctx, sql); err != nil {
+		if err := s.execStep(ctx, ad.SQL, !ad.NonTransactional && (r.Transactional == nil || *r.Transactional)); err != nil {
 			return &stepFailure{fmt.Sprintf("migration %s (%s) failed: %v", id, ad.Plugin, err)}
 		}
 		return nil
@@ -516,10 +515,17 @@ func (s *session) reverse(ctx context.Context, id string) (bool, error) {
 		down = string(f.Data)
 	case ok && ad.Rollback != "":
 		down = ad.Rollback
+	case r.Kind == lab.ToolAlembic:
+		// downgrade() runs through the Alembic runner; an uninterpretable or empty downgrade is
+		// no reverse step at all (RL-FR-22, RL-FR-23).
+		if _, extra, ok, err := downView(s.env.Registry, r); err != nil || !ok || len(extra) > 0 {
+			return false, err
+		}
+		return true, s.runTool(ctx, id, r, true)
 	default:
 		return false, nil
 	}
-	if err := s.db.Exec(ctx, "BEGIN;\n"+down+"\nCOMMIT;"); err != nil {
+	if err := s.execStep(ctx, down, true); err != nil {
 		return true, &stepFailure{fmt.Sprintf("reverse %s failed: %v", id, err)}
 	}
 	return true, nil
@@ -624,12 +630,13 @@ func (s *session) snapshot(ctx context.Context, afterSteps int) error {
 	if db == nil {
 		return domain.E(domain.CodeInternal, "no database container")
 	}
-	r, err := s.env.Runtime.Exec(ctx, s.l, db, []string{"pg_dump", "-U", lab.DBUser, "-d", lab.DBName, "-Fc", "--no-owner"}, nil)
+	argv := s.snapshotArgv()
+	r, err := s.env.Runtime.Exec(ctx, s.l, db, argv, nil)
 	if err != nil {
 		return err
 	}
 	if r.ExitCode != 0 {
-		return domain.E(domain.CodeInternal, "pg_dump failed: %s", tailStr(string(r.Stderr), 300))
+		return domain.E(domain.CodeInternal, "%s failed: %s", argv[0], tailStr(string(r.Stderr), 300))
 	}
 	s.trace.Snapshots[afterSteps] = r.Stdout
 	s.trace.SnapshotAt[afterSteps] = domain.Now()
@@ -640,13 +647,16 @@ func (s *session) snapshot(ctx context.Context, afterSteps int) error {
 func (s *session) restore(ctx context.Context, dump []byte) error {
 	db := s.l.ByRole("database")
 	// Terminate application sessions first so the restore is atomic from the apps' point of view.
-	_, _ = s.db.ExecParams(ctx, "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = $1 AND pid <> pg_backend_pid() AND application_name <> 'rolloutlab-worker'", lab.DBName)
-	r, err := s.env.Runtime.Exec(ctx, s.l, db, []string{"pg_restore", "-U", lab.DBUser, "-d", lab.DBName, "--clean", "--if-exists", "--no-owner", "--single-transaction"}, dump)
+	if pg, ok := s.db.(*labdb.DB); ok {
+		_, _ = pg.ExecParams(ctx, "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = $1 AND pid <> pg_backend_pid() AND application_name <> 'rolloutlab-worker'", lab.DBName)
+	}
+	argv, stdin := s.restoreInput(dump)
+	r, err := s.env.Runtime.Exec(ctx, s.l, db, argv, stdin)
 	if err != nil {
 		return err
 	}
 	if r.ExitCode != 0 {
-		return domain.E(domain.CodeInternal, "pg_restore failed: %s", tailStr(string(r.Stderr), 300))
+		return domain.E(domain.CodeInternal, "%s restore failed: %s", argv[0], tailStr(string(r.Stderr), 300))
 	}
 	return nil
 }

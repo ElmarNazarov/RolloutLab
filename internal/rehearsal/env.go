@@ -58,8 +58,12 @@ func NewEnv(in EnvInput) (*Env, []Excluded, []string, error) {
 		// The profile promises a broker; without one, event delivery was never rehearsed (RL-FR-16).
 		notes = append(notes, lab.UnknownNotePrefix+"out-of-scope broker rabbitmq: runtime compose-pg-rabbitmq but the topology declares no RabbitMQ broker; events are not delivered in the lab")
 	}
+	// The database profile that runs must be certified and the one the project and the runtime
+	// profile name; otherwise the lab notes it as UNKNOWN coverage (RL-FR-11, RL-NFR-16).
+	notes = append(notes, lab.DatabaseNotes(in.Inventory, in.Registry.Project.Database)...)
+	notes = append(notes, runtimeDatabaseNotes(in.Spec.Runtime, m)...)
 	env := &Env{Runtime: in.Runtime, Registry: in.Registry, Spec: in.Spec, Inventory: in.Inventory, Manifest: m,
-		Workload: &w, Invariants: invs, Seed: in.Spec.Seed}
+		Workload: &w, Invariants: invs, Seed: in.Spec.Seed, Images: in.Images}
 	if db := in.Registry.Project.Database; db != nil {
 		if db.Baseline != "" {
 			f, err := in.Registry.ReadFile(db.Baseline)
