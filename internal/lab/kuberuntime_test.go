@@ -720,3 +720,153 @@ func TestKubeRuntimeMySQLDatabase(t *testing.T) {
 		t.Fatalf("mysql readiness not probed: %v", ex.calls)
 	}
 }
+
+// RL-FR-35: lab pods request a small share of CPU and memory and are capped by their limits, like
+// the Docker lab (limits only, no reservation): a lab must schedule on a node that can run its
+// processes, not only on one with its summed limits free.
+func TestKubePodsRequestBelowLimits(t *testing.T) {
+	k, cs, _ := kubeFake(t, nil)
+	ctx := context.Background()
+	m := warehouseManifest(t)
+	l, err := k.Up(ctx, m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range m.Containers {
+		if c.Role != "service" && c.Role != "worker" {
+			continue
+		}
+		if _, err := k.StartReplica(ctx, l, c.Name, 0); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := k.StartReplica(ctx, l, c.Name, 1); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pods, _ := cs.CoreV1().Pods(l.Network).List(ctx, metav1.ListOptions{})
+	var cpu, mem int64
+	for _, p := range pods.Items {
+		r := p.Spec.Containers[0].Resources
+		rc, lc := r.Requests.Cpu(), r.Limits.Cpu()
+		rm, lm := r.Requests.Memory(), r.Limits.Memory()
+		if rc.IsZero() || rm.IsZero() || lc.IsZero() || lm.IsZero() {
+			t.Fatalf("%s: requests and limits must both be set: %+v", p.Name, r)
+		}
+		if rc.Cmp(*lc) >= 0 || rm.Cmp(*lm) > 0 {
+			t.Fatalf("%s: requests %v/%v not below limits %v/%v", p.Name, rc, rm, lc, lm)
+		}
+		cpu += rc.MilliValue()
+		mem += rm.Value()
+	}
+	if len(pods.Items) < 4 || cpu > 1000 || mem > 2<<30 {
+		t.Fatalf("%d pods request %dm CPU and %d bytes: a small node cannot hold one lab", len(pods.Items), cpu, mem)
+	}
+}
+
+// RL-FR-35: a pod the scheduler cannot place stays INCONCLUSIVE and the error names why (the
+// scheduler's condition message and the container's waiting reason), so INFRA_ERROR is diagnosable.
+func TestKubeRuntimeUnschedulableReason(t *testing.T) {
+	k, _, _ := kubeFake(t, func(p *corev1.Pod) {
+		if strings.HasPrefix(p.Name, "api-old-1") {
+			p.Status.Phase = corev1.PodPending
+			p.Status.PodIP = ""
+			p.Status.Conditions = []corev1.PodCondition{{Type: corev1.PodScheduled, Status: corev1.ConditionFalse,
+				Reason: "Unschedulable", Message: "0/2 nodes are available: 1 Insufficient cpu."}}
+		}
+	})
+	k.ReadyTimeout = 50 * time.Millisecond
+	ctx := context.Background()
+	m := warehouseManifest(t)
+	l, err := k.Up(ctx, m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := k.StartReplica(ctx, l, "api-old", 0); err != nil {
+		t.Fatal(err)
+	}
+	_, err = k.StartReplica(ctx, l, "api-old", 1)
+	if domain.CodeOf(err) != domain.CodeInconclusive || !strings.Contains(err.Error(), "Insufficient cpu") || !strings.Contains(err.Error(), "Unschedulable") {
+		t.Fatalf("want INCONCLUSIVE naming the scheduler reason, got %v", err)
+	}
+	k2, _, _ := kubeFake(t, func(p *corev1.Pod) {
+		p.Status.Phase = corev1.PodPending
+		p.Status.PodIP = ""
+		p.Status.ContainerStatuses = []corev1.ContainerStatus{{Name: "main", State: corev1.ContainerState{
+			Waiting: &corev1.ContainerStateWaiting{Reason: "ContainerCreating"}}}}
+	})
+	k2.ReadyTimeout = 50 * time.Millisecond
+	if _, err := k2.Up(ctx, m); domain.CodeOf(err) != domain.CodeInconclusive || !strings.Contains(err.Error(), "ContainerCreating") {
+		t.Fatalf("want INCONCLUSIVE naming the waiting reason, got %v", err)
+	}
+}
+
+// RL-FR-35, RL-FR-16: the apache/kafka broker runs in the kube lab as its own user (fsGroup owns
+// its memory volumes, the kube counterpart of the Docker lab's tmpfs owner), with the data VOLUMEs
+// of the image, its configuration, log and native-codec dirs writable (the native dir at its own
+// cap) and no RabbitMQ paths; readiness is the broker CLI with a small heap, by a fixed argv.
+func TestKubeRuntimeKafkaBroker(t *testing.T) {
+	k, cs, ex := kubeFake(t, nil)
+	ctx := context.Background()
+	m := Manifest{APIVersion: ManifestVersion, LabID: "kube-kafka", Project: "p", LeaseSeconds: 600}
+	m.Network.Internal = true
+	m.Containers = []ContainerDecl{{Name: "kafka", Image: fakeDigest, ImageRef: "apache/kafka:3.9.0", Role: "broker", Engine: EngineKafka,
+		Port: KafkaPort, MemoryMB: 1536, CPUs: 2, Env: kafkaEnv("kafka"), Tmpfs: append(append([]string{}, kafkaWritable...), kafkaNativeDir)}}
+	l, err := k.Up(ctx, m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, _ := cs.CoreV1().Pods(l.Network).Get(ctx, l.ByRole("broker").ID, metav1.GetOptions{})
+	sc := p.Spec.Containers[0].SecurityContext
+	if sc.RunAsUser == nil || *sc.RunAsUser != 1000 || *sc.RunAsGroup != 1000 || p.Spec.SecurityContext.FSGroup == nil || *p.Spec.SecurityContext.FSGroup != 1000 {
+		t.Fatalf("kafka must run as 1000:1000 with fsGroup 1000: %+v %+v", sc, p.Spec.SecurityContext)
+	}
+	vols := map[string]string{}
+	for _, v := range p.Spec.Volumes {
+		vols[v.Name] = v.EmptyDir.SizeLimit.String()
+	}
+	mounts := map[string]string{}
+	for _, vm := range p.Spec.Containers[0].VolumeMounts {
+		mounts[vm.MountPath] = vols[vm.Name]
+	}
+	for _, want := range []string{"/var/lib/kafka/data", "/opt/kafka/config", "/opt/kafka/logs", "/tmp"} {
+		if _, ok := mounts[want]; !ok {
+			t.Fatalf("kafka writable paths %v miss %s", mounts, want)
+		}
+	}
+	if mounts[kafkaNativeDir] != fmt.Sprintf("%dMi", kafkaNativeMB) {
+		t.Fatalf("native codec dir %q, want %dMi", mounts[kafkaNativeDir], kafkaNativeMB)
+	}
+	if _, ok := mounts["/var/lib/rabbitmq"]; ok {
+		t.Fatalf("kafka gets RabbitMQ paths: %v", mounts)
+	}
+	probe := strings.Join(ex.calls, "\n")
+	if !strings.Contains(probe, "env KAFKA_HEAP_OPTS=-Xmx128m -Xms32m /opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092") {
+		t.Fatalf("kafka readiness: %v", ex.calls)
+	}
+}
+
+// RL-FR-35, RL-FR-17: Memcached runs in the kube lab without Redis paths and, like the Docker
+// lab, is ready once running (the image ships no client; the lab's client retries its dial).
+func TestKubeRuntimeMemcached(t *testing.T) {
+	k, cs, ex := kubeFake(t, nil)
+	ctx := context.Background()
+	m := Manifest{APIVersion: ManifestVersion, LabID: "kube-memcached", Project: "p", LeaseSeconds: 600}
+	m.Network.Internal = true
+	m.Containers = []ContainerDecl{{Name: "memcached", Image: fakeDigest, ImageRef: "memcached:1.6", Role: "cache", Engine: EngineMemcached, Port: MemcachedPort}}
+	l, err := k.Up(ctx, m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, _ := cs.CoreV1().Pods(l.Network).Get(ctx, l.ByRole("cache").ID, metav1.GetOptions{})
+	for _, vm := range p.Spec.Containers[0].VolumeMounts {
+		if vm.MountPath == "/data" {
+			t.Fatal("memcached gets the Redis data path")
+		}
+	}
+	if len(ex.calls) != 0 {
+		t.Fatalf("memcached probed by exec: %v", ex.calls)
+	}
+	if l.ByRole("cache").Host == "" {
+		t.Fatal("memcached has no address")
+	}
+}

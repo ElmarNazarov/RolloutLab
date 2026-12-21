@@ -429,12 +429,32 @@ func (k *KubeRuntime) waitRunning(ctx context.Context, l *Lab, name string) (str
 			return p.Status.PodIP, nil
 		}
 		if time.Now().After(deadline) {
-			return "", domain.E(domain.CodeInconclusive, "%s not running within %s (phase %s)", name, k.readyTimeout(), p.Status.Phase)
+			return "", domain.E(domain.CodeInconclusive, "%s not running within %s (phase %s%s)", name, k.readyTimeout(), p.Status.Phase, podPendingReason(p))
 		}
 		if err := k.sleep(ctx); err != nil {
 			return "", err
 		}
 	}
+}
+
+// podPendingReason names why a pod is not running yet: the scheduler's condition (an unschedulable
+// pod names the missing node resources) and the container's waiting reason (RL-FR-35).
+func podPendingReason(p *corev1.Pod) string {
+	var parts []string
+	for _, c := range p.Status.Conditions {
+		if c.Type == corev1.PodScheduled && c.Status != corev1.ConditionTrue && (c.Reason != "" || c.Message != "") {
+			parts = append(parts, strings.TrimSpace(c.Reason+": "+c.Message))
+		}
+	}
+	for _, cs := range p.Status.ContainerStatuses {
+		if w := cs.State.Waiting; w != nil && w.Reason != "" {
+			parts = append(parts, strings.TrimSpace(w.Reason+" "+w.Message))
+		}
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return "; " + strings.Join(parts, "; ")
 }
 
 // podFailed reports a pod that ended or cannot start; Pod Security refusals surface as create errors.
@@ -492,6 +512,11 @@ func (k *KubeRuntime) waitReady(ctx context.Context, l *Lab, in *Instance, c Con
 		}
 		ok := true
 		for _, argv := range probes {
+			if env := engineExecEnv(c.Engine); len(env) > 0 {
+				// Pod exec carries no environment: the fixed variables go through env(1), still
+				// one fixed argv and no shell (RL-FR-16).
+				argv = append(append([]string{"env"}, env...), argv...)
+			}
 			if r, err := k.Exec(ctx, l, in, argv, nil); err != nil || r.ExitCode != 0 {
 				ok = false
 				break

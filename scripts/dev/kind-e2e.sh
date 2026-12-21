@@ -34,7 +34,9 @@ cleanup() {
     kubectl get pods -A -o wide >&2 || true
     kubectl get ns -l io.rolloutlab.lab >&2 || true
     kubectl -n "$NS" logs deploy/rolloutlab-worker --tail 200 >&2 || true
-    kubectl -n "$NS" logs deploy/rolloutlab-api --tail 100 >&2 || true
+    kubectl -n "$NS" logs deploy/rolloutlab-api --tail 20 >&2 || true
+    kubectl get events -A --sort-by=.lastTimestamp 2>/dev/null | tail -n 60 >&2 || true
+    kubectl describe node "$CLUSTER-worker" 2>/dev/null | sed -n '/Allocated resources/,/Events/p' >&2 || true
   fi
   if [ "${ROLLOUTLAB_KIND_KEEP:-0}" != 1 ]; then
     kind delete cluster --name "$CLUSTER" >/dev/null 2>&1 || true

@@ -133,6 +133,10 @@ func (o KubeOptions) idsFor(c ContainerDecl) (KubeIDs, bool) {
 			return ids, true
 		}
 	}
+	if c.Engine == EngineKafka {
+		// The apache/kafka image runs as its own user from the start (KafkaUser, RL-FR-16).
+		return kafkaIDs, true
+	}
 	if infraRole(c.Role) {
 		return DefaultInfraIDs, true
 	}
@@ -218,12 +222,40 @@ func kubeImageVolumes(c ContainerDecl) []string {
 		}
 		return []string{kubePGMount}
 	case "broker":
+		if c.Engine == EngineKafka {
+			return kafkaImageVolumes
+		}
 		return []string{"/var/lib/rabbitmq"}
 	case "cache":
+		if c.Engine == EngineMemcached {
+			// The memcached image declares no VOLUME and writes nothing (RL-FR-17).
+			return nil
+		}
 		return []string{"/data"}
 	}
 	return nil
 }
+
+// kafkaImageVolumes are the VOLUMEs of the apache/kafka image, which the Docker lab finds by
+// inspecting the image and mounts as capped tmpfs (RL-FR-16, RL-FR-35).
+var kafkaImageVolumes = []string{"/etc/kafka/secrets", "/mnt/shared/config", "/var/lib/kafka/data"}
+
+// kafkaIDs is KafkaUser as pod user and group.
+var kafkaIDs = KubeIDs{UID: 1000, GID: 1000}
+
+// kubeResources caps a lab container by its limits, like the Docker lab, and requests only a
+// small share for scheduling: Docker reserves nothing, and requests equal to the limits would
+// keep a lab off any node without its summed limits free (RL-FR-35, RL-NFR-12).
+func kubeResources(memMB int, cpus float64) obj {
+	reqMB := max(memMB/4, 16)
+	return obj{
+		"limits":   obj{"memory": fmt.Sprintf("%dMi", memMB), "cpu": fmt.Sprint(cpus)},
+		"requests": obj{"memory": fmt.Sprintf("%dMi", reqMB), "cpu": kubeCPURequest},
+	}
+}
+
+// kubeCPURequest is the CPU every lab container requests.
+const kubeCPURequest = "50m"
 
 // kubePod renders one lab pod under restricted Pod Security: non-root, no privilege escalation,
 // all capabilities dropped, RuntimeDefault seccomp, read-only root filesystem, no service account
@@ -272,7 +304,7 @@ func kubePod(m Manifest, c ContainerDecl, index int, alias string, o KubeOptions
 		mounts = append(mounts, obj{"name": n, "mountPath": p})
 	}
 	ctr := obj{"name": "main", "image": c.Image, "imagePullPolicy": o.pullPolicy(), "env": env, "securityContext": sc,
-		"resources": obj{"limits": obj{"memory": fmt.Sprintf("%dMi", mem), "cpu": fmt.Sprint(max(c.CPUs, 0.5))}}}
+		"resources": kubeResources(mem, max(c.CPUs, 0.5))}
 	if len(mounts) > 0 {
 		ctr["volumeMounts"] = mounts
 	}
@@ -339,7 +371,7 @@ func kubeProxyPod(m Manifest, c ContainerDecl, target, targetIP, alias string, o
 		"securityContext": obj{"runAsNonRoot": true, "seccompProfile": obj{"type": "RuntimeDefault"}},
 		"containers": []obj{{"name": "main", "image": o.ProxyImage, "imagePullPolicy": o.pullPolicy(), "command": []string{o.proxyCommand()}, "args": args,
 			"securityContext": sc, "volumeMounts": []obj{{"name": "run", "mountPath": "/run"}},
-			"resources": obj{"limits": obj{"memory": "64Mi", "cpu": "0.5"}}}},
+			"resources": kubeResources(64, 0.5)}},
 		"volumes": []obj{{"name": "run", "emptyDir": obj{"medium": "Memory", "sizeLimit": "1Mi"}}}}
 	if len(o.NodeSelector) > 0 {
 		sel := obj{}
