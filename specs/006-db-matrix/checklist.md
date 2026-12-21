@@ -15,3 +15,16 @@
       read pgx int32 values as -1; fixed (TestOracleCountAndImageMajor); the Docker re-run passed.
 - [ ] CI `lab-db-matrix` job green on both PostgreSQL images.
 - [x] Traceability: RL-FR-11, RL-FR-13 and RL-FR-20 partial with gaps until the Docker tests are green.
+- [x] Tests first for the MySQL backfill flow, the Flyway undo reverse step, Alembic graphs and the
+      kube runner (each failed to build before its implementation).
+- [x] MySQL backfill checked against a MySQL 8.4.6 server (TestInterruptResumeMySQL run inside the
+      server container): interrupt and resume, fallback, re-run, character and binary keys.
+- [x] Flyway repeatable runs, multi-head Alembic stamp/upgrade/downgrade and the history cleanup SQL
+      checked by hand against flyway/flyway:11.14.1, the reference Alembic runner, PostgreSQL 17.6
+      and MySQL 8.4.6.
+- [x] Never weaker verdicts: unsupported backfill key types and runtimes without runners are
+      UNSUPPORTED; a runner pod that cannot start is an infrastructure error.
+- [x] No shell text from a bundle or model in the kube runner: fixed argv through pods/exec.
+- [ ] Docker lab tests TestDockerMySQLBackfill, TestDockerFlywayRunner (repeatable and undo) and
+      TestDockerAlembicMergeRevision green.
+- [ ] Kind test TestKindMigrationRunner green (scripts/dev/kind-e2e.sh).
