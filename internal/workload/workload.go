@@ -67,6 +67,10 @@ type Request struct {
 	// ("old" or "new") the simulated caller encodes and decodes with.
 	RPC    string `json:"rpc,omitempty"`
 	Caller string `json:"caller,omitempty"`
+	// Reordered marks an event delivered out of production order (only on channels whose contracts
+	// allow it); Corpus marks a replayed old-format payload from a contract's corpus (RL-FR-16).
+	Reordered bool `json:"reordered,omitempty"`
+	Corpus    bool `json:"corpus,omitempty"`
 	// SkipReason explains a request planned but not executed (Kind "skip").
 	SkipReason string `json:"skipReason,omitempty"`
 	decl       *releases.WorkloadAction
@@ -442,9 +446,11 @@ type Runner struct {
 	// release has no old and new grpc contract for it and grpc actions are UNSUPPORTED (RL-FR-15).
 	GRPC       func(service string) GRPCCodec
 	GRPCClient *http.Client
-	hosts      *LabHosts
-	mu         sync.Mutex
-	rr         map[string]int
+	// Codec encodes event payloads per channel and class; nil means JSON (RL-FR-16).
+	Codec EventCodec
+	hosts *LabHosts
+	mu    sync.Mutex
+	rr    map[string]int
 }
 
 // GRPCCodec encodes requests and decodes responses of unary RPCs with the contract a caller is
@@ -458,7 +464,12 @@ type GRPCCodec interface {
 type Event struct {
 	ID    string // message id, identical for a duplicate delivery
 	Class string // event class (schema version) the simulated producer writes
-	Body  []byte // JSON payload
+	Body  []byte // encoded payload
+	// ContentType is ContentJSON or ContentAvro; Key is the record key ("" = ID); Seq is the
+	// production order of the event within its window.
+	ContentType string
+	Key         string
+	Seq         int
 }
 
 // Publisher delivers events to a lab channel. routed is false when the broker accepted the event
@@ -494,7 +505,9 @@ func (r *Runner) pickTarget(svc, ver string) (Target, bool) {
 	return t, true
 }
 
-// Run executes the requests and returns outcomes ordered by Seq.
+// Run executes the requests and returns outcomes ordered by Seq. Publish actions are delivered one
+// at a time in slice order on a lane of their own, so the delivery order of events is the plan's
+// (reproducible, and out-of-order delivery is exactly what the plan says, RL-FR-16, RL-FR-18).
 func (r *Runner) Run(ctx context.Context, reqs []Request) []Outcome {
 	return r.RunHooked(ctx, reqs, 0, nil)
 }
@@ -525,6 +538,25 @@ func (r *Runner) RunHooked(ctx context.Context, reqs []Request, after int, hook 
 		fire()
 	}
 	sem := make(chan struct{}, r.Concurrency)
+	lane := make(chan int, len(reqs))
+	laneDone := make(chan struct{})
+	finish := func(i int) {
+		out[i].Done = time.Now()
+		doneMu.Lock()
+		done++
+		reached := done == after
+		doneMu.Unlock()
+		if reached {
+			fire()
+		}
+	}
+	go func() {
+		defer close(laneDone)
+		for i := range lane {
+			out[i] = r.one(ctx, reqs[i])
+			finish(i)
+		}
+	}()
 	var tick <-chan time.Time
 	if r.MaxRPS > 0 {
 		t := time.NewTicker(time.Duration(float64(time.Second) / r.MaxRPS))
@@ -539,22 +571,21 @@ func (r *Runner) RunHooked(ctx context.Context, reqs []Request, after int, hook 
 			case <-ctx.Done():
 			}
 		}
+		if reqs[i].Kind == "publish" {
+			lane <- i
+			continue
+		}
 		sem <- struct{}{}
 		wg.Add(1)
 		go func(i int) {
 			defer func() { <-sem; wg.Done() }()
 			out[i] = r.one(ctx, reqs[i])
-			out[i].Done = time.Now()
-			doneMu.Lock()
-			done++
-			reached := done == after
-			doneMu.Unlock()
-			if reached {
-				fire()
-			}
+			finish(i)
 		}(i)
 	}
+	close(lane)
 	wg.Wait()
+	<-laneDone
 	hookWG.Wait()
 	return out
 }
@@ -882,12 +913,23 @@ func (r *Runner) publish(ctx context.Context, q Request) Outcome {
 		o.Class, o.Detail = Unsupported, "publish action without a channel"
 		return o
 	}
-	body, err := json.Marshal(q.Body)
+	var enc EncodedEvent
+	var err error
+	if r.Codec != nil {
+		enc, err = r.Codec.Encode(q.Channel, q.EventClass, q.Body)
+	} else {
+		enc.Body, err = json.Marshal(q.Body)
+		enc.ContentType = ContentJSON
+	}
 	if err != nil {
-		o.Class, o.Detail = Transport, err.Error()
+		// The event cannot be produced in the declared encoding: never a pass (RL-FR-16).
+		o.Class, o.Detail = Unsupported, "publish to "+q.Channel+": "+err.Error()
 		return o
 	}
-	ev := Event{ID: fmt.Sprintf("rl-%d-%d", q.Step, q.Seq), Class: q.EventClass, Body: body}
+	ev := Event{ID: fmt.Sprintf("rl-%d-%d", q.Step, q.Seq), Class: q.EventClass, Body: enc.Body, ContentType: enc.ContentType, Key: enc.Key, Seq: q.Seq}
+	if q.Corpus {
+		ev.ID = fmt.Sprintf("rl-corpus-%d-%d", q.Step, q.Seq)
+	}
 	deliveries := 1
 	if q.Duplicate {
 		deliveries = 2
@@ -908,9 +950,17 @@ func (r *Runner) publish(ctx context.Context, q Request) Outcome {
 	}
 	o.LatencyMs = time.Since(start).Milliseconds()
 	o.Class = OK
+	var notes []string
 	if q.Duplicate {
-		o.Detail = "delivered twice (duplicate delivery)"
+		notes = append(notes, "delivered twice (duplicate delivery)")
 	}
+	if q.Reordered {
+		notes = append(notes, "delivered out of order")
+	}
+	if q.Corpus {
+		notes = append(notes, "old-format corpus payload")
+	}
+	o.Detail = strings.Join(notes, "; ")
 	if d := q.decl; d != nil && d.Ack != nil {
 		if id, ok := q.Body[d.Ack.IDField]; ok && id != nil {
 			o.AckID = fmt.Sprint(id)
