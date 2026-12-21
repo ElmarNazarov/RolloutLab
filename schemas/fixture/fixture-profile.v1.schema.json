@@ -24,7 +24,7 @@
             "additionalProperties": {
               "type": "object", "additionalProperties": false, "required": ["gen"],
               "properties": {
-                "gen": {"enum": ["pick", "int", "text", "bool", "const"]},
+                "gen": {"enum": ["pick", "int", "text", "bool", "const", "uuid"]},
                 "values": {"type": "array", "maxItems": 256, "items": {"type": "string", "maxLength": 256}},
                 "min": {"type": "integer"},
                 "max": {"type": "integer"},

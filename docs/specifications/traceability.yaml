@@ -32,7 +32,7 @@ entries:
   RL-FR-06:
     status: implemented
     artifacts: [internal/fixtures/fixtures.go, schemas/fixture/fixture-profile.v1.schema.json, examples/warehouse/db/fixture-profile.yaml]
-    tests: [internal/fixtures/fixtures_test.go::TestDeterministic, internal/fixtures/fixtures_test.go::TestEnsureEdgeClass, internal/fixtures/fixtures_test.go::TestRejectsHostileProfile, internal/fixtures/fixtures_test.go::TestEnsureEdgeClassesDeterministic]
+    tests: [internal/fixtures/fixtures_test.go::TestDeterministic, internal/fixtures/fixtures_test.go::TestEnsureEdgeClass, internal/fixtures/fixtures_test.go::TestRejectsHostileProfile, internal/fixtures/fixtures_test.go::TestEnsureEdgeClassesDeterministic, internal/fixtures/fixtures_test.go::TestUUIDColumn]
   RL-FR-07:
     status: implemented
     artifacts: [crates/ir/src/lib.rs, crates/ir/src/model.rs, crates/ir/src/state.rs, internal/compiler/ir.go, schemas/ir/ir.v1.schema.json]
