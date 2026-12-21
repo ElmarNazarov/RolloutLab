@@ -142,7 +142,7 @@ func run(ch *amqp.Channel, name string) {
 	ch.QueueDeclare(queueName, true, false, false, false, nil)
 	msgs, _ := ch.Consume(queueName, "", false, false, false, false, nil)
 	ch.PublishWithContext(ctx, "", "orders.shipped", false, false, amqp.Publishing{})
-	ch.PublishWithContext(ctx, "events", "orders.audit", false, false, amqp.Publishing{})
+	ch.PublishWithContext(ctx, "events", "orders.archived", false, false, amqp.Publishing{})
 	ch.Consume(name, "", false, false, false, false, nil)
 	w := &kafka.Writer{Addr: kafka.TCP("k:9092"), Topic: "orders.v1"}
 	r := kafka.NewReader(kafka.ReaderConfig{Brokers: []string{"k:9092"}, Topic: "payments.v1"})
@@ -153,7 +153,7 @@ import { Kafka } from 'kafkajs';
 const QUEUE = 'invoices.created';
 await ch.sendToQueue(QUEUE, Buffer.from('{}'));
 await ch.consume('invoices.retry', onMsg);
-await producer.send({ topic: 'audit.v1', messages: [] });
+await producer.send({ topic: 'ledger.v1', messages: [] });
 await consumer.subscribe({ topic: 'refunds.v1' });
 `)
 	nestSrc := []byte(`import { EventPattern, ClientProxy } from '@nestjs/microservices';
@@ -172,9 +172,9 @@ ch.basic_consume(queue="mail.sent", on_message_callback=cb)
 		"consume kafka payments.v1", "consume kafka refunds.v1",
 		"consume nestjs stock.reserved",
 		"consume rabbitmq invoices.retry", "consume rabbitmq mail.sent", "consume rabbitmq orders.created",
-		"produce kafka audit.v1", "produce kafka orders.v1",
+		"produce kafka ledger.v1", "produce kafka orders.v1",
 		"produce nestjs stock.released",
-		"produce rabbitmq invoices.created", "produce rabbitmq mail.queued", "produce rabbitmq orders.audit", "produce rabbitmq orders.shipped",
+		"produce rabbitmq invoices.created", "produce rabbitmq mail.queued", "produce rabbitmq orders.archived", "produce rabbitmq orders.shipped",
 	}
 	if got := channelKeys(s); !slices.Equal(got, want) {
 		t.Fatalf("channels\n got %v\nwant %v", got, want)
