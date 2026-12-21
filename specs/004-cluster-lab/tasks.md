@@ -9,7 +9,9 @@
 | T5 | Partition/heal, freeze UNSUPPORTED | internal/lab/kuberuntime_test.go::TestKubeRuntimePartitionHealFreeze |
 | T5b | Delay proxy pod, latency by exec, unavailable proxy UNSUPPORTED | internal/lab/kuberuntime_test.go::TestKubeRuntimeDelayProxy, internal/lab/kuberuntime_test.go::TestKubeRuntimeDelayProxyUnavailable |
 | T5c | MySQL lab database | internal/lab/kuberuntime_test.go::TestKubeRuntimeMySQLDatabase |
+| T5d | Kafka broker and Memcached in the kube lab | internal/lab/kuberuntime_test.go::TestKubeRuntimeKafkaBroker, internal/lab/kuberuntime_test.go::TestKubeRuntimeMemcached |
 | T6 | Start failures and readiness timeout | internal/lab/kuberuntime_test.go::TestKubeRuntimeStartFailures |
+| T6b | Small requests under the limits; unschedulable reason in the error | internal/lab/kuberuntime_test.go::TestKubePodsRequestBelowLimits, internal/lab/kuberuntime_test.go::TestKubeRuntimeUnschedulableReason |
 | T7 | Stale, live and foreign namespaces | internal/lab/kuberuntime_test.go::TestKubeRuntimeStaleLab |
 | T8 | Reaper | internal/lab/kuberuntime_test.go::TestKubeRuntimeReapOwned |
 | T9 | Exec and logs confined to lab namespaces | internal/lab/kuberuntime_test.go::TestKubeRuntimeExecAndLogs |

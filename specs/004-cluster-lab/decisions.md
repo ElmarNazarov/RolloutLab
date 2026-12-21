@@ -40,3 +40,18 @@
   service account, network policy and RBAC exactly as for queued campaigns.
 - D11: RL-FR-35 stays `partial` until the `kind-e2e` job has run green; the kind tests are not run on
   shared development machines.
+- D14: lab pods set limits (the Docker lab's caps) and small requests (50m CPU, a quarter of the
+  memory limit, at least 16 MiB). Requests equal to the limits made the scheduler reserve the summed
+  limits of a lab (a 2-CPU database and 1-CPU replicas), so a second replica stayed Pending on a
+  4-CPU node and the rehearsal ended `INFRA_ERROR`. A pod that does not run in time is still
+  `INCONCLUSIVE`; the error now carries the scheduler condition and the container waiting reason.
+- D15: Kafka and Memcached infrastructure run in the kube lab with the Docker lab's settings: the
+  apache/kafka broker as its own user 1000:1000 (`fsGroup` owns its memory volumes, the counterpart of
+  the Docker tmpfs owner), with the image VOLUMEs (`/var/lib/kafka/data`, `/etc/kafka/secrets`,
+  `/mnt/shared/config`), configuration, log and native-codec dirs writable; readiness is the broker CLI
+  with a small heap through `env` (pod exec carries no environment), still a fixed argv. Kubernetes
+  volumes have no mount options, so the Docker lab's `noexec` on tmpfs other than the native-codec
+  dir is not reproduced in the kube lab (the root filesystem stays read-only). Memcached gets no Redis
+  data path and is ready once running, as in the Docker lab. gRPC-only services need nothing
+  runtime-specific: their grpc.health.v1 readiness is probed by the worker on the instance address,
+  which is the pod IP on the kube lab.
