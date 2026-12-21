@@ -83,8 +83,9 @@ jobs:
           docker pull -q postgres:17.6-bookworm
           # Lab workers must share the lab network, so the tests run inside a container.
           docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "$PWD:/src" -w /src \
-            -e ROLLOUTLAB_PLANNER=/src/bin/rolloutlab-planner -e ROLLOUTLAB_TEST_DOCKER=1 -e CGO_ENABLED=0 \
-            golang:1.27.5-bookworm go test -count=1 ./internal/lab/ ./internal/rehearsal/ ./internal/campaign/
+            -e ROLLOUTLAB_PLANNER=/src/bin/rolloutlab-planner -e ROLLOUTLAB_LABPROXY=/src/bin/linux/rolloutlab-labproxy \
+            -e ROLLOUTLAB_TEST_DOCKER=1 -e CGO_ENABLED=0 \
+            golang:1.27.5-bookworm sh -c "go build -buildvcs=false -trimpath -o bin/linux/rolloutlab-labproxy ./cmd/labproxy && go test -count=1 ./internal/lab/ ./internal/rehearsal/ ./internal/campaign/"
       - run: go install golang.org/x/vuln/cmd/govulncheck@v1.11.0 && govulncheck ./...
 
   # RL-FR-27: the signing.key DACL check (internal/bundle/keyacl_windows.go) runs on a real Windows host.

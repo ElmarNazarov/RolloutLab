@@ -74,6 +74,10 @@
               "redis"
             ]
           },
+          "latencyProxy": {
+            "description": "Start every instance behind a lab-owned delay proxy that holds its aliases (delay faults, RL-FR-19). Needs a declared port.",
+            "type": "boolean"
+          },
           "service": {
             "type": "string",
             "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"

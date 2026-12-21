@@ -51,6 +51,8 @@ type ContainerDecl struct {
 	// Engine names infrastructure the launcher can drive (EngineRabbitMQ, EngineRedis); empty for
 	// anything else, which is started but never exercised beyond reachability.
 	Engine string `json:"engine,omitempty"`
+	// LatencyProxy starts every instance behind a lab-owned delay proxy (delay faults, RL-FR-19).
+	LatencyProxy bool `json:"latencyProxy,omitempty"`
 }
 
 // Infrastructure engines the lab drives (RL-FR-16, RL-FR-17).
@@ -94,6 +96,9 @@ func (m *Manifest) Validate() error {
 		if (c.Role == "service" || c.Role == "worker") && (c.Service == "" || c.Version == "") {
 			return domain.E(domain.CodeInvalidInput, "%s: service containers need service and version", c.Name)
 		}
+		if c.LatencyProxy && (c.Port == 0 || c.Role == "migration") {
+			return domain.E(domain.CodeInvalidInput, "%s: latencyProxy needs a long-running container with a declared port", c.Name)
+		}
 		for k, v := range c.Env {
 			pw, cred := embeddedCredential(v)
 			ephemeral := v == LabSecretValue || (cred && pw == LabSecretValue)
@@ -119,6 +124,10 @@ type Instance struct {
 	// Aliases are every in-lab alias of the instance (restored when a partition heals).
 	Aliases []string `json:"aliases,omitempty"`
 	Engine  string   `json:"engine,omitempty"`
+	// Proxy is the delay proxy holding the aliases of a LatencyProxy instance (RL-FR-19);
+	// ProxyError says why a declared proxy could not be inserted.
+	Proxy      *Instance `json:"proxy,omitempty"`
+	ProxyError string    `json:"proxyError,omitempty"`
 }
 
 // Lab is a provisioned isolated environment.
@@ -135,6 +144,10 @@ type Lab struct {
 	// Notes are UNKNOWN notes found while starting instances (for example content an image
 	// ships under a VOLUME path that the lab replaces with an empty tmpfs).
 	Notes []string `json:"notes,omitempty"`
+	// ProxyImage is the delay proxy image of this lab; ProxyUnavailable says why there is none
+	// although the manifest declares latency proxies (RL-FR-19).
+	ProxyImage       string `json:"proxyImage,omitempty"`
+	ProxyUnavailable string `json:"proxyUnavailable,omitempty"`
 }
 
 // addNote records a lab note once.
@@ -231,6 +244,9 @@ type Runtime interface {
 	Heal(ctx context.Context, l *Lab, in *Instance) error
 	Freeze(ctx context.Context, l *Lab, in *Instance) error
 	Thaw(ctx context.Context, l *Lab, in *Instance) error
+	// SetLatency sets the latency the delay proxy in front of a LatencyProxy instance adds per
+	// direction (0, 0 removes it); an instance without a proxy is UNSUPPORTED with the reason.
+	SetLatency(ctx context.Context, l *Lab, in *Instance, latencyMs, jitterMs int) error
 	Down(ctx context.Context, l *Lab) error
 	Reap(ctx context.Context, now time.Time, active func(labID string) bool) ([]string, error)
 }
@@ -244,6 +260,10 @@ type DockerRuntime struct {
 	// Self is the container id of the worker; it is attached to each lab network so lab traffic
 	// never leaves the internal network. Empty disables attachment (unit tests).
 	Self string
+	// ProxyBinary is the lab delay proxy binary the proxy image is built from (RL-FR-19).
+	ProxyBinary string
+	proxyMu     sync.Mutex
+	proxyImg    string
 }
 
 // SelfContainer returns the worker's own container id when running inside Docker.
@@ -263,7 +283,7 @@ func NewDockerRuntime() (*DockerRuntime, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &DockerRuntime{C: c, Self: SelfContainer()}, nil
+	return &DockerRuntime{C: c, Self: SelfContainer(), ProxyBinary: ProxyBinary()}, nil
 }
 
 func (d *DockerRuntime) Name() string { return "docker" }
@@ -312,6 +332,15 @@ func (d *DockerRuntime) Up(ctx context.Context, m Manifest) (*Lab, error) {
 		defer cancel()
 		_ = d.Down(cctx, l)
 		return nil, err
+	}
+	if needsProxy(m) {
+		// Without a proxy image the lab still runs; delay faults on its targets are then
+		// UNSUPPORTED with this reason (RL-FR-19).
+		if img, err := d.proxyImage(ctx); err != nil {
+			l.ProxyUnavailable = err.Error()
+		} else {
+			l.ProxyImage = img
+		}
 	}
 	if d.Self != "" {
 		if err := d.C.NetworkConnect(ctx, l.Network, d.Self, nil); err != nil {
@@ -374,10 +403,7 @@ var infraRuntimeDirs = map[string][]string{
 // volumes). A database superuser's COPY TO or lo_export therefore lands on a bounded, throwaway
 // tmpfs at most (RL-FR-11, RL-NFR-12).
 func containerSpec(l *Lab, c ContainerDecl, index int, aliases []string, imageVolumes []string) ContainerSpec {
-	name := fmt.Sprintf("rl-%s-%s", l.ID, c.Name)
-	if c.Role == "service" || c.Role == "worker" {
-		name = fmt.Sprintf("%s-%d", name, index)
-	}
+	name := containerName(l, c, index)
 	tmpfs := map[string]int{}
 	for _, t := range c.Tmpfs {
 		tmpfs[t] = DefaultTmpfsMB
@@ -414,13 +440,37 @@ func containerSpec(l *Lab, c ContainerDecl, index int, aliases []string, imageVo
 	return spec
 }
 
+// containerName is the unique container name of an instance (the host the worker dials).
+func containerName(l *Lab, c ContainerDecl, index int) string {
+	name := fmt.Sprintf("rl-%s-%s", l.ID, c.Name)
+	if c.Role == "service" || c.Role == "worker" {
+		name = fmt.Sprintf("%s-%d", name, index)
+	}
+	return name
+}
+
 func (d *DockerRuntime) start(ctx context.Context, l *Lab, c ContainerDecl, index int, aliases []string) (*Instance, error) {
 	ii, err := d.C.ImageInspect(ctx, c.Image)
 	if err != nil {
 		return nil, domain.Wrap(domain.CodeInvalidInput, err, "image for %s", c.Name)
 	}
 	vols := ii.VolumePaths()
-	spec := containerSpec(l, c, index, aliases, vols)
+	// A LatencyProxy instance starts behind its delay proxy: the proxy holds the aliases and the
+	// instance keeps only its unique name. A proxy that cannot start leaves the instance unproxied
+	// with its aliases and the reason recorded (its delay faults are UNSUPPORTED, RL-FR-19).
+	netAliases := aliases
+	var px *Instance
+	var pxErr string
+	if c.LatencyProxy {
+		if l.ProxyImage == "" {
+			pxErr = "no proxy image: " + l.ProxyUnavailable
+		} else if p, err := d.startProxy(ctx, l, c, containerName(l, c, index), aliases); err != nil {
+			pxErr = err.Error()
+		} else {
+			px, netAliases = p, nil
+		}
+	}
+	spec := containerSpec(l, c, index, netAliases, vols)
 	if len(vols) > 0 {
 		shipped, err := d.shippedVolumeContent(ctx, ii.ID, vols)
 		if err != nil {
@@ -433,13 +483,16 @@ func (d *DockerRuntime) start(ctx context.Context, l *Lab, c ContainerDecl, inde
 	name := spec.Name
 	id, err := d.C.ContainerCreate(ctx, spec)
 	if err != nil {
+		if px != nil {
+			_ = d.C.ContainerRemove(context.WithoutCancel(ctx), px.ID)
+		}
 		return nil, domain.Wrap(domain.CodeInternal, err, "create %s", name)
 	}
 	// The worker joins several lab networks at once (parallel labs), where shared aliases such as
 	// "postgres" are ambiguous. It therefore addresses instances by their globally unique container
 	// name; the aliases stay for traffic inside the lab network.
 	in := &Instance{Name: name, ID: id, Role: c.Role, Service: c.Service, Version: c.Version, Index: index, Host: name, Alias: aliases[0], Port: c.Port,
-		Aliases: append([]string(nil), aliases...), Engine: c.Engine}
+		Aliases: append([]string(nil), aliases...), Engine: c.Engine, Proxy: px, ProxyError: pxErr}
 	l.mu.Lock()
 	l.Instances[name] = in
 	l.mu.Unlock()
@@ -528,6 +581,9 @@ func (d *DockerRuntime) StopReplica(ctx context.Context, l *Lab, in *Instance) e
 	if err := d.C.ContainerRemove(ctx, in.ID); err != nil {
 		return err
 	}
+	if err := d.removeProxy(ctx, in); err != nil {
+		return err
+	}
 	l.mu.Lock()
 	delete(l.Instances, in.Name)
 	l.mu.Unlock()
@@ -539,6 +595,9 @@ func (d *DockerRuntime) Kill(ctx context.Context, l *Lab, in *Instance) error {
 		return err
 	}
 	if err := d.C.ContainerRemove(ctx, in.ID); err != nil {
+		return err
+	}
+	if err := d.removeProxy(ctx, in); err != nil {
 		return err
 	}
 	l.mu.Lock()
@@ -565,16 +624,28 @@ func (d *DockerRuntime) Logs(ctx context.Context, l *Lab, in *Instance) (string,
 	return d.C.Logs(ctx, in.ID, 200)
 }
 
-// Partition disconnects the instance from the lab network (RL-FR-19).
+// Partition disconnects the instance from the lab network (RL-FR-19). A proxied instance is cut
+// together with its proxy, so peers time out instead of being refused by the proxy.
 func (d *DockerRuntime) Partition(ctx context.Context, l *Lab, in *Instance) error {
+	if in.Proxy != nil {
+		if err := d.C.NetworkDisconnect(ctx, l.Network, in.Proxy.ID); err != nil {
+			return err
+		}
+	}
 	return d.C.NetworkDisconnect(ctx, l.Network, in.ID)
 }
 
-// Heal reconnects a partitioned instance with all of its aliases.
+// Heal reconnects a partitioned instance with all of its aliases (held by its proxy when it has one).
 func (d *DockerRuntime) Heal(ctx context.Context, l *Lab, in *Instance) error {
 	aliases := in.Aliases
 	if len(aliases) == 0 && in.Alias != "" {
 		aliases = []string{in.Alias}
+	}
+	if in.Proxy != nil {
+		if err := d.C.NetworkConnect(ctx, l.Network, in.ID, nil); err != nil {
+			return err
+		}
+		return d.C.NetworkConnect(ctx, l.Network, in.Proxy.ID, aliases)
 	}
 	return d.C.NetworkConnect(ctx, l.Network, in.ID, aliases)
 }

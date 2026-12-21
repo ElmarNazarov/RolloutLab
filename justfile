@@ -44,8 +44,9 @@ test-lab: example-images
     RUST_IMAGE="${RUST_IMAGE:-rust:1.100.1-bookworm}" scripts/dev/build-planner.sh bin/linux/rolloutlab-planner
     docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "{{justfile_directory()}}:/src" -w /src \
       -v rl-gomod:/go/pkg/mod -v rl-gocache:/root/.cache/go-build \
-      -e ROLLOUTLAB_PLANNER=/src/bin/linux/rolloutlab-planner -e ROLLOUTLAB_TEST_DOCKER=1 -e CGO_ENABLED=0 -e GOFLAGS=-buildvcs=false \
-      golang:1.27.5-bookworm go test -count=1 ./internal/lab/ ./internal/rehearsal/ ./internal/campaign/
+      -e ROLLOUTLAB_PLANNER=/src/bin/linux/rolloutlab-planner -e ROLLOUTLAB_LABPROXY=/src/bin/linux/rolloutlab-labproxy \
+      -e ROLLOUTLAB_TEST_DOCKER=1 -e CGO_ENABLED=0 -e GOFLAGS=-buildvcs=false \
+      golang:1.27.5-bookworm sh -c "go build -trimpath -o bin/linux/rolloutlab-labproxy ./cmd/labproxy && go test -count=1 ./internal/lab/ ./internal/rehearsal/ ./internal/campaign/"
 
 # Images the warehouse example declares; `rolloutlab release pin` needs all of them locally.
 example-images:

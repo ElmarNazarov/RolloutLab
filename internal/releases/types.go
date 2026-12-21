@@ -279,6 +279,9 @@ type FaultSpec struct {
 	AtStep       int    `json:"atStep,omitempty"`
 	DurationMs   int    `json:"durationMs,omitempty"`
 	AfterBatches int    `json:"afterBatches,omitempty"`
+	// LatencyMs and JitterMs are the latency a delay fault adds per direction (RL-FR-19).
+	LatencyMs int `json:"latencyMs,omitempty"`
+	JitterMs  int `json:"jitterMs,omitempty"`
 }
 
 // Workload v1.

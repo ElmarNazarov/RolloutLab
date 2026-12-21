@@ -90,6 +90,8 @@ type Outcome struct {
 	// AckStep is the step of the ledger entry a read was compared against (-1: none found). The
 	// oracle only counts reads of writes acknowledged before the read's window (RL-FR-23).
 	AckStep int `json:"ackStep,omitempty"`
+	// Done is when the request completed (orders outcomes around a mid-window fault, RL-FR-19).
+	Done time.Time `json:"-"`
 }
 
 // Ack is an acknowledged write.
@@ -448,7 +450,34 @@ func (r *Runner) pickTarget(svc, ver string) (Target, bool) {
 
 // Run executes the requests and returns outcomes ordered by Seq.
 func (r *Runner) Run(ctx context.Context, reqs []Request) []Outcome {
+	return r.RunHooked(ctx, reqs, 0, nil)
+}
+
+// RunHooked is Run with a hook started once `after` requests have completed, while the remaining
+// requests keep running (a fault inside the traffic window, RL-FR-19). The hook runs in its own
+// goroutine; RunHooked returns when both the requests and the hook have finished.
+func (r *Runner) RunHooked(ctx context.Context, reqs []Request, after int, hook func(context.Context)) []Outcome {
 	out := make([]Outcome, len(reqs))
+	var hookWG sync.WaitGroup
+	var once sync.Once
+	fire := func() {
+		if hook == nil {
+			return
+		}
+		once.Do(func() {
+			hookWG.Add(1)
+			go func() {
+				defer hookWG.Done()
+				hook(ctx)
+			}()
+		})
+	}
+	var doneMu sync.Mutex
+	done := 0
+	after = min(max(after, 0), len(reqs))
+	if after == 0 {
+		fire()
+	}
 	sem := make(chan struct{}, r.Concurrency)
 	var tick <-chan time.Time
 	if r.MaxRPS > 0 {
@@ -469,9 +498,18 @@ func (r *Runner) Run(ctx context.Context, reqs []Request) []Outcome {
 		go func(i int) {
 			defer func() { <-sem; wg.Done() }()
 			out[i] = r.one(ctx, reqs[i])
+			out[i].Done = time.Now()
+			doneMu.Lock()
+			done++
+			reached := done == after
+			doneMu.Unlock()
+			if reached {
+				fire()
+			}
 		}(i)
 	}
 	wg.Wait()
+	hookWG.Wait()
 	return out
 }
 

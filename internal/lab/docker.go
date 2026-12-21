@@ -153,6 +153,45 @@ func (c *DockerClient) ImageInspect(ctx context.Context, ref string) (*ImageInfo
 	return &ii, nil
 }
 
+// ImageBuild builds an image from a tar build context without pulling and without network
+// (used only for the lab-owned delay proxy image, RL-FR-19).
+func (c *DockerClient) ImageBuild(ctx context.Context, tag string, buildContext []byte) error {
+	q := url.Values{"t": {tag}, "rm": {"1"}, "forcerm": {"1"}, "pull": {"0"}, "networkmode": {"none"}}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.base+"/build?"+q.Encode(), bytes.NewReader(buildContext))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/x-tar")
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return domain.Wrap(domain.CodeInternal, err, "docker engine unreachable")
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 300 {
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		ae := &apiError{Status: resp.StatusCode}
+		if json.Unmarshal(b, ae) != nil || ae.Message == "" {
+			ae.Message = strings.TrimSpace(string(b))
+		}
+		return ae
+	}
+	dec := json.NewDecoder(io.LimitReader(resp.Body, MaxAPIBody))
+	for {
+		var msg struct {
+			Error string `json:"error"`
+		}
+		if err := dec.Decode(&msg); err != nil {
+			if errors.Is(err, io.EOF) {
+				return nil
+			}
+			return err
+		}
+		if msg.Error != "" {
+			return fmt.Errorf("image build: %s", msg.Error)
+		}
+	}
+}
+
 type filterArgs map[string][]string
 
 func labelFilter(labels ...string) url.Values {

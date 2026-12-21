@@ -11,3 +11,4 @@ by the implementer; the owner's approval is tracked under SD-01.
 | [0004](0004-builtin-finite-solver-with-smtlib-export.md) | Built-in finite solver, SMT-LIB export, optional external solver |
 | [0005](0005-declarative-plugins.md) | Declarative plugins, no plugin code execution |
 | [0006](0006-minimal-web-stack.md) | Minimal web stack |
+| [0007](0007-unprivileged-network-delay-proxy.md) | Unprivileged network delay proxy instead of tc/netem |

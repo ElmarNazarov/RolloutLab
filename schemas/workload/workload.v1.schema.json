@@ -244,6 +244,7 @@
             "enum": [
               "crash",
               "delay",
+              "stall",
               "timeout",
               "partialBackfill",
               "workerInterrupt"
@@ -265,8 +266,36 @@
           "afterBatches": {
             "type": "integer",
             "minimum": 0
+          },
+          "latencyMs": {
+            "description": "delay: latency added per direction to traffic of the target during the fault window (RL-FR-19).",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 60000
+          },
+          "jitterMs": {
+            "description": "delay: maximum uniform random latency added to latencyMs (default 0).",
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 60000
           }
-        }
+        },
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "kind": {
+                  "const": "delay"
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "latencyMs"
+              ]
+            }
+          }
+        ]
       }
     },
     "approval": {
