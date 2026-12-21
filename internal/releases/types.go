@@ -265,6 +265,13 @@ type WorkloadAction struct {
 	IntentionalReject []int             `json:"intentionalReject,omitempty"`
 	Ack               *WorkloadAck      `json:"ack,omitempty"`
 	Compare           []string          `json:"compare,omitempty"`
+	// RPC, Caller, ExpectCodes and IntentionalCodes describe a unary gRPC call (kind grpc,
+	// RL-FR-15): the method, the contract version the simulated caller is built against (old by
+	// default) and the expected and intentionally rejected gRPC status codes (default [0]).
+	RPC              string `json:"rpc,omitempty"`
+	Caller           string `json:"caller,omitempty"`
+	ExpectCodes      []int  `json:"expectCodes,omitempty"`
+	IntentionalCodes []int  `json:"intentionalCodes,omitempty"`
 }
 
 type WorkloadActor struct {

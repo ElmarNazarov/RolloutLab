@@ -249,6 +249,7 @@ func (e *Env) open(ctx context.Context, labID string) (*session, error) {
 		return nil, err
 	}
 	s.runner = workload.NewRunner(e.Workload, s.targets, s.ledger)
+	s.runner.GRPC = grpcCallers(e.Registry, e.Inventory)
 	if s.broker != nil {
 		s.runner.Publisher = s.broker
 	}
