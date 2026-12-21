@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/rolloutlab/rolloutlab/examples"
 	"github.com/rolloutlab/rolloutlab/internal/auth"
 	"github.com/rolloutlab/rolloutlab/internal/boot"
 	"github.com/rolloutlab/rolloutlab/internal/bundle"
@@ -20,6 +21,7 @@ import (
 	"github.com/rolloutlab/rolloutlab/internal/domain"
 	"github.com/rolloutlab/rolloutlab/internal/policy"
 	"github.com/rolloutlab/rolloutlab/internal/rehearsal"
+	"github.com/rolloutlab/rolloutlab/internal/releases"
 	"github.com/rolloutlab/rolloutlab/internal/storage"
 )
 
@@ -665,4 +667,49 @@ func out0(t *testing.T, data, id string) string {
 	t.Helper()
 	_, out := run(t, data, "-o", "json", "matrix", id)
 	return out
+}
+
+// RL-FR-12, RL-FR-29: init offers every embedded reference project (--example), restores nested Go
+// modules and lockfiles, prints the build commands of the images the registry declares, and
+// refuses an unknown example or an existing registry with exit 2.
+func TestInitExamples(t *testing.T) {
+	data := t.TempDir()
+	for _, name := range examples.Names() {
+		dir := filepath.Join(t.TempDir(), name)
+		code, out := run(t, data, "-o", "json", "init", "--example", name, dir)
+		if code != 0 {
+			t.Fatalf("init %s: %d %s", name, code, out)
+		}
+		if !strings.Contains(out, `"example": "`+name+`"`) && !strings.Contains(out, `"example":"`+name+`"`) {
+			t.Fatalf("init %s output: %s", name, out)
+		}
+		if _, err := releases.LoadDir(dir); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		switch name {
+		case "warehouse-go", "warehouse-go-kafka":
+			for _, f := range []string{"app/v1/go.mod", "app/v2/go.sum", "worker/v1/go.mod", "worker/v2/go.sum"} {
+				if _, err := os.Stat(filepath.Join(dir, f)); err != nil {
+					t.Fatalf("%s: %v", name, err)
+				}
+			}
+			if !strings.Contains(out, "docker build -t rolloutlab-example/"+name+"-worker:v1") && !strings.Contains(out, "warehouse-go-kafka-worker:v1") {
+				t.Fatalf("%s: worker build hint missing: %s", name, out)
+			}
+		case "warehouse-nestjs-worker":
+			if _, err := os.Stat(filepath.Join(dir, "worker/v2/package-lock.json")); err != nil {
+				t.Fatal(err)
+			}
+		case "grpc-orders":
+			if _, err := os.Stat(filepath.Join(dir, "grpc/app/go.mod")); err != nil || !strings.Contains(out, "--build-arg VERSION=v2") {
+				t.Fatalf("grpc-orders: %v %s", err, out)
+			}
+		}
+		if code, _ := run(t, data, "init", "--example", name, dir); code != ExitPolicy {
+			t.Fatalf("%s: init over an existing registry must exit 2", name)
+		}
+	}
+	if code, out := run(t, data, "init", "--example", "nope", filepath.Join(t.TempDir(), "x")); code != ExitPolicy {
+		t.Fatalf("unknown example: %d %s", code, out)
+	}
 }
