@@ -13,6 +13,7 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
+	rbacv1 "k8s.io/api/rbac/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
@@ -51,20 +52,26 @@ const LabModeKube = "kube"
 // ROLLOUTLAB_KUBE_PULL_POLICY (Never|IfNotPresent).
 func KubeOptionsFromEnv(getenv func(string) string) (KubeOptions, error) {
 	o := KubeOptions{WorkerNamespace: getenv("ROLLOUTLAB_KUBE_WORKER_NAMESPACE"),
-		WorkerLabels: map[string]string{"app.kubernetes.io/name": "rolloutlab-worker"}}
+		WorkerLabels: map[string]string{"app.kubernetes.io/name": "rolloutlab-worker"},
+		RunnerRole:   getenv("ROLLOUTLAB_KUBE_RUNNER_ROLE"), RunnerServiceAccount: getenv("ROLLOUTLAB_KUBE_RUNNER_SERVICE_ACCOUNT")}
 	if o.WorkerNamespace == "" {
 		if b, err := os.ReadFile("/var/run/secrets/kubernetes.io/serviceaccount/namespace"); err == nil {
 			o.WorkerNamespace = strings.TrimSpace(string(b))
 		}
 	}
+	var err error
 	if s := getenv("ROLLOUTLAB_KUBE_WORKER_LABELS"); s != "" {
-		o.WorkerLabels = map[string]string{}
-		for _, kv := range strings.Split(s, ",") {
-			k, v, ok := strings.Cut(strings.TrimSpace(kv), "=")
-			if !ok || k == "" || !kubeLabelOK.MatchString(v) {
-				return o, domain.E(domain.CodeInvalidInput, "ROLLOUTLAB_KUBE_WORKER_LABELS: %q is not key=value", kv)
-			}
-			o.WorkerLabels[k] = v
+		if o.WorkerLabels, err = parseLabels("ROLLOUTLAB_KUBE_WORKER_LABELS", s); err != nil {
+			return o, err
+		}
+	}
+	if o.NodeSelector, err = parseLabels("ROLLOUTLAB_KUBE_NODE_SELECTOR", getenv("ROLLOUTLAB_KUBE_NODE_SELECTOR")); err != nil {
+		return o, err
+	}
+	if o.RunnerRole != "" {
+		ns, name, ok := strings.Cut(o.RunnerServiceAccount, "/")
+		if !ok || !dnsLabelOK.MatchString(ns) || !dnsLabelOK.MatchString(name) {
+			return o, domain.E(domain.CodeInvalidInput, "ROLLOUTLAB_KUBE_RUNNER_SERVICE_ACCOUNT %q: want namespace/name", o.RunnerServiceAccount)
 		}
 	}
 	users, err := ParseImageUsers(getenv("ROLLOUTLAB_KUBE_IMAGE_USERS"))
@@ -79,6 +86,22 @@ func KubeOptionsFromEnv(getenv func(string) string) (KubeOptions, error) {
 		return o, domain.E(domain.CodeInvalidInput, "ROLLOUTLAB_KUBE_PULL_POLICY %q: want Never or IfNotPresent", p)
 	}
 	return o, nil
+}
+
+// parseLabels parses "k=v,k=v" (empty: nil).
+func parseLabels(name, s string) (map[string]string, error) {
+	if strings.TrimSpace(s) == "" {
+		return nil, nil
+	}
+	out := map[string]string{}
+	for _, kv := range strings.Split(s, ",") {
+		k, v, ok := strings.Cut(strings.TrimSpace(kv), "=")
+		if !ok || k == "" || !kubeLabelOK.MatchString(v) {
+			return nil, domain.E(domain.CodeInvalidInput, "%s: %q is not key=value", name, kv)
+		}
+		out[k] = v
+	}
+	return out, nil
 }
 
 func (k *KubeRuntime) Name() string { return "kube" }
@@ -157,8 +180,29 @@ func (k *KubeRuntime) create(ctx context.Context, o obj) (metav1.Object, error) 
 			return nil, err
 		}
 		return k.Client.CoreV1().Pods(ns).Create(ctx, &x, opts)
+	case "RoleBinding":
+		var x rbacv1.RoleBinding
+		if err := json.Unmarshal(b, &x); err != nil {
+			return nil, err
+		}
+		return k.Client.RbacV1().RoleBindings(ns).Create(ctx, &x, opts)
 	}
 	return nil, domain.E(domain.CodeInternal, "unsupported lab object kind %v", o["kind"])
+}
+
+// createLab creates an object inside a new lab namespace. Right after the namespace's RoleBinding
+// the authorizer may still deny the worker for a moment; Forbidden is retried briefly.
+func (k *KubeRuntime) createLab(ctx context.Context, o obj) (metav1.Object, error) {
+	deadline := time.Now().Add(15 * time.Second)
+	for {
+		x, err := k.create(ctx, o)
+		if err == nil || !apierrors.IsForbidden(err) || k.Opts.RunnerRole == "" || o["kind"] == "Namespace" || o["kind"] == "RoleBinding" || time.Now().After(deadline) {
+			return x, err
+		}
+		if err := k.sleep(ctx); err != nil {
+			return nil, err
+		}
+	}
 }
 
 func (k *KubeRuntime) Up(ctx context.Context, m Manifest) (*Lab, error) {
@@ -189,7 +233,7 @@ func (k *KubeRuntime) Up(ctx context.Context, m Manifest) (*Lab, error) {
 		return nil, err
 	}
 	for i, o := range kubeLabObjects(m, k.Opts, l.LeaseEnd.Unix()) {
-		created, err := k.create(ctx, o)
+		created, err := k.createLab(ctx, o)
 		if err != nil {
 			if i == 0 {
 				return nil, domain.Wrap(domain.CodeInternal, err, "create lab namespace %s", ns)

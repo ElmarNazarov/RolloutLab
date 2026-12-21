@@ -65,6 +65,13 @@ type KubeOptions struct {
 	WorkerLabels    map[string]string
 	// PullPolicy of lab pods: Never (default; images must be present on the lab nodes) or IfNotPresent.
 	PullPolicy string
+	// NodeSelector places lab pods on dedicated lab nodes (e.g. rolloutlab.io/lab=true).
+	NodeSelector map[string]string
+	// RunnerRole and RunnerServiceAccount ("namespace/name"): when set, every lab namespace gets a
+	// RoleBinding of that ClusterRole to the worker's service account, so the worker holds pod,
+	// exec and service rights only inside lab namespaces (Helm worker.labMode: kube).
+	RunnerRole           string
+	RunnerServiceAccount string
 }
 
 // ParseImageUsers parses "image=uid:gid[,image=uid:gid...]" (ROLLOUTLAB_KUBE_IMAGE_USERS). The uid
@@ -157,8 +164,14 @@ func kubeLabObjects(m Manifest, o KubeOptions, leaseUnix int64) []obj {
 		}
 		from = append(from, obj{"namespaceSelector": obj{"matchLabels": obj{"kubernetes.io/metadata.name": o.WorkerNamespace}}, "podSelector": obj{"matchLabels": wl}})
 	}
-	return []obj{
-		{"apiVersion": "v1", "kind": "Namespace", "metadata": obj{"name": ns, "annotations": ann, "labels": nsLabels}},
+	out := []obj{{"apiVersion": "v1", "kind": "Namespace", "metadata": obj{"name": ns, "annotations": ann, "labels": nsLabels}}}
+	if o.RunnerRole != "" {
+		saNS, saName, _ := strings.Cut(o.RunnerServiceAccount, "/")
+		out = append(out, obj{"apiVersion": "rbac.authorization.k8s.io/v1", "kind": "RoleBinding", "metadata": obj{"name": "lab-runner", "namespace": ns, "labels": lbl},
+			"roleRef":  obj{"apiGroup": "rbac.authorization.k8s.io", "kind": "ClusterRole", "name": o.RunnerRole},
+			"subjects": []obj{{"kind": "ServiceAccount", "name": saName, "namespace": saNS}}})
+	}
+	return append(out, []obj{
 		// Every pod is isolated; a pod gets connectivity only while it carries LabelNet=on.
 		{"apiVersion": "networking.k8s.io/v1", "kind": "NetworkPolicy", "metadata": obj{"name": "lab-default-deny", "namespace": ns, "labels": lbl},
 			"spec": obj{"podSelector": obj{}, "policyTypes": []string{"Ingress", "Egress"}}},
@@ -170,7 +183,7 @@ func kubeLabObjects(m Manifest, o KubeOptions, leaseUnix int64) []obj {
 			"spec": obj{"hard": obj{"pods": "64", "limits.memory": "16Gi", "limits.cpu": "16", "services": "64"}}},
 		{"apiVersion": "v1", "kind": "Service", "metadata": obj{"name": "lab", "namespace": ns, "labels": lbl},
 			"spec": obj{"clusterIP": "None", "publishNotReadyAddresses": true, "selector": obj{LabelLab: labLbl}}},
-	}
+	}...)
 }
 
 // kubePodName is the pod (and hostname) of a container; services and workers get one per replica.
@@ -259,6 +272,13 @@ func kubePod(m Manifest, c ContainerDecl, index int, alias string, o KubeOptions
 		"hostname": pod, "subdomain": "lab", "securityContext": podSC, "containers": []obj{ctr}}
 	if len(volumes) > 0 {
 		spec["volumes"] = volumes
+	}
+	if len(o.NodeSelector) > 0 {
+		sel := obj{}
+		for k, v := range o.NodeSelector {
+			sel[k] = v
+		}
+		spec["nodeSelector"] = sel
 	}
 	return obj{"apiVersion": "v1", "kind": "Pod",
 		"metadata": obj{"name": pod, "namespace": ns, "labels": podLabels, "annotations": obj{LabelLab: m.LabID}},

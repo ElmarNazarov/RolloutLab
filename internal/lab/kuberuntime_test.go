@@ -11,8 +11,10 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/kubernetes/fake"
 	k8stesting "k8s.io/client-go/testing"
 
@@ -489,4 +491,58 @@ func TestKubeRuntimeExecAndLogs(t *testing.T) {
 	var _ Runtime = k
 	var _ Reaper = k
 	_ = errors.New
+}
+
+// RL-FR-35: with a runner role, every lab namespace binds it to the worker's service account
+// before anything else is created (a Forbidden right after the binding is retried), and lab pods
+// land on the configured lab nodes.
+func TestKubeRuntimeRunnerRoleBinding(t *testing.T) {
+	k, cs, _ := kubeFake(t, nil)
+	k.Opts.RunnerRole = "rolloutlab-lab-runner"
+	k.Opts.RunnerServiceAccount = "rolloutlab/rolloutlab-worker"
+	k.Opts.NodeSelector = map[string]string{"rolloutlab.io/lab": "true"}
+	denied := 0
+	cs.PrependReactor("create", "networkpolicies", func(k8stesting.Action) (bool, runtime.Object, error) {
+		if denied == 0 {
+			denied++
+			return true, nil, apierrors.NewForbidden(schema.GroupResource{Group: "networking.k8s.io", Resource: "networkpolicies"}, "x", errors.New("not yet"))
+		}
+		return false, nil, nil
+	})
+	var order []string
+	cs.PrependReactor("create", "*", func(a k8stesting.Action) (bool, runtime.Object, error) {
+		order = append(order, a.GetResource().Resource)
+		return false, nil, nil
+	})
+	ctx := context.Background()
+	l, err := k.Up(ctx, warehouseManifest(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(order) < 2 || order[0] != "namespaces" || order[1] != "rolebindings" {
+		t.Fatalf("create order %v", order)
+	}
+	rb, err := cs.RbacV1().RoleBindings(l.Network).Get(ctx, "lab-runner", metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rb.RoleRef.Kind != "ClusterRole" || rb.RoleRef.Name != "rolloutlab-lab-runner" || len(rb.Subjects) != 1 ||
+		rb.Subjects[0].Namespace != "rolloutlab" || rb.Subjects[0].Name != "rolloutlab-worker" {
+		t.Fatalf("role binding %+v", rb)
+	}
+	pods, _ := cs.CoreV1().Pods(l.Network).List(ctx, metav1.ListOptions{})
+	if len(pods.Items) == 0 || pods.Items[0].Spec.NodeSelector["rolloutlab.io/lab"] != "true" {
+		t.Fatalf("lab pods not on lab nodes: %+v", pods.Items)
+	}
+	if _, err := KubeOptionsFromEnv(func(k string) string {
+		return map[string]string{"ROLLOUTLAB_KUBE_RUNNER_ROLE": "r", "ROLLOUTLAB_KUBE_RUNNER_SERVICE_ACCOUNT": "no-slash"}[k]
+	}); err == nil {
+		t.Fatal("malformed runner service account accepted")
+	}
+	o, err := KubeOptionsFromEnv(func(k string) string {
+		return map[string]string{"ROLLOUTLAB_KUBE_NODE_SELECTOR": "rolloutlab.io/lab=true"}[k]
+	})
+	if err != nil || o.NodeSelector["rolloutlab.io/lab"] != "true" {
+		t.Fatalf("node selector from env: %+v %v", o, err)
+	}
 }
