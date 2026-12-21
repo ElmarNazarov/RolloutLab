@@ -6,7 +6,7 @@
 
 [![CI](https://github.com/ElmarNazarov/RolloutLab/actions/workflows/ci.yml/badge.svg)](https://github.com/ElmarNazarov/RolloutLab/actions/workflows/ci.yml)
 [![Stage](https://img.shields.io/badge/stage-0.1.0-f59e0b)](#project-status)
-[![Requirements](https://img.shields.io/badge/requirements-81%20of%2098%20implemented-2dd4bf)](docs/specifications/traceability.yaml)
+[![Requirements](https://img.shields.io/badge/requirements-82%20of%2098%20implemented-2dd4bf)](docs/specifications/traceability.yaml)
 [![License](https://img.shields.io/badge/license-Apache--2.0-3b82f6)](LICENSE)
 
 ![Go](https://img.shields.io/badge/Go-1.27-00ADD8?logo=go&logoColor=white)
@@ -112,26 +112,27 @@ There is no stable (1.0) release yet, and contracts may still change.
 
 | Requirements | Implemented | Open |
 |---|---:|---:|
-| Functional (`RL-FR`) | 33 / 36 | 3 |
+| Functional (`RL-FR`) | 34 / 36 | 2 |
 | Non-functional (`RL-NFR`) | 13 / 20 | 7 |
 | Acceptance tests (`RL-T`) | 28 / 30 | 2 |
 | Process (`SD`) | 7 / 12 | 5 |
-| **Total** | **81 / 98** | **17** |
+| **Total** | **82 / 98** | **16** |
 
 | Area | State |
 |---|---|
 | Planner, invariant checker, counterexample reducer | ✅ Working |
 | Docker lab with PostgreSQL 16/17 and MySQL 8, faults and recovery trials | ✅ Working |
-| Migrations: SQL, Liquibase, Flyway and Alembic in the lab | ✅ Working |
+| Migrations: SQL, Liquibase, Flyway (repeatable, undo) and Alembic (merge revisions) in the lab and on kind; atomic MySQL restore | ✅ Working |
 | Faults: crash, timeout, proxy latency, stall, worker interruption | ✅ Working |
 | Kafka and RabbitMQ (topic/fanout) events, JSON and Avro, out-of-order delivery | ✅ Working |
 | Redis and Memcached caches with contract key patterns and seeds | ✅ Working |
 | API contracts: OpenAPI and gRPC | ✅ Working |
-| Reference apps: FastAPI, Go net/http with a RabbitMQ worker, NestJS | ✅ Working |
+| Reference apps: FastAPI, Go net/http with a RabbitMQ worker, NestJS, Go Kafka worker, NestJS RabbitMQ worker | ✅ Working |
+| Real open-source scenarios (umami, miniflux, supabase/auth) with a lab go/no-go and an analog comparison | ✅ Working |
 | REST API, CLI, MCP server, webhooks, SDKs | ✅ Working |
 | Web UI in English and Russian | ✅ Working |
 | Signed bundles and CI gate (Linux and Windows) | ✅ Working |
-| Kubernetes lab (kind, Helm with TLS and operator) | 🟡 `TESTED_PASS` on kind in CI; no dedicated cluster run yet |
+| Kubernetes lab (kind, Helm with TLS and operator, proxy faults, Kafka, Memcached, network-policy partitions) | 🟡 `TESTED_PASS` on kind in CI; no dedicated cluster run yet |
 | Independent security review | ⬜ Not done |
 
 Every requirement, its tests and its known gaps are listed in
@@ -148,6 +149,7 @@ Every requirement, its tests and its known gaps are listed in
 - [x] gRPC contracts; Go and NestJS reference apps
 - [x] Proxy latency and worker interruption faults
 - [x] Lab runner inside a Kubernetes cluster (kind)
+- [x] Real open-source rollout scenarios with a lab go/no-go
 - [ ] Lab runs on a dedicated Kubernetes cluster
 - [ ] Performance measurements on the reference host
 - [ ] Independent security review
