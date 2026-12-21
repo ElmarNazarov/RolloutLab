@@ -54,6 +54,17 @@ example-images:
     docker build -q -t rolloutlab-example/warehouse-api:v2 examples/warehouse/app/v2
     docker pull -q postgres:17.6-bookworm
 
+# Images of the Go net/http (with RabbitMQ worker) and NestJS reference projects (RL-FR-12, RL-FR-16).
+reference-images:
+    docker build -q -t rolloutlab-example/warehouse-go-api:v1 examples/warehouse-go/app/v1
+    docker build -q -t rolloutlab-example/warehouse-go-api:v2 examples/warehouse-go/app/v2
+    docker build -q -t rolloutlab-example/warehouse-go-worker:v1 examples/warehouse-go/worker/v1
+    docker build -q -t rolloutlab-example/warehouse-go-worker:v2 examples/warehouse-go/worker/v2
+    docker build -q -t rolloutlab-example/warehouse-nestjs-api:v1 examples/warehouse-nestjs/app/v1
+    docker build -q -t rolloutlab-example/warehouse-nestjs-api:v2 examples/warehouse-nestjs/app/v2
+    docker pull -q postgres:17.6-bookworm
+    docker pull -q rabbitmq:4.0-alpine
+
 lint:
     cargo fmt --all --check
     cargo clippy --workspace --all-targets --locked -- -D warnings
