@@ -65,7 +65,7 @@ The bundle gate binds `releaseSpecDigest` and the project only; it does **not** 
 
 ### Verdict and recovery semantics
 
-* Unmodelled lab components and inventory gaps (for example a source file over 4 MiB, which is
+* Unmodelled lab components and inventory gaps (for example a source file over the 64 MiB analysis cap, which is
   digested but not analysed) are listed in `result.coverage.gaps` (`kind: unmodeledLabComponent`
   or `unmodeledInventory`, detail starting `UNKNOWN: `) and turn a lab pass into `INCONCLUSIVE`
   (exit 4).

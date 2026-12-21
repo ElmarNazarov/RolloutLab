@@ -57,7 +57,8 @@ reports unsupported inputs as `UNSUPPORTED` rather than guessing.
 | Platform | Behaviour |
 |---|---|
 | Linux/macOS (unix) | personal-mode data dir lock via `flock`; `signing.key` must be mode `0600` |
-| Windows | data dir lock via `LockFileEx`; the `signing.key` DACL must allow only the owner, SYSTEM and Administrators (new keys get exactly that); this check has not been run on a Windows host in CI |
+| Windows | data dir lock via `LockFileEx`; the `signing.key` DACL must allow only the owner, SYSTEM and Administrators (new keys get exactly that); the `windows` CI job runs it on `windows-latest` (`internal/bundle/keyacl_windows_test.go`); a first green run is still to be confirmed |
+| Source files | files under `sourcePaths` are analysed up to 64 MiB each (configurable, at most 1 GiB) and 256 MiB per tree; larger files are digested and reported as `UNKNOWN` |
 | Other platforms | the data dir lock is a no-op: never run two processes on one data dir |
 | Filesystems without hard links | signing key creation falls back to an exclusive create |
 | Docker Desktop bind mounts | files show `0777`; do not bind-mount `ROLLOUTLAB_HOME` (use a named volume) |
