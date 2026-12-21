@@ -19,11 +19,13 @@ func TestDockerWorkerInterrupt(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
 		replicas int
+		actions  []string
 		recovery string
 		loss     string
 	}{
-		{"several", 2, "rerouted to 1 remaining replica", "replicas 2 -> 1"},
-		{"single", 1, "single replica", "replicas 1 -> 0"},
+		// The rolling plan has one deploy step per old replica.
+		{"several", 2, best, "rerouted to 1 remaining replica", "replicas 2 -> 1"},
+		{"single", 1, []string{"migrate:expand_orders", "deploy:api", "migrate:populate_shipping_status", "migrate:remove_old_status"}, "single replica", "replicas 1 -> 0"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			env := warehouseEnv(t, "release.yaml")
@@ -32,7 +34,7 @@ func TestDockerWorkerInterrupt(t *testing.T) {
 			env.Workload.Faults = []releases.FaultSpec{{ID: "kill-api", Kind: "workerInterrupt", Target: "api", AtStep: 1}}
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 			defer cancel()
-			tr := env.Run(ctx, best, RunOptions{LabID: labID("t-wi-" + tc.name + "-")})
+			tr := env.Run(ctx, tc.actions, RunOptions{LabID: labID("t-wi-" + tc.name + "-")})
 			if tr.InfraError != "" || tr.Failure != "" {
 				t.Fatalf("infra %q failure %q", tr.InfraError, tr.Failure)
 			}
@@ -73,7 +75,7 @@ func TestDockerWorkerInterrupt(t *testing.T) {
 			if !passed {
 				t.Fatal("the ack ledger was never verified")
 			}
-			if got := len(tr.Checkpoints); got != len(best)+1 {
+			if got := len(tr.Checkpoints); got != len(tc.actions)+1 {
 				t.Fatalf("checkpoints %d", got)
 			}
 			t.Logf("%s: %s; %s; status %s", tc.name, injected, recovered, tr.Status())

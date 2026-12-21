@@ -387,3 +387,30 @@ func TestWorkerInterruptUnsupported(t *testing.T) {
 		t.Fatal("nil interruption must be inert")
 	}
 }
+
+// RL-FR-19: the replica restarted after a single-replica interrupt rejoins the topology as the same
+// version with a fresh index, so the plan's next rolling step finds it; a topology of one replica
+// allows exactly one deploy step, interrupt or not.
+func TestWorkerInterruptRestartKeepsTopology(t *testing.T) {
+	ctx := context.Background()
+	s, _ := interruptSession(t, 1, false, releases.FaultSpec{ID: "kill-api", Kind: "workerInterrupt", Target: "api", AtStep: 1})
+	victim := s.l.Replicas("api", "old")[0]
+	wi := s.workerInterrupts(1)
+	wi.hook()(ctx)
+	if err := wi.finish(ctx); err != nil {
+		t.Fatal(err)
+	}
+	olds := s.l.Replicas("api", "old")
+	if len(olds) != 1 || olds[0].Name == victim.Name || olds[0].Index == victim.Index || olds[0].Role != "service" {
+		t.Fatalf("restarted replica %+v (victim %+v)", olds, victim)
+	}
+	if err := s.apply(ctx, 2, "deploy:api"); err != nil {
+		t.Fatalf("deploy after the interrupt: %v", err)
+	}
+	if len(s.l.Replicas("api", "old")) != 0 || len(s.l.Replicas("api", "new")) != 1 {
+		t.Fatalf("after deploy: old %d new %d", len(s.l.Replicas("api", "old")), len(s.l.Replicas("api", "new")))
+	}
+	if err := s.apply(ctx, 3, "deploy:api"); err == nil || !strings.Contains(err.Error(), "no old replicas left") {
+		t.Fatalf("a one-replica topology has a single deploy step: %v", err)
+	}
+}
