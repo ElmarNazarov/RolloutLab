@@ -2,6 +2,8 @@ package rehearsal
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"path"
 	"strings"
@@ -85,14 +87,16 @@ func toolJob(r releases.RecipeDecl, data []byte, engine, dbHost, image string, d
 	switch r.Kind {
 	case lab.ToolFlyway:
 		if down {
-			return lab.ToolJob{}, domain.E(domain.CodeUnsupported, "recipe %s: flyway undo is not run in the lab; declare a reversible script", r.ID)
+			// Flyway OSS has no undo command: the U script declared as the recipe's reversible
+			// script runs as the reverse step (session.reverse).
+			return lab.ToolJob{}, domain.E(domain.CodeUnsupported, "recipe %s: flyway undo runs as the recipe's reversible (U<version>) script, not through the runner", r.ID)
 		}
-		version, ok := inventory.FlywayVersion(r.File)
-		if !ok {
-			return lab.ToolJob{}, domain.E(domain.CodeInvalidInput, "recipe %s: %s is not a Flyway versioned migration", r.ID, r.File)
+		f, ok := releases.ParseFlywayFile(r.File)
+		if !ok || f.Kind == releases.FlywayUndo {
+			return lab.ToolJob{}, domain.E(domain.CodeInvalidInput, "recipe %s: %s is not a Flyway versioned or repeatable migration", r.ID, r.File)
 		}
 		return lab.ToolJob{Tool: lab.ToolFlyway, Image: image, Env: lab.FlywayEnv(),
-			Files: map[string][]byte{"sql/" + path.Base(r.File): data}, Steps: lab.FlywaySteps(engine, dbHost, version)}, nil
+			Files: map[string][]byte{"sql/" + path.Base(r.File): data}, Steps: lab.FlywaySteps(engine, dbHost, f.Version)}, nil
 	case lab.ToolAlembic:
 		a := inventory.ParseAlembic(string(data))
 		if len(a.Problems) > 0 {
@@ -101,12 +105,14 @@ func toolJob(r releases.RecipeDecl, data []byte, engine, dbHost, image string, d
 		if a.Revision != r.Revision {
 			return lab.ToolJob{}, domain.E(domain.CodeInvalidInput, "recipe %s: revision %s does not match script revision %s", r.ID, r.Revision, a.Revision)
 		}
-		steps := lab.AlembicUpgradeSteps(a.DownRevision, a.Revision)
+		// Merge revisions, branch labels and depends_on: the schema is stamped at every revision
+		// the step starts from (generated empty placeholders), then upgraded (RL-FR-13).
+		steps := lab.AlembicUpgradeSteps(a.StartRevisions(), a.Revision)
 		if down {
-			steps = lab.AlembicDowngradeSteps(a.DownRevision)
+			steps = lab.AlembicDowngradeSteps(a.DownRevisions)
 		}
 		return lab.ToolJob{Tool: lab.ToolAlembic, Image: image, Env: lab.AlembicEnv(), Steps: steps,
-			Files: lab.AlembicFiles(engine, dbHost, path.Base(r.File), data, a.DownRevision)}, nil
+			Files: lab.AlembicFiles(engine, dbHost, path.Base(r.File), data, a.StartRevisions())}, nil
 	}
 	return lab.ToolJob{}, domain.E(domain.CodeUnsupported, "recipe kind %s has no lab runner", r.Kind)
 }
@@ -186,6 +192,48 @@ func downView(reg *releases.Registry, r releases.RecipeDecl) (down string, extra
 	return "", nil, false, nil
 }
 
+// dumpKey identifies a snapshot dump.
+func dumpKey(dump []byte) string {
+	h := sha256.Sum256(dump)
+	return hex.EncodeToString(h[:])
+}
+
+// dbExec runs a fixed argv in the lab database container.
+func (s *session) dbExec() labdb.ExecFunc {
+	db := s.l.ByRole("database")
+	return func(ctx context.Context, argv []string, stdin []byte) ([]byte, []byte, int, error) {
+		r, err := s.env.Runtime.Exec(ctx, s.l, db, argv, stdin)
+		if err != nil {
+			return nil, nil, 0, err
+		}
+		return r.Stdout, r.Stderr, r.ExitCode, nil
+	}
+}
+
+// recordMySQLManifest loads a fresh MySQL snapshot into a verification scratch database and keeps
+// its manifest for the atomic restore (RL-FR-13).
+func (s *session) recordMySQLManifest(ctx context.Context, dump []byte) error {
+	m, err := labdb.MySQLManifestOf(ctx, s.dbExec(), lab.MySQLClientArgv, dump)
+	if err != nil {
+		return domain.Wrap(domain.CodeOf(err), err, "snapshot manifest")
+	}
+	if s.manifests == nil {
+		s.manifests = map[string]labdb.MySQLManifest{}
+	}
+	s.manifests[dumpKey(dump)] = m
+	return nil
+}
+
+// restoreMySQL restores a MySQL snapshot atomically: scratch load, verification against the
+// snapshot manifest, one RENAME TABLE swap. Any failure leaves the lab database as it was.
+func (s *session) restoreMySQL(ctx context.Context, dump []byte) error {
+	m, ok := s.manifests[dumpKey(dump)]
+	if !ok {
+		return domain.E(domain.CodeInternal, "mysql restore: snapshot has no manifest")
+	}
+	return labdb.RestoreMySQL(ctx, s.dbExec(), lab.MySQLClientArgv, lab.DBName, dump, m)
+}
+
 // snapshotArgv and restore input per engine (logical dumps, fixed argv).
 func (s *session) snapshotArgv() []string {
 	if s.dbEngine() == lab.EngineMySQL {
@@ -194,10 +242,9 @@ func (s *session) snapshotArgv() []string {
 	return []string{"pg_dump", "-U", lab.DBUser, "-d", lab.DBName, "-Fc", "--no-owner"}
 }
 
+// restoreInput is the PostgreSQL restore (one transaction); MySQL restores go through
+// restoreMySQL.
 func (s *session) restoreInput(dump []byte) ([]string, []byte) {
-	if s.dbEngine() == lab.EngineMySQL {
-		return lab.MySQLClientArgv(true, ""), labdb.RestoreScript(lab.DBName, dump)
-	}
 	return []string{"pg_restore", "-U", lab.DBUser, "-d", lab.DBName, "--clean", "--if-exists", "--no-owner", "--single-transaction"}, dump
 }
 

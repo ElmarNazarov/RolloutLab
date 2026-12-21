@@ -2,6 +2,7 @@ package lab_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"strconv"
@@ -9,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rolloutlab/rolloutlab/internal/backfill"
 	"github.com/rolloutlab/rolloutlab/internal/inventory"
 	"github.com/rolloutlab/rolloutlab/internal/lab"
 	"github.com/rolloutlab/rolloutlab/internal/labdb"
@@ -81,6 +83,18 @@ func databaseLab(ctx context.Context, t *testing.T, rt *lab.DockerRuntime, image
 	}
 	t.Cleanup(func() { _ = rt.Down(context.Background(), l) })
 	return l
+}
+
+// mysqlRun execs a fixed argv in the lab's MySQL container.
+func mysqlRun(rt *lab.DockerRuntime, l *lab.Lab) labdb.ExecFunc {
+	db := l.ByRole("database")
+	return func(ctx context.Context, argv []string, stdin []byte) ([]byte, []byte, int, error) {
+		r, err := rt.Exec(ctx, l, db, argv, stdin)
+		if err != nil {
+			return nil, nil, 0, err
+		}
+		return r.Stdout, r.Stderr, r.ExitCode, nil
+	}
 }
 
 func mysqlConn(ctx context.Context, t *testing.T, rt *lab.DockerRuntime, l *lab.Lab) *labdb.MySQLDB {
@@ -232,9 +246,12 @@ func TestDockerMySQLLab(t *testing.T) {
 	if err := c.Exec(ctx, "CREATE TABLE after_snapshot (id int); DELETE FROM orders WHERE id = 1;"); err != nil {
 		t.Fatal(err)
 	}
-	r, err := rt.Exec(ctx, l, dbi, lab.MySQLClientArgv(true, ""), labdb.RestoreScript(lab.DBName, dump.Stdout))
-	if err != nil || r.ExitCode != 0 {
-		t.Fatalf("restore: %v %s", err, r.Stderr)
+	m, err := labdb.MySQLManifestOf(ctx, mysqlRun(rt, l), lab.MySQLClientArgv, dump.Stdout)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := labdb.RestoreMySQL(ctx, mysqlRun(rt, l), lab.MySQLClientArgv, lab.DBName, dump.Stdout, m); err != nil {
+		t.Fatalf("restore: %v", err)
 	}
 	if rows, err := c.QueryReadOnly(ctx, "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'app' AND table_name = 'after_snapshot'"); err != nil || rows[0][0] != "0" {
 		t.Fatalf("restore kept a table created after the snapshot: %v %v", rows, err)
@@ -292,6 +309,34 @@ func seedOrders(ctx context.Context, t *testing.T, rt *lab.DockerRuntime, l *lab
 	}
 }
 
+// clientArgv is the lab user's client argv of the engine (SQL on stdin, unaligned output).
+func clientArgv(engine string) []string {
+	if engine == lab.EngineMySQL {
+		return lab.MySQLClientArgv(false, lab.DBName)
+	}
+	return []string{"psql", "-U", lab.DBUser, "-d", lab.DBName, "-tA", "-v", "ON_ERROR_STOP=1", "-f", "-"}
+}
+
+// clientExec runs SQL as the lab user through the database's own client.
+func clientExec(ctx context.Context, t *testing.T, rt *lab.DockerRuntime, l *lab.Lab, sql string) {
+	t.Helper()
+	db := l.ByRole("database")
+	if r, err := rt.Exec(ctx, l, db, clientArgv(db.Engine), []byte(sql)); err != nil || r.ExitCode != 0 {
+		t.Fatalf("exec %q: %v %s", sql, err, r.Stderr)
+	}
+}
+
+// clientQuery returns the trimmed output of one query run as the lab user.
+func clientQuery(ctx context.Context, t *testing.T, rt *lab.DockerRuntime, l *lab.Lab, sql string) string {
+	t.Helper()
+	db := l.ByRole("database")
+	r, err := rt.Exec(ctx, l, db, clientArgv(db.Engine), []byte(sql+";\n"))
+	if err != nil || r.ExitCode != 0 {
+		t.Fatalf("query %q: %v %s", sql, err, r.Stderr)
+	}
+	return strings.TrimSpace(string(r.Stdout))
+}
+
 func dbImages() []string {
 	return []string{pgImages()[0], env("ROLLOUTLAB_TEST_MYSQL_IMAGE", "mysql:8.4.6")}
 }
@@ -323,6 +368,34 @@ func TestDockerFlywayRunner(t *testing.T) {
 			}
 			if got := columns(ctx, t, rt, l); got != "id,shipping_status,sku" {
 				t.Fatalf("columns after flyway: %s", got)
+			}
+			// A repeatable migration runs without a target version after the versioned ones.
+			res, err = rt.RunTool(ctx, l, job("R__orders_view.sql", "CREATE OR REPLACE VIEW orders_v AS SELECT id, sku FROM orders;\n", ""))
+			if err != nil || !res.OK {
+				t.Fatalf("flyway repeatable: %v %+v", err, res)
+			}
+			if got := clientQuery(ctx, t, rt, l, "SELECT count(*) FROM orders_v"); got != "3" {
+				t.Fatalf("repeatable view rows: %q", got)
+			}
+			// Undo of V4 (U4 script run as the reverse step) and the history row removed: V4 is
+			// pending again and a later forward step really runs it.
+			forget, err := lab.FlywayForgetSQL(db.Engine, "V4__drop_status.sql")
+			if err != nil {
+				t.Fatal(err)
+			}
+			clientExec(ctx, t, rt, l, "ALTER TABLE orders ADD COLUMN status varchar(20);\n"+forget)
+			if got := columns(ctx, t, rt, l); got != "id,shipping_status,sku,status" {
+				t.Fatalf("columns after undo: %s", got)
+			}
+			if got := clientQuery(ctx, t, rt, l, "SELECT count(*) FROM flyway_schema_history WHERE script = 'V4__drop_status.sql'"); got != "0" {
+				t.Fatalf("undone version still in history: %q", got)
+			}
+			res, err = rt.RunTool(ctx, l, job("V4__drop_status.sql", "ALTER TABLE orders DROP COLUMN status;\n", "4"))
+			if err != nil || !res.OK {
+				t.Fatalf("flyway V4 after undo: %v %+v", err, res)
+			}
+			if got := columns(ctx, t, rt, l); got != "id,shipping_status,sku" {
+				t.Fatalf("V4 skipped after undo: %s", got)
 			}
 			res, err = rt.RunTool(ctx, l, job("V5__broken.sql", "ALTER TABLE orders DROP COLUMN no_such_column;\n", "5"))
 			if err != nil || res.OK {
@@ -374,8 +447,8 @@ func TestDockerAlembicRunner(t *testing.T) {
 			if len(a.Problems) != 0 || !a.Reversible() {
 				t.Fatalf("script: %+v", a)
 			}
-			files := lab.AlembicFiles(db.Engine, db.Host, "c3_contract.py", []byte(alembicContract), a.DownRevision)
-			up := lab.ToolJob{Tool: lab.ToolAlembic, Image: image, Env: lab.AlembicEnv(), Files: files, Steps: lab.AlembicUpgradeSteps(a.DownRevision, a.Revision)}
+			files := lab.AlembicFiles(db.Engine, db.Host, "c3_contract.py", []byte(alembicContract), a.StartRevisions())
+			up := lab.ToolJob{Tool: lab.ToolAlembic, Image: image, Env: lab.AlembicEnv(), Files: files, Steps: lab.AlembicUpgradeSteps(a.StartRevisions(), a.Revision)}
 			res, err := rt.RunTool(ctx, l, up)
 			if err != nil || !res.OK {
 				t.Fatalf("alembic upgrade: %v %+v", err, res)
@@ -384,7 +457,7 @@ func TestDockerAlembicRunner(t *testing.T) {
 				t.Fatalf("columns after upgrade: %s", got)
 			}
 			down := up
-			down.Steps = lab.AlembicDowngradeSteps(a.DownRevision)
+			down.Steps = lab.AlembicDowngradeSteps(a.DownRevisions)
 			if res, err = rt.RunTool(ctx, l, down); err != nil || !res.OK {
 				t.Fatalf("alembic downgrade: %v %+v", err, res)
 			}
@@ -395,5 +468,178 @@ func TestDockerAlembicRunner(t *testing.T) {
 				t.Fatalf("%d runner objects left", n)
 			}
 		})
+	}
+}
+
+// alembicMerge is a merge revision with a branch label that also depends on a revision of another
+// branch: three start revisions (two heads to merge and one dependency).
+const alembicMerge = `"""merge feature and main, contract orders.status"""
+from alembic import op
+import sqlalchemy as sa
+
+revision = "m1"
+down_revision = ("a1", "b1")
+branch_labels = ("feature",)
+depends_on = "d1"
+
+
+def upgrade():
+    op.drop_column("orders", "status")
+
+
+def downgrade():
+    op.add_column("orders", sa.Column("status", sa.String(20), nullable=True))
+`
+
+// RL-FR-13: an Alembic merge revision with a branch label and depends_on runs in the lab: the schema
+// is stamped at every head it starts from, the merge upgrades, and downgrade() restores the column.
+func TestDockerAlembicMergeRevision(t *testing.T) {
+	rt := dockerRuntime(t, false)
+	for _, dbImg := range dbImages() {
+		t.Run(dbImg, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+			defer cancel()
+			image := imageID(ctx, t, rt, env("ROLLOUTLAB_TEST_ALEMBIC_IMAGE", "rolloutlab/alembic-runner:dev"))
+			l := databaseLab(ctx, t, rt, dbImg)
+			seedOrders(ctx, t, rt, l)
+			db := l.ByRole("database")
+			a := inventory.ParseAlembic(alembicMerge)
+			if len(a.Problems) != 0 || len(a.StartRevisions()) != 3 {
+				t.Fatalf("script: %+v", a)
+			}
+			up := lab.ToolJob{Tool: lab.ToolAlembic, Image: image, Env: lab.AlembicEnv(), Steps: lab.AlembicUpgradeSteps(a.StartRevisions(), a.Revision),
+				Files: lab.AlembicFiles(db.Engine, db.Host, "m1_merge.py", []byte(alembicMerge), a.StartRevisions())}
+			res, err := rt.RunTool(ctx, l, up)
+			if err != nil || !res.OK {
+				t.Fatalf("alembic merge upgrade: %v %+v", err, res)
+			}
+			if got := columns(ctx, t, rt, l); got != "id,sku" {
+				t.Fatalf("columns after merge upgrade: %s", got)
+			}
+			if got := clientQuery(ctx, t, rt, l, "SELECT count(*) FROM alembic_version WHERE version_num = 'm1'"); got != "1" {
+				t.Fatalf("merge revision not recorded as head: %q", got)
+			}
+			down := up
+			down.Steps = lab.AlembicDowngradeSteps(a.DownRevisions)
+			if res, err = rt.RunTool(ctx, l, down); err != nil || !res.OK {
+				t.Fatalf("alembic merge downgrade: %v %+v", err, res)
+			}
+			if got := columns(ctx, t, rt, l); got != "id,sku,status" {
+				t.Fatalf("columns after merge downgrade: %s", got)
+			}
+			if n := runnerLeftovers(ctx, t, rt, l); n != 0 {
+				t.Fatalf("%d runner objects left", n)
+			}
+		})
+	}
+}
+
+// RL-FR-13, RL-FR-14, RL-FR-19: the batched backfill runs on the MySQL lab database through the
+// database's own client: interrupted after two batches it resumes from its checkpoint, fills every
+// row (legacy NULLs through the fallback) and a re-run picks up rows written since.
+func TestDockerMySQLBackfill(t *testing.T) {
+	rt := dockerRuntime(t, false)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	l := databaseLab(ctx, t, rt, env("ROLLOUTLAB_TEST_MYSQL_IMAGE", "mysql:8.4.6"))
+	c := mysqlConn(ctx, t, rt, l)
+	if err := c.Exec(ctx, "CREATE TABLE orders_bf (id bigint AUTO_INCREMENT PRIMARY KEY, status varchar(20), shipping_status varchar(20));\n"+
+		"INSERT INTO orders_bf (status) WITH RECURSIVE g(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM g WHERE n < 40) SELECT IF(n % 10 = 0, NULL, 'new') FROM g;\n"); err != nil {
+		t.Fatal(err)
+	}
+	d := releases.BackfillDecl{Table: "orders_bf", Key: "id", BatchSize: 7, Set: map[string]string{"shipping_status": "status"},
+		NullFallback: map[string]string{"shipping_status": "legacy-unknown"}}
+	rep, err := backfill.RunMySQL(ctx, c, d, backfill.Options{RunID: "bf", FailAfterBatches: 2})
+	if !errors.Is(err, backfill.ErrInjected) || rep.Rows != 14 || rep.Remaining != 26 {
+		t.Fatalf("interrupted: %+v %v", rep, err)
+	}
+	if rep, err = backfill.RunMySQL(ctx, c, d, backfill.Options{RunID: "bf"}); err != nil || !rep.Resumed || !rep.Done || rep.Rows != 40 || rep.Remaining != 0 {
+		t.Fatalf("resume: %+v %v", rep, err)
+	}
+	if err := c.Exec(ctx, "INSERT INTO orders_bf (status) VALUES ('new'), (NULL);"); err != nil {
+		t.Fatal(err)
+	}
+	if rep, err = backfill.RunMySQL(ctx, c, d, backfill.Options{RunID: "bf"}); err != nil || rep.Remaining != 0 {
+		t.Fatalf("rerun: %+v %v", rep, err)
+	}
+	if rows, err := c.QueryReadOnly(ctx, "SELECT COUNT(*) FROM orders_bf WHERE shipping_status = 'legacy-unknown'"); err != nil || rows[0][0] != "5" {
+		t.Fatalf("fallback rows: %v %v", rows, err)
+	}
+}
+
+// RL-FR-13: a MySQL restore is atomic from the lab's point of view. A snapshot load that breaks
+// midway (truncated dump, failing statement) or does not match the snapshot manifest leaves the
+// lab database exactly as it was and is an error; a good restore swaps every table at once
+// (tables created after the snapshot disappear, deleted rows return) and leaves no scratch
+// database behind.
+func TestDockerMySQLRestoreAtomic(t *testing.T) {
+	rt := dockerRuntime(t, false)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	l := databaseLab(ctx, t, rt, env("ROLLOUTLAB_TEST_MYSQL_IMAGE", "mysql:8.4.6"))
+	c := mysqlConn(ctx, t, rt, l)
+	if err := c.Exec(ctx, ordersDDL+"CREATE TABLE items (id int PRIMARY KEY, order_id bigint, FOREIGN KEY (order_id) REFERENCES orders(id));\n"+
+		"INSERT INTO items VALUES (1, 1), (2, 3);\n"); err != nil {
+		t.Fatal(err)
+	}
+	run := mysqlRun(rt, l)
+	dbi := l.ByRole("database")
+	dump, err := rt.Exec(ctx, l, dbi, labdb.DumpArgv(lab.MySQLClientArgv(true, lab.DBName)), nil)
+	if err != nil || dump.ExitCode != 0 {
+		t.Fatalf("mysqldump: %v", err)
+	}
+	m, err := labdb.MySQLManifestOf(ctx, run, lab.MySQLClientArgv, dump.Stdout)
+	if err != nil || len(m.Tables) != 2 {
+		t.Fatalf("manifest %+v %v", m, err)
+	}
+	if err := c.Exec(ctx, "CREATE TABLE after_snapshot (id int); DELETE FROM items WHERE id = 2; DELETE FROM orders WHERE id = 3;"); err != nil {
+		t.Fatal(err)
+	}
+	count := func(sql string) string {
+		rows, err := c.QueryReadOnly(ctx, sql)
+		if err != nil || len(rows) != 1 {
+			t.Fatalf("%s: %v %v", sql, rows, err)
+		}
+		return fmt.Sprint(rows[0][0])
+	}
+	state := func() string {
+		return count("SELECT COUNT(*) FROM orders") + "/" + count("SELECT COUNT(*) FROM items") + "/" +
+			count("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'app' AND table_name = 'after_snapshot'")
+	}
+	before := state()
+	if before != "2/1/1" {
+		t.Fatalf("state before restores: %s", before)
+	}
+	half := dump.Stdout[:len(dump.Stdout)/2]
+	broken := append(append([]byte(nil), dump.Stdout...), []byte("\nINSERT INTO no_such_table VALUES (1);\n")...)
+	wrong := labdb.MySQLManifest{Tables: map[string]string{}}
+	for k, v := range m.Tables {
+		wrong.Tables[k] = v + "0"
+	}
+	for name, tc := range map[string]struct {
+		dump []byte
+		m    labdb.MySQLManifest
+	}{"truncated dump": {half, m}, "statement fails midway": {broken, m}, "manifest mismatch": {dump.Stdout, wrong}} {
+		if err := labdb.RestoreMySQL(ctx, run, lab.MySQLClientArgv, lab.DBName, tc.dump, tc.m); err == nil {
+			t.Fatalf("%s: restore reported success", name)
+		}
+		if got := state(); got != before {
+			t.Fatalf("%s: lab database changed by a failed restore: %s, want %s", name, got, before)
+		}
+	}
+	if err := labdb.RestoreMySQL(ctx, run, lab.MySQLClientArgv, lab.DBName, dump.Stdout, m); err != nil {
+		t.Fatalf("restore: %v", err)
+	}
+	if got := state(); got != "3/2/0" {
+		t.Fatalf("state after restore: %s", got)
+	}
+	if got := count("SELECT COUNT(*) FROM information_schema.schemata WHERE schema_name LIKE 'rl\\_restore%'"); got != "0" {
+		t.Fatalf("%s scratch databases left", got)
+	}
+	if err := c.Exec(ctx, "INSERT INTO items VALUES (3, 99);"); err == nil {
+		t.Fatal("foreign key lost by the swap")
+	}
+	if err := c.Exec(ctx, "INSERT INTO orders VALUES (4, 'd', 'new');"); err != nil {
+		t.Fatalf("lab user cannot write the restored tables: %v", err)
 	}
 }

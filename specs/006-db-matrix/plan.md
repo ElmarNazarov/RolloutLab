@@ -17,6 +17,11 @@
 7. Docker lab tests, CI job `lab-db-matrix` (PostgreSQL 16/17), `just test-lab-db`, reference Alembic
    runner image, docs and traceability.
 
+8. Gap closure: `backfill.RunMySQL` and `labdb.MySQLDB.Script`; `releases.ParseFlywayFile`, undo
+   binding at load, repeatable runner argv, `lab.FlywayForgetSQL` after undo/reverse scripts;
+   `inventory.ParseAlembic` graphs and `StartRevisions`; `KubeRuntime.RunTool` (kubemig.go);
+   Docker and kind tests; `scripts/dev/kind-e2e.sh` loads the Flyway image.
+
 Failure model: unsupported engine -> UNSUPPORTED; uncertified or contradictory profile -> UNKNOWN note;
-tool exit != 0 -> step failure; runtime without runners or MySQL backfill -> UNSUPPORTED; invalid job ->
+tool exit != 0 -> step failure; runtime without runners or unsupported backfill key type -> UNSUPPORTED; invalid job ->
 POLICY_DENIED/INVALID_INPUT before any container exists.

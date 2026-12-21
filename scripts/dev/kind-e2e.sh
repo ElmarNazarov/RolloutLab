@@ -21,6 +21,7 @@ WORK="$(mktemp -d)"
 export KUBECONFIG="$WORK/kubeconfig"
 GO_IMAGE="${GO_IMAGE:-golang:1.27.5-bookworm}"
 PG_IMAGE=postgres:17.6-bookworm
+FLYWAY_IMAGE=flyway/flyway:11.14.1
 
 for tool in docker kind kubectl helm jq openssl curl; do
   command -v "$tool" >/dev/null || { echo "kind-e2e: $tool is required" >&2; exit 2; }
@@ -60,24 +61,27 @@ if [ "${ROLLOUTLAB_KIND_SKIP_BUILD:-0}" != 1 ]; then
   docker build -q -t rolloutlab-example/warehouse-api:v1 examples/warehouse/app/v1
   docker build -q -t rolloutlab-example/warehouse-api:v2 examples/warehouse/app/v2
 fi
-docker pull -q "$PG_IMAGE"
 # A pulled multi-platform image keeps an index whose other platforms have no local content, which
 # kind's "ctr images import --all-platforms" refuses ("content digest ... not found"). Rebuilding it
 # FROM itself yields a single-platform image under the same name, like the locally built images.
-printf 'FROM %s\n' "$PG_IMAGE" | docker build -q -t "$PG_IMAGE" - >/dev/null
+for img in "$PG_IMAGE" "$FLYWAY_IMAGE"; do
+  docker pull -q "$img"
+  printf 'FROM %s\n' "$img" | docker build -q -t "$img" - >/dev/null
+done
 step "load images"
-kind load docker-image --name "$CLUSTER" rolloutlab/rolloutlab:dev rolloutlab-example/warehouse-api:v1 rolloutlab-example/warehouse-api:v2 "$PG_IMAGE"
+kind load docker-image --name "$CLUSTER" rolloutlab/rolloutlab:dev rolloutlab-example/warehouse-api:v1 rolloutlab-example/warehouse-api:v2 "$PG_IMAGE" "$FLYWAY_IMAGE"
 
 # Pins come from the lab node's own image store: the kube lab runs images by content ID only
 # (imagePullPolicy Never), so the pinned ID is exactly what the node starts.
 LAB_NODE="$CLUSTER-worker"
 pin() { docker exec "$LAB_NODE" crictl inspecti -o json "$1" | jq -er .status.id; }
 PIN_PG="$(pin docker.io/library/$PG_IMAGE)"
+PIN_FW="$(pin docker.io/$FLYWAY_IMAGE)"
 PIN_V1="$(pin docker.io/rolloutlab-example/warehouse-api:v1)"
 PIN_V2="$(pin docker.io/rolloutlab-example/warehouse-api:v2)"
 
 step "kind admission and lab tests (internal/lab/kind_test.go)"
-test_env=(ROLLOUTLAB_TEST_KIND=1 ROLLOUTLAB_KIND_CONTEXT="$CTX" ROLLOUTLAB_KIND_POSTGRES_IMAGE="$PIN_PG" CGO_ENABLED=0)
+test_env=(ROLLOUTLAB_TEST_KIND=1 ROLLOUTLAB_KIND_CONTEXT="$CTX" ROLLOUTLAB_KIND_POSTGRES_IMAGE="$PIN_PG" ROLLOUTLAB_KIND_FLYWAY_IMAGE="$PIN_FW" CGO_ENABLED=0)
 if command -v go >/dev/null; then
   env "${test_env[@]}" go test -count=1 -v -run 'TestKind' ./internal/lab/
 else

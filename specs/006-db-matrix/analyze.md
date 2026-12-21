@@ -15,5 +15,7 @@
   `-ignoreMigrationPatterns=*:missing`; the MySQL entrypoint initialises on a read-only root
   filesystem with only `/var/lib/mysql`, `/var/run/mysqld` and `/tmp` writable; the pinned Python
   package versions of the reference Alembic runner resolve.
-- Remaining gaps: Docker lab tests not executed; backfill on MySQL unsupported; MySQL restore is not a
-  single transaction; Flyway undo and Alembic merge/branch graphs not run; kind/cluster runners absent.
+- Remaining: the Docker lab test TestDockerMySQLRestoreAtomic and the kind test
+  TestKindMigrationRunner have not run yet; restores of MySQL databases with views, routines,
+  triggers or events are UNSUPPORTED.
+- RL-FR-35 owns the kube lab; the runner pods (scenario 9) extend it for RL-FR-13 only.
