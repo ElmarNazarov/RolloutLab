@@ -5,7 +5,7 @@
    `KubeOptions` (worker identity, image users, pull policy, node selector, runner role).
 2. `internal/lab/lab.go`: `writablePaths` shared by Docker and kube; `ContainerDecl.ImageRef`.
 3. `internal/lab/kuberuntime.go`: `KubeRuntime` (Up, StartReplica, StopReplica, Kill, Exec, Logs,
-   Partition/Heal, SetLatency through a delay proxy pod, Freeze/Thaw UNSUPPORTED, Down, Reap/ReapOwned). `kubeexec.go`: pods/exec executor,
+   Partition/Heal, SetLatency and Freeze/Thaw (proxy mode stall) through a delay proxy pod, Down, Reap/ReapOwned). `kubeexec.go`: pods/exec executor,
    in-cluster and kind kubeconfig constructors.
 4. `internal/boot`: `ROLLOUTLAB_LAB_MODE=kube`, `Plane.Kube`, `LabReaper`; CLI reaper uses it.
 5. Helm: `worker.labMode: kube`, `templates/worker-lab.yaml` (service account, roles, admission
@@ -13,6 +13,8 @@
 6. `internal/lab/kind_test.go`, `scripts/dev/kind-e2e.sh`, `.github/workflows/kind-e2e.yml`; helm
    template of the kube profile in `ci.yml`.
 7. Docs (deployment, compatibility, SECURITY) and traceability RL-FR-35.
+8. `cmd/labproxy` mode stall/forward; `releases.Lock` volumes and `release pin` (`DockerRuntime.PinImage`);
+   `ContainerDecl.ImageVolumes`; kind fault rehearsal overlay `deploy/kind/rehearsal-faults`.
 
 Failure model: configuration error -> start-up error; pod start failure -> lab error (never pass);
 infrastructure not ready -> INCONCLUSIVE; unsupported fault -> UNSUPPORTED; foreign or live
