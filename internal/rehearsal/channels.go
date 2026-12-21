@@ -32,9 +32,6 @@ var drainTimeout = 60 * time.Second
 // settleGrace lets consumers that acknowledge before writing finish their write once drained.
 var settleGrace = 500 * time.Millisecond
 
-// flagKey is the cache key a flag is mirrored to when the lab runs a Redis cache.
-func flagKey(name string) string { return "rolloutlab:flag:" + name }
-
 // eventModel is what the rehearsal knows about event channels from the approved contracts.
 type eventModel struct {
 	// writers maps an event class to the service versions whose contracts write it.
@@ -146,14 +143,28 @@ func (e *Env) publishes() ([]string, []string) {
 	return sortedKeys(chs), sortedKeys(classes)
 }
 
-// connectChannels attaches the session to the lab broker and cache, if the lab runs them.
-func (s *session) connectChannels() {
+// connectChannels attaches the session to the lab broker (RabbitMQ or Kafka) and cache
+// (Redis-protocol or Memcached), if the lab runs them, with the channel topology of the contracts.
+func (s *session) connectChannels() error {
 	s.events = newEventModel(s.env.Inventory)
-	s.broker = lab.NewBroker(s.env.Runtime, s.l)
-	s.cache = lab.NewCache(s.env.Runtime, s.l)
-	if s.runner != nil && s.broker != nil {
-		s.runner.Publisher = s.broker
+	s.topo = newChannelTopology(s.env.Inventory, s.env.Corpora)
+	s.trace.Unsupported = append(s.trace.Unsupported, s.topo.problems...)
+	b, err := lab.NewEventBroker(s.env.Runtime, s.l)
+	if err != nil {
+		return fmt.Errorf("event broker: %w", err)
 	}
+	s.broker = b
+	if s.broker != nil {
+		s.broker.SetRoutes(s.topo.routes)
+	}
+	s.cache = lab.NewCacheEngine(s.env.Runtime, s.l)
+	if s.runner != nil {
+		s.runner.Codec = s.topo.codecs
+		if s.broker != nil {
+			s.runner.Publisher = s.broker
+		}
+	}
+	return nil
 }
 
 // ensureChannels makes sure a queue receives every event channel of the workload.
@@ -167,23 +178,38 @@ func (s *session) ensureChannels(ctx context.Context) error {
 			return fmt.Errorf("event channel %s: %w", ch, err)
 		}
 		if created {
-			s.env.emit(s.trace, Event{Kind: "events.channel", Detail: "declared durable queue " + ch + " (no consumer had declared it)"})
+			s.env.emit(s.trace, Event{Kind: "events.channel", Detail: fmt.Sprintf("declared %s channel %s (no consumer had declared it)", s.broker.Engine(), ch)})
 		}
 	}
 	return nil
 }
 
-// mirrorFlag writes a flag to the lab cache (when there is one) next to the flags table, so
-// replicas reading flags from either source see the toggle (RL-FR-17).
+// mirrorFlag writes a flag next to the flags table to every cache channel whose contract declares
+// flags, under that contract's key convention, so replicas reading flags from either source see
+// the toggle (RL-FR-17). No key is assumed: without such a contract the cache is not used for
+// flags.
 func (s *session) mirrorFlag(ctx context.Context, name string, on bool) error {
+	keys := s.topo.flagKeys(name)
+	if len(keys) == 0 {
+		return nil
+	}
 	if s.cache == nil {
+		msg := "flags: cache contracts declare flag keys but the lab has no Redis-protocol or Memcached cache"
+		if !contains(s.trace.Unsupported, msg) {
+			s.trace.Unsupported = append(s.trace.Unsupported, msg)
+		}
 		return nil
 	}
 	v := "0"
 	if on {
 		v = "1"
 	}
-	return s.cache.Set(ctx, flagKey(name), v)
+	for _, k := range keys {
+		if err := s.cache.Set(ctx, k, v); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // settle waits for the window's event channels to drain and returns their depths for the oracle.
@@ -200,9 +226,14 @@ func (s *session) settle(ctx context.Context, step int, reqs []workload.Request)
 	if drained {
 		time.Sleep(settleGrace)
 	}
+	s.partitions = s.broker.Partitions()
 	parts := make([]string, 0, len(depths))
 	for _, ch := range chs {
-		parts = append(parts, fmt.Sprintf("%s=%d", ch, depths[ch]))
+		p := fmt.Sprintf("%s=%d", ch, depths[ch])
+		if pp, ok := s.partitions[ch]; ok && len(pp) > 0 {
+			p += fmt.Sprintf(" (partitions %v)", pp)
+		}
+		parts = append(parts, p)
 	}
 	detail := "channels drained: " + strings.Join(parts, ", ")
 	if !drained {
@@ -216,7 +247,7 @@ func (s *session) settle(ctx context.Context, step int, reqs []workload.Request)
 // never drains is an observed failure of the consumers under test.
 func (s *session) drain(ctx context.Context, step int, channel string) error {
 	if s.broker == nil {
-		s.trace.Unsupported = append(s.trace.Unsupported, fmt.Sprintf("step %d drain:%s: the lab has no RabbitMQ broker", step, channel))
+		s.trace.Unsupported = append(s.trace.Unsupported, fmt.Sprintf("step %d drain:%s: the lab has no RabbitMQ or Kafka broker", step, channel))
 		return nil
 	}
 	depths, drained := s.broker.WaitDrained(ctx, []string{channel}, drainTimeout)
@@ -237,15 +268,20 @@ func (s *session) drain(ctx context.Context, step int, channel string) error {
 // invalidation phase (RL-T-16).
 func (s *session) invalidate(ctx context.Context, step int, channel string) error {
 	if s.cache == nil {
-		s.trace.Unsupported = append(s.trace.Unsupported, fmt.Sprintf("step %d invalidate:%s: the lab has no Redis-protocol cache", step, channel))
+		s.trace.Unsupported = append(s.trace.Unsupported, fmt.Sprintf("step %d invalidate:%s: the lab has no Redis-protocol or Memcached cache", step, channel))
 		return nil
 	}
-	n, err := s.cache.Invalidate(ctx, channel)
+	pattern := s.topo.caches[channel].KeyPattern
+	n, err := s.cache.InvalidateMatching(ctx, lab.KeyMatches(channel, pattern))
 	if err != nil {
 		return fmt.Errorf("invalidate %s: %w", channel, err)
 	}
+	how := fmt.Sprintf("key %q and prefix %q", channel, channel+":")
+	if pattern != "" {
+		how = fmt.Sprintf("contract key pattern %q", pattern)
+	}
 	s.env.emit(s.trace, Event{Kind: "cache.invalidated", Step: step, Action: "invalidate:" + channel,
-		Detail: fmt.Sprintf("invalidation phase: %d keys of %s (key %q and prefix %q) deleted", n, channel, channel, channel+":")})
+		Detail: fmt.Sprintf("invalidation phase: %d keys of %s (%s) deleted", n, channel, how)})
 	return nil
 }
 

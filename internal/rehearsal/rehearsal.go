@@ -45,6 +45,8 @@ type Env struct {
 	DSN string
 	// Images maps release image names to immutable digest references (runner images, RL-FR-13).
 	Images map[string]string
+	// Corpora are the old-format event corpora named by approved contracts, by file (RL-FR-16).
+	Corpora map[string][]map[string]any
 }
 
 type Event struct {
@@ -146,10 +148,16 @@ type session struct {
 	flags   map[string]bool
 	// recoveryRound varies the seed of extended recovery windows (see Env.trial).
 	recoveryRound int
-	// broker and cache drive the lab's RabbitMQ broker and Redis cache (nil when absent).
-	broker *lab.Broker
-	cache  *lab.Cache
+	// broker and cache drive the lab's event broker (RabbitMQ or Kafka) and cache (Redis-protocol
+	// or Memcached); nil when absent.
+	broker lab.EventBroker
+	cache  lab.CacheEngine
 	events eventModel
+	// topo is the channel topology of the approved contracts; replayed are the corpus files already
+	// replayed; partitions are the per-partition depths of the last settle (RL-FR-16, RL-FR-17).
+	topo       channelTopology
+	replayed   map[string]bool
+	partitions map[string][]int
 	// produced are the event classes with an active producer in the previous window.
 	produced map[string]bool
 	// injected are the ids of the workload faults injected so far.
@@ -203,7 +211,10 @@ func (e *Env) open(ctx context.Context, labID string) (*session, error) {
 		return nil, err
 	}
 	s.l = l
-	s.connectChannels()
+	if err := s.connectChannels(); err != nil {
+		s.close(ctx)
+		return nil, err
+	}
 	e.emit(t, Event{Kind: "lab.up", Detail: fmt.Sprintf("%d infrastructure containers", len(l.Instances)), DurationMs: time.Since(start).Milliseconds()})
 	if s.db, err = s.connect(ctx); err != nil {
 		s.close(ctx)
@@ -236,6 +247,10 @@ func (e *Env) open(ctx context.Context, labID string) (*session, error) {
 			return nil, err
 		}
 	}
+	if err := s.seedCache(ctx); err != nil {
+		s.close(ctx)
+		return nil, err
+	}
 	for _, svc := range e.Inventory.Services {
 		for i := 0; i < max(svc.OldReplicas, 1); i++ {
 			if err := s.startReplica(ctx, svc.Name, "old"); err != nil {
@@ -250,6 +265,7 @@ func (e *Env) open(ctx context.Context, labID string) (*session, error) {
 	}
 	s.runner = workload.NewRunner(e.Workload, s.targets, s.ledger)
 	s.runner.GRPC = grpcCallers(e.Registry, e.Inventory)
+	s.runner.Codec = s.topo.codecs
 	if s.broker != nil {
 		s.runner.Publisher = s.broker
 	}
@@ -260,6 +276,9 @@ func (e *Env) open(ctx context.Context, labID string) (*session, error) {
 func (s *session) close(ctx context.Context) {
 	if s.db != nil {
 		s.db.Close()
+	}
+	if s.broker != nil {
+		s.broker.Close()
 	}
 	if s.l != nil {
 		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 90*time.Second)
@@ -582,6 +601,7 @@ func (s *session) windowWith(ctx context.Context, afterSteps, total int, recover
 	if len(pending) > 0 {
 		s.env.emit(s.trace, Event{Kind: "events.pending", Step: afterSteps, Detail: "pending old events of retired producers: " + strings.Join(pending, ", ")})
 	}
+	reqs = s.shapeWindow(afterSteps, phase, reqs, act)
 	outs := s.runner.RunHooked(ctx, reqs, len(reqs)/2, wi.hook())
 	if wi != nil {
 		wi.outs = outs
@@ -596,7 +616,7 @@ func (s *session) windowWith(ctx context.Context, afterSteps, total int, recover
 		}
 	}
 	cp := Checkpoint{AfterSteps: afterSteps, Phase: phase, Active: act, Ready: ready, Actions: len(outs)}
-	obs := oracle.Observations{Phase: phase, Step: afterSteps, Outcomes: outs, Ledger: s.ledger.Snapshot(), ReadyReplicas: ready, DB: s.db, ExcludedAcks: excluded, Pending: depths}
+	obs := oracle.Observations{Phase: phase, Step: afterSteps, Outcomes: outs, Ledger: s.ledger.Snapshot(), ReadyReplicas: ready, DB: s.db, ExcludedAcks: excluded, Pending: depths, Partitions: s.partitions}
 	for _, inv := range s.env.Invariants {
 		cp.Results = append(cp.Results, oracle.Evaluate(ctx, inv, obs))
 	}
@@ -684,6 +704,7 @@ func (e *Env) Run(ctx context.Context, actions []string, opt RunOptions) *Trace 
 	if s.trace.CompletedTo == len(actions) && s.trace.Failure == "" && s.trace.InfraError == "" {
 		// A declared fault this complete run never injected was not tested (RL-FR-19).
 		s.trace.Unsupported = append(s.trace.Unsupported, s.uninjectedFaults()...)
+		s.trace.Unsupported = append(s.trace.Unsupported, s.unreplayedCorpora()...)
 	}
 	return s.trace
 }
