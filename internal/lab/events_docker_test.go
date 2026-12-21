@@ -88,7 +88,7 @@ func TestDockerKafkaBrokerLag(t *testing.T) {
 		sum += p
 	}
 	if d["orders"] != 6 || len(parts) != 3 || sum != 6 {
-		t.Fatalf("depth %v partitions %v", d, parts)
+		t.Fatalf("depth %v partitions %v: %s", d, parts, k.DepthError())
 	}
 	cons, err := kgo.NewClient(kgo.SeedBrokers(k.addr), kgo.Dialer(pinnedDialer(k.addr)), kgo.ConsumerGroup("billing"), kgo.ConsumeTopics("orders"),
 		kgo.ConsumeResetOffset(kgo.NewOffset().AtStart()), kgo.DisableAutoCommit())

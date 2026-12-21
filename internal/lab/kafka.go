@@ -82,6 +82,9 @@ type Kafka struct {
 	// parts are the per-partition pending events of the last depth read.
 	parts   map[string][]int
 	ensured map[string]bool
+	// depthErr is why the last depth read failed; read replaces readDepths in tests.
+	depthErr error
+	read     func(ctx context.Context, channels []string) (map[string]int, map[string][]int, error)
 }
 
 // NewKafka returns the driver of the lab's Kafka broker, or nil when the lab has none.
@@ -192,26 +195,61 @@ func contentTypeOr(ct string) string {
 	return ct
 }
 
-// Depths returns each channel's exact pending events (see kafkaDepth); -1 when offsets could not
-// be read, never 0 (RL-FR-16).
+// depthRetry bounds how long a depth read retries transient broker errors (the group coordinator
+// is created lazily with the offsets topic and answers COORDINATOR_NOT_AVAILABLE for a moment).
+var depthRetry = 5 * time.Second
+
+// Depths returns each channel's exact pending events (see kafkaDepth). Errors are retried briefly;
+// a channel whose offsets still cannot be read is -1, never 0, and DepthError says why (RL-FR-16).
 func (k *Kafka) Depths(ctx context.Context, channels []string) map[string]int {
+	read := k.read
+	if read == nil {
+		read = k.readDepths
+	}
+	deadline := time.Now().Add(depthRetry)
+	for {
+		out, parts, err := read(ctx, channels)
+		k.mu.Lock()
+		k.parts, k.depthErr = parts, err
+		k.mu.Unlock()
+		if err == nil || time.Now().After(deadline) || ctx.Err() != nil {
+			return out
+		}
+		select {
+		case <-ctx.Done():
+			return out
+		case <-time.After(250 * time.Millisecond):
+		}
+	}
+}
+
+// DepthError is why the last depth read left channels unreadable ("" when it succeeded).
+func (k *Kafka) DepthError() string {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if k.depthErr == nil {
+		return ""
+	}
+	return k.depthErr.Error()
+}
+
+// readDepths reads offsets once. Every channel it could not read is -1 and the error names it.
+func (k *Kafka) readDepths(ctx context.Context, channels []string) (map[string]int, map[string][]int, error) {
 	out := map[string]int{}
 	parts := map[string][]int{}
 	for _, ch := range channels {
 		out[ch] = -1
 	}
 	if len(channels) == 0 {
-		return out
+		return out, parts, nil
 	}
 	ends, err := k.adm.ListEndOffsets(ctx, channels...)
 	if err != nil {
-		k.setParts(parts)
-		return out
+		return out, parts, fmt.Errorf("list end offsets: %w", err)
 	}
 	starts, err := k.adm.ListStartOffsets(ctx, channels...)
 	if err != nil {
-		k.setParts(parts)
-		return out
+		return out, parts, fmt.Errorf("list start offsets: %w", err)
 	}
 	groups := map[string]bool{}
 	for _, ch := range channels {
@@ -221,8 +259,7 @@ func (k *Kafka) Depths(ctx context.Context, channels []string) map[string]int {
 	}
 	listed, err := k.adm.ListGroups(ctx)
 	if err != nil {
-		k.setParts(parts)
-		return out
+		return out, parts, fmt.Errorf("list groups: %w", err)
 	}
 	for _, g := range listed.Groups() {
 		groups[g] = true
@@ -236,51 +273,70 @@ func (k *Kafka) Depths(ctx context.Context, channels []string) map[string]int {
 	if len(names) > 0 {
 		fetched = k.adm.FetchManyOffsets(ctx, names...)
 	}
+	var errs []error
 	for _, ch := range channels {
-		in := kafkaOffsets{End: map[int32]int64{}, Start: map[int32]int64{}, Committed: map[string]map[int32]int64{}, Declared: k.route(ch).Groups}
-		bad := false
-		for p, o := range ends[ch] {
-			if o.Err != nil {
-				bad = true
-			}
-			in.End[p] = o.Offset
-		}
-		for p, o := range starts[ch] {
-			if o.Err != nil {
-				bad = true
-			}
-			in.Start[p] = o.Offset
-		}
-		for _, g := range names {
-			r, ok := fetched[g]
-			if !ok {
-				continue
-			}
-			if r.Err != nil {
-				if slicesContains(in.Declared, g) {
-					bad = true
-				}
-				continue
-			}
-			for p, o := range r.Fetched[ch] {
-				if o.Err != nil {
-					bad = true
-					continue
-				}
-				if in.Committed[g] == nil {
-					in.Committed[g] = map[int32]int64{}
-				}
-				in.Committed[g][p] = o.At
-			}
-		}
-		if bad || len(in.End) == 0 {
+		in, err := topicOffsets(ch, ends, starts, fetched, k.route(ch).Groups)
+		if err != nil {
+			errs = append(errs, err)
 			continue
 		}
-		d, pp := kafkaDepth(in)
-		out[ch], parts[ch] = d, pp
+		out[ch], parts[ch] = kafkaDepth(in)
 	}
-	k.setParts(parts)
-	return out
+	return out, parts, errors.Join(errs...)
+}
+
+// topicOffsets gathers one topic's offsets. A missing topic, a partition error or an error
+// fetching a declared group's commits makes the topic unreadable; a declared group the broker does
+// not know has committed nothing; errors of groups that merely exist elsewhere are ignored.
+func topicOffsets(topic string, ends, starts kadm.ListedOffsets, fetched kadm.FetchOffsetsResponses, declared []string) (kafkaOffsets, error) {
+	in := kafkaOffsets{End: map[int32]int64{}, Start: map[int32]int64{}, Committed: map[string]map[int32]int64{}, Declared: declared}
+	if len(ends[topic]) == 0 {
+		return in, fmt.Errorf("topic %s: no end offsets", topic)
+	}
+	for p, o := range ends[topic] {
+		if o.Err != nil {
+			return in, fmt.Errorf("topic %s partition %d end offset: %w", topic, p, o.Err)
+		}
+		in.End[p] = o.Offset
+	}
+	for p := range in.End {
+		o, ok := starts[topic][p]
+		if !ok {
+			return in, fmt.Errorf("topic %s partition %d: no start offset", topic, p)
+		}
+		if o.Err != nil {
+			return in, fmt.Errorf("topic %s partition %d start offset: %w", topic, p, o.Err)
+		}
+		in.Start[p] = o.Offset
+	}
+	names := make([]string, 0, len(fetched))
+	for g := range fetched {
+		names = append(names, g)
+	}
+	sort.Strings(names)
+	for _, g := range names {
+		r := fetched[g]
+		mine := slicesContains(declared, g)
+		if r.Err != nil {
+			if mine && !errors.Is(r.Err, kerr.GroupIDNotFound) {
+				return in, fmt.Errorf("topic %s group %s offsets: %w", topic, g, r.Err)
+			}
+			continue
+		}
+		for p, o := range r.Fetched[topic] {
+			if o.Err != nil {
+				if mine {
+					return in, fmt.Errorf("topic %s group %s partition %d: %w", topic, g, p, o.Err)
+				}
+				continue
+			}
+			if in.Committed[g] == nil {
+				in.Committed[g] = map[int32]int64{}
+			}
+			in.Committed[g][p] = o.At
+		}
+	}
+	return in, nil
 }
 
 func (k *Kafka) setParts(p map[string][]int) {
