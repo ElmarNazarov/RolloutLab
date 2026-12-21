@@ -1,0 +1,22 @@
+RolloutBench OSS scenario: supabase-auth-identity-pk
+
+This directory contains material from Supabase Auth (formerly GoTrue)
+  https://github.com/supabase/auth
+  License: MIT (full text in _upstream/LICENSE)
+  Copyright (c) 2021-2025 Supabase
+  Old revision: 9b93ac1d988519354a59ecff573ba22718896971 (v2.115.1)
+  New revision: d8ec8015e50f6199786a9e5f05589888fa8862be (v2.116.0)
+
+Files copied unmodified (byte-identical, listed with SHA-256 in VENDORED):
+  _upstream/LICENSE, _upstream/old/..., _upstream/new/...
+
+Files derived from upstream (each names its upstream source in "-- rolloutlab-source:" lines;
+fetch.sh checks every statement against it) and distributed under the upstream license:
+  db/baseline.sql, migrations/*.sql except files ending in _down.sql
+Upstream SQL migrations are Go templates; the derived files render {{ index .Options "Namespace" }}
+as public, which is the only change.
+
+All other files (rolloutlab.yaml, release.yaml, app/*/main.go, contracts, invariants, workloads,
+policies, deploy, fixture profile, *_down.sql) are part of RolloutLab (Apache-2.0). The app/*/main.go
+files embed SQL statements copied from or derived from the upstream revision, as stated in their
+header comments; those statements remain under the upstream license.

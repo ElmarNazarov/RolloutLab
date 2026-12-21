@@ -1,0 +1,28 @@
+apiVersion: rolloutlab.io/v1
+kind: Project
+id: oss-supabase-auth-identity-pk
+description: "supabase auth v2.115.1 -> v2.116.0: identities.id renamed to provider_id and a new uuid primary key id added (PL/pgSQL DO blocks)."
+sources:
+  - {id: auth, kind: localDir, path: app}
+images:
+  # Harness images serving the upstream statements of each revision: benchmarks/oss/build-images.sh.
+  - {ref: api-old, image: "rolloutlab-oss/supabase-auth-identity-pk:old"}
+  - {ref: api-new, image: "rolloutlab-oss/supabase-auth-identity-pk:new"}
+  - {ref: postgres-17, image: "postgres:17.6-bookworm"}
+topology:
+  id: supabase-auth-001
+  compose: {old: deploy/compose.old.yaml, new: deploy/compose.new.yaml}
+  sourcePaths:
+    api: {old: app/old, new: app/new}
+database:
+  engine: postgres
+  version: "17"
+  baseline: db/baseline.sql
+  fixtureProfile: db/fixture-profile.yaml
+recipes:
+  - {id: auth-20231117164230, kind: sql, file: migrations/20231117164230_add_id_pkey_identities.sql, transactional: true}
+contracts: [contracts/*.yaml]
+workloads: [workloads/*.yaml]
+invariants: [invariants/*.yaml]
+policies: [policies/*.yaml]
+releases: [release.yaml]

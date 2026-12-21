@@ -3,3 +3,5 @@
 *.zip binary
 *.tar.gz binary
 *.ico binary
+# Upstream files of the RolloutBench OSS scenarios stay byte-identical (VENDORED digests).
+benchmarks/oss/*/_upstream/** -text

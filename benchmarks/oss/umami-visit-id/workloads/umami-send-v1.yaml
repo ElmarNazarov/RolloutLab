@@ -1,0 +1,38 @@
+apiVersion: rolloutlab.io/v1
+kind: Workload
+id: umami-send-v1
+seed: 10482
+actors:
+  - id: tracker
+    target: api
+    perVersion: true
+    actions:
+      - id: send-pageview
+        kind: http
+        method: POST
+        path: /events
+        weight: 3
+        body: {website_id: "$pick:3a6e4c34-9b1f-4b8e-a1c2-5d7f0e9b2a41|c0de1a2b-77f4-4c1e-9a3d-2b6f8e0d4c55", session_id: "$pick:6b1f0c9e-2d4a-4f7b-8e3c-1a5d9f2b7c60|8e2d4f6a-1c3b-4a5d-9e7f-0b2c4d6e8f71|1f3e5d7c-9b2a-4c6e-8d0f-3a5b7c9d1e82|a4c6e8f0-3b5d-4e7a-9c1b-6d8f0a2c4e93", url_path: "$pick:/|/pricing|/docs|/blog"}
+        expectStatus: [201]
+        ack: {idField: id, table: website_event, fields: [website_id, url_path]}
+      - id: read-event
+        kind: http
+        method: GET
+        path: /events/$ledger.id
+        weight: 2
+        expectStatus: [200]
+        compare: [website_id, url_path]
+      - id: reject-missing-website
+        kind: http
+        method: POST
+        path: /events
+        weight: 1
+        body: {website_id: "", session_id: "6b1f0c9e-2d4a-4f7b-8e3c-1a5d9f2b7c60", url_path: /}
+        expectStatus: [400]
+        intentionalReject: [400]
+schedule:
+  perStep: 12
+  warmup: 3
+  concurrency: 2
+  maxRps: 50
+  minActionsPerVersion: 3

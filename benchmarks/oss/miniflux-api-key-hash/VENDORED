@@ -1,0 +1,7 @@
+# Files copied byte for byte from upstream: <old|new revision> <upstream path> <path here> <sha256>.
+# Checked by fetch.sh against the pinned commits and by TestOSSVendoredDigests.
+new LICENSE _upstream/LICENSE 0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594
+old internal/storage/api_key.go _upstream/old/internal/storage/api_key.go 15ed6e9a13fca91e94482fcd8058d7b98495f6f10dbd8a6083b5d5d15eb7a0b8
+new internal/storage/api_key.go _upstream/new/internal/storage/api_key.go 95c8704d5ed2d9dd1cf4740162b46873cf91f12985e583e16a690c445bada535
+new internal/database/migrations.go _upstream/new/internal/database/migrations.go 9582421f55106dadbf41a2a3adca5afbe8bb55d853a1f69268788c86437dbfab
+new internal/cli/cli.go _upstream/new/internal/cli/cli.go 51ab1fa056603effe4916897602068babd6756f8c1e4f2a83ec81c86d2b22dde

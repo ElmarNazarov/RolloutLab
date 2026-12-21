@@ -1,0 +1,14 @@
+apiVersion: rolloutlab.io/v1
+kind: Contract
+id: api-keys-v1
+contractKind: api
+owner: team-oss
+version: "1"
+service: api
+serviceVersion: old
+api:
+  routes:
+    - {method: POST, path: /keys, requiredFields: [user_id, description], responseFields: [id, user_id, description, token], expectedRejections: [400]}
+    - {method: GET, path: "/keys/{id}", responseFields: [id, user_id, description, token], expectedRejections: [404]}
+    - {method: GET, path: "/users/{user_id}/keys", responseFields: [keys], expectedRejections: [404]}
+provenance: {kind: declared, reference: benchmarks/oss/miniflux-api-key-hash/app/old/main.go}

@@ -1,0 +1,31 @@
+apiVersion: rolloutlab.io/v1
+kind: Project
+id: oss-umami-visit-id
+description: "umami v2.10.2 -> v2.11.0: website_event.visit_id added, backfilled and set NOT NULL in one upstream migration (05_add_visit_id)."
+sources:
+  - {id: umami, kind: localDir, path: app}
+images:
+  # Harness images serving the upstream statements of each revision: benchmarks/oss/build-images.sh.
+  - {ref: api-old, image: "rolloutlab-oss/umami-visit-id:old"}
+  - {ref: api-new, image: "rolloutlab-oss/umami-visit-id:new"}
+  - {ref: postgres-17, image: "postgres:17.6-bookworm"}
+topology:
+  id: umami-001
+  compose: {old: deploy/compose.old.yaml, new: deploy/compose.new.yaml}
+  sourcePaths:
+    api: {old: app/old, new: app/new}
+database:
+  engine: postgres
+  version: "17"
+  baseline: db/baseline.sql
+  fixtureProfile: db/fixture-profile.yaml
+recipes:
+  # The upstream migration split at its statement boundaries (statements copied verbatim).
+  - {id: umami-05a, kind: sql, file: migrations/05a_add_visit_id.sql, transactional: true}
+  - {id: umami-05b, kind: sql, file: migrations/05b_backfill_visit_id.sql, transactional: true}
+  - {id: umami-05c, kind: sql, file: migrations/05c_visit_id_not_null.sql, transactional: true, reversible: migrations/05c_visit_id_not_null_down.sql}
+contracts: [contracts/*.yaml]
+workloads: [workloads/*.yaml]
+invariants: [invariants/*.yaml]
+policies: [policies/*.yaml]
+releases: [release.yaml]

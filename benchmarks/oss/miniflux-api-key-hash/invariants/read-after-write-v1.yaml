@@ -1,0 +1,9 @@
+apiVersion: rolloutlab.io/v1
+kind: Invariant
+id: read-after-write-v1
+version: 1
+domain: data
+source: {kind: declared, reference: benchmarks/oss/miniflux-api-key-hash}
+observation: httpOutcome
+expect:
+  readAfterWrite: {fields: [user_id, description]}

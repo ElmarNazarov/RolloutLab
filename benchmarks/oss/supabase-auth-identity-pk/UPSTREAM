@@ -1,0 +1,7 @@
+# Pinned upstream of this scenario (read by ../fetch.sh; plain key=value, never executed).
+repo=https://github.com/supabase/auth
+license=MIT
+old_commit=9b93ac1d988519354a59ecff573ba22718896971
+old_ref=v2.115.1
+new_commit=d8ec8015e50f6199786a9e5f05589888fa8862be
+new_ref=v2.116.0
