@@ -6,17 +6,21 @@ package workload
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/url"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+
+	"google.golang.org/protobuf/encoding/protowire"
 
 	"github.com/rolloutlab/rolloutlab/internal/domain"
 	"github.com/rolloutlab/rolloutlab/internal/releases"
@@ -59,6 +63,10 @@ type Request struct {
 	// contracts allow duplicates); Pending marks an event of a class whose producers are all retired.
 	Duplicate bool `json:"duplicate,omitempty"`
 	Pending   bool `json:"pending,omitempty"`
+	// RPC and Caller describe a unary gRPC call (RL-FR-15): the method and the contract version
+	// ("old" or "new") the simulated caller encodes and decodes with.
+	RPC    string `json:"rpc,omitempty"`
+	Caller string `json:"caller,omitempty"`
 	// SkipReason explains a request planned but not executed (Kind "skip").
 	SkipReason string `json:"skipReason,omitempty"`
 	decl       *releases.WorkloadAction
@@ -92,6 +100,8 @@ type Outcome struct {
 	AckStep int `json:"ackStep,omitempty"`
 	// Done is when the request completed (orders outcomes around a mid-window fault, RL-FR-19).
 	Done time.Time `json:"-"`
+	// GRPCCode is the gRPC status code of a grpc action that reached a replica.
+	GRPCCode *int `json:"grpcCode,omitempty"`
 }
 
 // Ack is an acknowledged write.
@@ -236,8 +246,24 @@ func labAddr(target string) string {
 // addresses in hosts: any other address, including one reached through URL userinfo in a workload
 // path, is refused before a connection is made. A nil hosts allows nothing.
 func NewLabClient(timeout time.Duration, hosts *LabHosts) *http.Client {
+	return &http.Client{Timeout: timeout, Transport: labTransport(timeout, hosts),
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+}
+
+// NewLabGRPCClient is NewLabClient for unary gRPC calls: HTTP/2 without TLS (h2c) only, with the
+// same lab-only dialing, no proxy and no redirects (RL-FR-15, SD-05).
+func NewLabGRPCClient(timeout time.Duration, hosts *LabHosts) *http.Client {
+	tr := labTransport(timeout, hosts)
+	p := new(http.Protocols)
+	p.SetUnencryptedHTTP2(true)
+	tr.Protocols = p
+	return &http.Client{Timeout: timeout, Transport: tr,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+}
+
+func labTransport(timeout time.Duration, hosts *LabHosts) *http.Transport {
 	d := &net.Dialer{Timeout: timeout, KeepAlive: 30 * time.Second}
-	tr := &http.Transport{
+	return &http.Transport{
 		Proxy: nil,
 		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
 			if !hosts.allowed(addr) {
@@ -251,8 +277,6 @@ func NewLabClient(timeout time.Duration, hosts *LabHosts) *http.Client {
 		TLSHandshakeTimeout:   timeout,
 		ExpectContinueTimeout: time.Second,
 	}
-	return &http.Client{Timeout: timeout, Transport: tr,
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 }
 
 // rng: splitmix64 seeded from (seed, parts).
@@ -345,6 +369,12 @@ func Plan(w *releases.Workload, seed int64, step int, phase string, versions map
 				}
 				req := Request{Seq: seq, Step: step, Phase: phase, Actor: actor.ID, Action: act.ID, Kind: act.Kind,
 					Version: ver, Method: act.Method, decl: act, targetSvc: actor.Target}
+				if act.Kind == "grpc" {
+					req.RPC, req.Caller = act.RPC, act.Caller
+					if req.Caller == "" {
+						req.Caller = "old"
+					}
+				}
 				seq++
 				ok := true
 				path := act.Path
@@ -376,9 +406,14 @@ func Plan(w *releases.Workload, seed int64, step int, phase string, versions map
 					}
 					sort.Strings(keys)
 					for _, k := range keys {
-						v, _, good := generate(fields[k], r, ledger)
+						v, ref, good := generate(fields[k], r, ledger)
 						if !good {
 							ok = false
+						}
+						if ref != "" && act.Kind == "grpc" && req.LedgerRef == "" {
+							// A gRPC call has no path: an acknowledged id it reads comes from the
+							// body, so the read is compared against that ledger entry (RL-FR-15).
+							req.LedgerRef = ref
 						}
 						req.Body[k] = v
 					}
@@ -403,9 +438,20 @@ type Runner struct {
 	// Publisher delivers publish actions to the lab broker; nil means the lab has no broker and
 	// publish actions are UNSUPPORTED outcomes (RL-FR-16).
 	Publisher Publisher
-	hosts     *LabHosts
-	mu        sync.Mutex
-	rr        map[string]int
+	// GRPC returns the codec for a target service's gRPC contracts; nil (or a nil codec) means the
+	// release has no old and new grpc contract for it and grpc actions are UNSUPPORTED (RL-FR-15).
+	GRPC       func(service string) GRPCCodec
+	GRPCClient *http.Client
+	hosts      *LabHosts
+	mu         sync.Mutex
+	rr         map[string]int
+}
+
+// GRPCCodec encodes requests and decodes responses of unary RPCs with the contract a caller is
+// built against ("old" or "new").
+type GRPCCodec interface {
+	EncodeRequest(caller, rpc string, body map[string]any) ([]byte, error)
+	DecodeResponse(caller, rpc string, msg []byte) (map[string]any, error)
 }
 
 // Event is one message a publish action delivers to a lab channel.
@@ -427,8 +473,8 @@ func NewRunner(w *releases.Workload, targets func(service, version string) []Tar
 		c = 1
 	}
 	hosts := &LabHosts{}
-	return &Runner{Client: NewLabClient(10*time.Second, hosts), Concurrency: min(c, 32), MaxRPS: w.Schedule.MaxRPS,
-		Targets: targets, Ledger: ledger, hosts: hosts, rr: map[string]int{}}
+	return &Runner{Client: NewLabClient(10*time.Second, hosts), GRPCClient: NewLabGRPCClient(10*time.Second, hosts),
+		Concurrency: min(c, 32), MaxRPS: w.Schedule.MaxRPS, Targets: targets, Ledger: ledger, hosts: hosts, rr: map[string]int{}}
 }
 
 func (r *Runner) pickTarget(svc, ver string) (Target, bool) {
@@ -524,6 +570,8 @@ func (r *Runner) one(ctx context.Context, q Request) Outcome {
 		return o
 	case "publish":
 		return r.publish(ctx, q)
+	case "grpc":
+		return r.grpc(ctx, q)
 	case "http":
 	default:
 		o.Class, o.Detail = Unsupported, "action kind "+q.Kind+" is not executed by the HTTP runner"
@@ -580,6 +628,14 @@ func (r *Runner) one(ctx context.Context, q Request) Outcome {
 	default:
 		o.Class, o.Detail = Unexpected, fmt.Sprintf("status %d not in %v", o.Status, d.ExpectStatus)
 	}
+	r.settle(&o, q, doc, t.Version)
+	return o
+}
+
+// settle records an acknowledged write and compares a read against the ledger (shared by http and
+// grpc actions).
+func (r *Runner) settle(o *Outcome, q Request, doc map[string]any, version string) {
+	d := q.decl
 	if o.Class == OK && d.Ack != nil {
 		if id, ok := doc[d.Ack.IDField]; ok {
 			o.AckID = fmt.Sprint(id)
@@ -587,7 +643,7 @@ func (r *Runner) one(ctx context.Context, q Request) Outcome {
 			for _, f := range d.Ack.Fields {
 				fields[f] = q.Body[f]
 			}
-			r.Ledger.Add(Ack{ID: o.AckID, Table: d.Ack.Table, Key: d.Ack.IDField, Fields: fields, Version: t.Version,
+			r.Ledger.Add(Ack{ID: o.AckID, Table: d.Ack.Table, Key: d.Ack.IDField, Fields: fields, Version: version,
 				Step: q.Step, Phase: q.Phase, Action: q.Action, Seq: q.Seq, At: domain.Now()})
 		}
 	}
@@ -608,7 +664,209 @@ func (r *Runner) one(ctx context.Context, q Request) Outcome {
 			}
 		}
 	}
+}
+
+var rpcRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_.]{0,200}/[A-Za-z_][A-Za-z0-9_]{0,100}$`)
+
+// grpcCodes names the gRPC status codes.
+var grpcCodes = []string{"OK", "CANCELLED", "UNKNOWN", "INVALID_ARGUMENT", "DEADLINE_EXCEEDED", "NOT_FOUND",
+	"ALREADY_EXISTS", "PERMISSION_DENIED", "RESOURCE_EXHAUSTED", "FAILED_PRECONDITION", "ABORTED", "OUT_OF_RANGE",
+	"UNIMPLEMENTED", "INTERNAL", "UNAVAILABLE", "DATA_LOSS", "UNAUTHENTICATED"}
+
+func grpcCodeName(c int) string {
+	if c >= 0 && c < len(grpcCodes) {
+		return grpcCodes[c]
+	}
+	return "CODE_" + strconv.Itoa(c)
+}
+
+// maxGRPCMessage bounds a response message read from a lab replica.
+const maxGRPCMessage = 4 << 20
+
+// grpc performs a unary gRPC call against a version-directed replica (RL-FR-15): the request is
+// encoded and the response decoded with the contract the simulated caller is built against, so an
+// old caller talking to a new replica sees exactly what a deployed old client would. Status codes
+// are classified: expected codes are OK, declared intentional codes are intentional rejections,
+// UNKNOWN/DEADLINE_EXCEEDED/INTERNAL/UNAVAILABLE/DATA_LOSS are server errors, NOT_FOUND for an
+// acknowledged id is a lost ack, anything else (UNIMPLEMENTED included) is unexpected, and a
+// response the caller's contract cannot decode is a read mismatch.
+func (r *Runner) grpc(ctx context.Context, q Request) Outcome {
+	o := Outcome{Request: q}
+	var codec GRPCCodec
+	if r.GRPC != nil {
+		codec = r.GRPC(q.targetSvc)
+	}
+	if codec == nil {
+		o.Class, o.Detail = Unsupported, "grpc action: the release has no old and new grpc contract for "+q.targetSvc
+		return o
+	}
+	if !rpcRe.MatchString(q.RPC) {
+		o.Class, o.Detail = Unsupported, fmt.Sprintf("rpc %q is not <package.Service>/<Method>", q.RPC)
+		return o
+	}
+	msg, err := codec.EncodeRequest(q.Caller, q.RPC, q.Body)
+	if err != nil {
+		o.Class, o.Detail = Unsupported, "request not encodable with the "+q.Caller+" contract: "+err.Error()
+		return o
+	}
+	t, ok := r.pickTarget(q.targetSvc, q.Version)
+	if !ok {
+		o.Class, o.Detail = Transport, "no ready replica for "+q.targetSvc+"@"+q.Version
+		return o
+	}
+	o.Replica, o.Served = t.Replica, t.Version
+	frame := make([]byte, 5+len(msg))
+	binary.BigEndian.PutUint32(frame[1:5], uint32(len(msg)))
+	copy(frame[5:], msg)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, t.BaseURL+"/"+q.RPC, bytes.NewReader(frame))
+	if err != nil {
+		o.Class, o.Detail = Transport, err.Error()
+		return o
+	}
+	req.Header.Set("Content-Type", "application/grpc")
+	req.Header.Set("TE", "trailers")
+	client := r.GRPCClient
+	if client == nil {
+		client = NewLabGRPCClient(10*time.Second, r.hosts)
+	}
+	start := time.Now()
+	resp, err := client.Do(req)
+	if err != nil {
+		o.LatencyMs = time.Since(start).Milliseconds()
+		o.Class, o.Detail = Transport, err.Error()
+		return o
+	}
+	defer resp.Body.Close()
+	data, rerr := io.ReadAll(io.LimitReader(resp.Body, maxGRPCMessage+6))
+	o.LatencyMs = time.Since(start).Milliseconds()
+	o.Status = resp.StatusCode
+	if resp.StatusCode != http.StatusOK {
+		o.Class, o.Detail = Unexpected, fmt.Sprintf("HTTP status %d: not a gRPC response", resp.StatusCode)
+		return o
+	}
+	if rerr != nil {
+		o.Class, o.Detail = Transport, rerr.Error()
+		return o
+	}
+	st := resp.Trailer.Get("Grpc-Status")
+	gm := resp.Trailer.Get("Grpc-Message")
+	if st == "" { // trailers-only response
+		st, gm = resp.Header.Get("Grpc-Status"), resp.Header.Get("Grpc-Message")
+	}
+	code, err := strconv.Atoi(st)
+	if err != nil || code < 0 {
+		o.Class, o.Detail = Transport, "response without a valid grpc-status"
+		return o
+	}
+	o.GRPCCode = &code
+	if m, err := url.PathUnescape(gm); err == nil {
+		gm = m
+	}
+	d := q.decl
+	expect := d.ExpectCodes
+	if len(expect) == 0 {
+		expect = []int{0}
+	}
+	switch {
+	case contains(expect, code):
+		o.Class = OK
+	case contains(d.IntentionalCodes, code):
+		o.Class = Intentional
+	case code == 5 && q.LedgerRef != "":
+		o.Class, o.Detail = LostAck, "acknowledged id "+q.LedgerRef+" not found"
+	case code == 2 || code == 4 || code == 13 || code == 14 || code == 15:
+		o.Class, o.Detail = ServerError, truncate(grpcCodeName(code)+": "+gm, 300)
+	default:
+		o.Class, o.Detail = Unexpected, truncate(fmt.Sprintf("grpc status %s not in %v: %s", grpcCodeName(code), expect, gm), 300)
+	}
+	var doc map[string]any
+	if o.Class == OK && code == 0 {
+		payload, perr := grpcPayload(data)
+		if perr == nil {
+			doc, perr = codec.DecodeResponse(q.Caller, q.RPC, payload)
+		}
+		if perr != nil {
+			o.Class, o.Detail = Mismatch, truncate("response not decodable with the "+q.Caller+" contract: "+perr.Error(), 300)
+			return o
+		}
+	}
+	r.settle(&o, q, doc, t.Version)
 	return o
+}
+
+// GRPCHealthCheck asks a lab replica's grpc.health.v1 service for the overall status ("" service)
+// and returns nil only for SERVING (RL-FR-15, RL-FR-11). baseURL is http://host:port.
+func GRPCHealthCheck(ctx context.Context, client *http.Client, baseURL string) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+"/grpc.health.v1.Health/Check", bytes.NewReader([]byte{0, 0, 0, 0, 0}))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/grpc")
+	req.Header.Set("TE", "trailers")
+	resp, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 1<<10))
+	if err != nil {
+		return err
+	}
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("health check: HTTP status %d", resp.StatusCode)
+	}
+	st := resp.Trailer.Get("Grpc-Status")
+	if st == "" {
+		st = resp.Header.Get("Grpc-Status")
+	}
+	if st != "0" {
+		return fmt.Errorf("health check: grpc status %q", st)
+	}
+	msg, err := grpcPayload(data)
+	if err != nil {
+		return fmt.Errorf("health check: %v", err)
+	}
+	// HealthCheckResponse{status = 1 (SERVING)}: field 1, varint.
+	var status uint64
+	for len(msg) > 0 {
+		num, typ, n := protowire.ConsumeTag(msg)
+		if n < 0 {
+			return fmt.Errorf("health check: malformed response")
+		}
+		msg = msg[n:]
+		if num == 1 && typ == protowire.VarintType {
+			v, m := protowire.ConsumeVarint(msg)
+			if m < 0 {
+				return fmt.Errorf("health check: malformed response")
+			}
+			status, msg = v, msg[m:]
+			continue
+		}
+		m := protowire.ConsumeFieldValue(num, typ, msg)
+		if m < 0 {
+			return fmt.Errorf("health check: malformed response")
+		}
+		msg = msg[m:]
+	}
+	if status != 1 {
+		return fmt.Errorf("health check: status %d, not SERVING", status)
+	}
+	return nil
+}
+
+// grpcPayload extracts the single uncompressed message of a unary response body.
+func grpcPayload(b []byte) ([]byte, error) {
+	if len(b) < 5 {
+		return nil, fmt.Errorf("response has no message")
+	}
+	if b[0] != 0 {
+		return nil, fmt.Errorf("compressed response messages are not supported")
+	}
+	n := binary.BigEndian.Uint32(b[1:5])
+	if n > maxGRPCMessage || int(n) != len(b)-5 {
+		return nil, fmt.Errorf("response is not exactly one message of %d bytes", n)
+	}
+	return b[5:], nil
 }
 
 // publish delivers an event (twice for a duplicate delivery). A routed event is acknowledged: with an

@@ -313,7 +313,7 @@ func Build(labID, project string, inv *inventory.Inventory, images map[string]st
 				notes = append(notes, fmt.Sprintf("%s@%s: env %s dropped (external endpoint or credential)", s.Name, FixedVersion, k))
 			}
 			m.Containers = append(m.Containers, ContainerDecl{Name: s.Name, Image: img, Role: s.Role, Service: s.Name, Version: FixedVersion,
-				Env: env, Port: s.Port, Health: s.Health, MemoryMB: 512, CPUs: 1, Tmpfs: scratch(s.Writable)})
+				Env: env, Port: s.Port, Health: s.Health, Protocol: s.Protocol, MemoryMB: 512, CPUs: 1, Tmpfs: scratch(s.Writable)})
 			continue
 		default:
 			notes = append(notes, fmt.Sprintf(UnknownNotePrefix+"out-of-scope %s %s is not modeled in the lab (role %q not supported)", kindOf(s.Role), s.Name, s.Role))
@@ -382,7 +382,7 @@ func Build(labID, project string, inv *inventory.Inventory, images map[string]st
 			}
 			m.Containers = append(m.Containers, ContainerDecl{
 				Name: s.Name + "-" + side.label, Image: img, Role: role, Service: s.Name, Version: side.label,
-				Env: env, Port: s.Port, Health: s.Health, MemoryMB: 512, CPUs: 1, Tmpfs: scratch(s.Writable),
+				Env: env, Port: s.Port, Health: s.Health, Protocol: s.Protocol, MemoryMB: 512, CPUs: 1, Tmpfs: scratch(s.Writable),
 			})
 		}
 	}

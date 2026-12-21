@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/rolloutlab/rolloutlab/internal/domain"
+	"github.com/rolloutlab/rolloutlab/internal/grpcwire"
 	"github.com/rolloutlab/rolloutlab/internal/inventory"
 	"github.com/rolloutlab/rolloutlab/internal/policy"
 	"github.com/rolloutlab/rolloutlab/internal/releases"
@@ -232,6 +233,7 @@ func Build(spec releases.ReleaseSpec, inv *inventory.Inventory, budget policy.Bu
 	}
 	ir.Model.InitialFeatures = nz(inv.InitialSchema)
 	var gaps []ModelGap
+	gaps = append(gaps, modelRPC(ir, inv.RPC)...)
 	modeled := map[string]Service{}
 	for _, s := range ir.Model.Services {
 		modeled[s.Name] = s
@@ -284,6 +286,72 @@ func Build(spec releases.ReleaseSpec, inv *inventory.Inventory, budget policy.Bu
 		return nil, gaps, domain.E(domain.CodeInvalidInput, "no in-scope services could be modeled")
 	}
 	return ir, gaps, nil
+}
+
+// modelRPC maps approved gRPC wire compatibility into the model (RL-FR-15, RL-FR-07).
+//   - breaking: the service gets a queue-kind channel grpc.<service> on which each version writes
+//     its own wire class (grpc.<service>.old|new: traffic shaped by that contract version) and reads
+//     only that class. Old-shaped traffic is present from the initial state and no version can drain
+//     it for the new one, so every state running the new version violates channel compatibility and
+//     the planner reports that no plan keeps old callers working;
+//   - lossy: the new version is an UNKNOWN fact (never a pass) until the finding is reviewed;
+//   - mixed-window and compatible: nothing is added. Mixed-window findings (additions new callers
+//     must not use before every replica is new) stay in the inventory changes and are exercised by
+//     the lab workload (caller: new); callers outside the release are not modelled.
+//
+// Unapproved contracts and services that cannot be modelled are coverage gaps, never silent.
+func modelRPC(ir *IR, rpcs []inventory.RPCCompat) []ModelGap {
+	var gaps []ModelGap
+	for _, rc := range rpcs {
+		subj := "grpc:" + rc.Service
+		idx := -1
+		for i, s := range ir.Model.Services {
+			if s.Name == rc.Service {
+				idx = i
+			}
+		}
+		ch := "grpc." + rc.Service
+		switch {
+		case idx < 0:
+			gaps = append(gaps, ModelGap{Subject: subj, Reason: "service is not modelled: gRPC wire compatibility (" + string(rc.Verdict) + ") is not checked"})
+			continue
+		case !rc.Approved:
+			if rc.Verdict != grpcwire.Compatible {
+				gaps = append(gaps, ModelGap{Subject: subj, Reason: "gRPC contracts " + rc.OldContract + " and " + rc.NewContract + " are not approved: " + string(rc.Verdict) + " wire findings are not modelled"})
+			}
+			continue
+		case ir.Model.Services[idx].NewVersion == OldLabel:
+			if rc.Verdict != grpcwire.Compatible {
+				gaps = append(gaps, ModelGap{Subject: subj, Reason: "the gRPC contract changes (" + string(rc.Verdict) + ") but the image does not: contract and binary disagree"})
+			}
+			continue
+		case len(ch)+4 > 128:
+			gaps = append(gaps, ModelGap{Subject: subj, Reason: "service name too long for a model channel: gRPC wire compatibility is not modelled"})
+			continue
+		}
+		switch rc.Verdict {
+		case grpcwire.Breaking:
+			ir.Model.Channels = append(ir.Model.Channels, Channel{Name: ch, Kind: "queue", Initial: []string{ch + ".old"}})
+			svc := &ir.Model.Services[idx]
+			for _, side := range [][2]string{{OldLabel, rc.OldContract}, {NewLabel, rc.NewContract}} {
+				vs := svc.Versions[side[0]]
+				vs.Writes[ch] = ch + "." + side[0]
+				vs.Reads[ch] = []string{ch + "." + side[0]}
+				vs.Provenance = append(vs.Provenance, Provenance{Kind: "declared", Reference: "contract:" + side[1]})
+				svc.Versions[side[0]] = vs
+			}
+		case grpcwire.Lossy:
+			var lossy []string
+			for _, f := range rc.Findings {
+				if f.Severity == grpcwire.Lossy && len(lossy) < 3 {
+					lossy = append(lossy, f.Rule+" "+f.Subject)
+				}
+			}
+			ir.Model.Unknowns = append(ir.Model.Unknowns, Unknown{Subject: "service:" + rc.Service + "@" + NewLabel,
+				Reason: "gRPC wire change may lose or reinterpret data and needs review: " + strings.Join(lossy, "; ")})
+		}
+	}
+	return gaps
 }
 
 // irreversible decides whether a migration is an irreversible barrier (RL-FR-07, RL-FR-26):

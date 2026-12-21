@@ -24,6 +24,7 @@ reports unsupported inputs as `UNSUPPORTED` rather than guessing.
 | MySQL 8.4.6 (`mysql:8.4.6`) | implemented: hardened lab database, migrations and fixtures through the client, SELECT-only oracle account, acked-write checks, flags, `mysqldump` snapshots and restores; backfill recipes `UNSUPPORTED`; Docker lab test `TestDockerMySQLLab` passed |
 | Other database versions | PostgreSQL other than 16/17, MySQL other than 8 and untagged images run, but are reported as an `UNKNOWN` lab note (no `TESTED_PASS`); MariaDB and other engines are `UNSUPPORTED` |
 | HTTP services (JSON) | tested: version-directed workload, error classes, p95 latency |
+| gRPC contracts (`proto`, `protoset`) | built-in import and wire-compatibility rules (breaking, lossy, mixed-window, compatible); breaking/lossy verdicts enter the model; unary workload calls over h2c; gRPC-only services are ready via grpc.health.v1 (`rolloutlab.io/protocol: grpc`); tested in the lab with the example grpc-go service (old/new callers against old/new replicas: read mismatches on renumbered fields, UNIMPLEMENTED for added RPCs, compatible change clean); streaming RPCs are classified, not exercised |
 | Compose topology files (subset: image, environment, healthcheck, depends_on, deploy.replicas) | tested; hostile fields rejected |
 | Kubernetes Deployments (strategy, replicas) | inventory only |
 | Lab runtime profiles | `compose-pg`, `compose-pg-rabbitmq` and `compose-mysql` run full campaigns (a topology database of another engine than the profile names is an `UNKNOWN` lab note); any other runtime is `UNSUPPORTED` (`capabilities` lists the engine's runtimes) |
@@ -83,4 +84,4 @@ Migration runners (`alembic`, `flyway`) run one container per step: the recipe's
 ## Key libraries
 
 chi v5.5.0, pgx v5.13.0, goose v3.30.2, jsonschema v6.0.3, cobra v1.10.2, go-oidc v3.22.0,
-MCP Go SDK v1.9.1, petgraph 0.8, serde 1, Next.js 15.5.4, React 19.1.1, TypeScript 5.9.3, pydantic 2.
+MCP Go SDK v1.9.1, protocompile v0.14.1, protobuf-go v1.36.12, petgraph 0.8, serde 1, Next.js 15.5.4, React 19.1.1, TypeScript 5.9.3, pydantic 2.
