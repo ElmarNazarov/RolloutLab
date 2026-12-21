@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/rolloutlab/rolloutlab/internal/domain"
+	"github.com/rolloutlab/rolloutlab/internal/grpcwire"
 	"github.com/rolloutlab/rolloutlab/internal/releases"
 )
 
@@ -50,6 +51,17 @@ type Change struct {
 type Unknown struct {
 	Subject string `json:"subject"`
 	Reason  string `json:"reason"`
+}
+
+// RPCCompat is the wire compatibility of one service's old and new gRPC contracts (RL-FR-15). The
+// IR compiler models it only when both contracts are approved (RL-FR-05).
+type RPCCompat struct {
+	Service     string             `json:"service"`
+	OldContract string             `json:"oldContract"`
+	NewContract string             `json:"newContract"`
+	Approved    bool               `json:"approved"`
+	Verdict     grpcwire.Severity  `json:"verdict"`
+	Findings    []grpcwire.Finding `json:"findings"`
 }
 
 type ChannelUse struct {
@@ -105,6 +117,7 @@ type Inventory struct {
 	Usage          []VersionUsage    `json:"usage"`
 	InitialSchema  []string          `json:"initialSchema"`
 	Channels       []ChannelUse      `json:"channels"`
+	RPC            []RPCCompat       `json:"rpc,omitempty"`
 }
 
 // Options control which contracts count as approved (only approved contracts affect verdicts).
@@ -631,6 +644,7 @@ func diffContracts(reg *releases.Registry, spec releases.ReleaseSpec, inv *Inven
 			inv.Changes = append(inv.Changes, Change{"api", svc.Name, "route removed " + k, src})
 		}
 	}
+	diffGRPC(reg, spec, inv, opt)
 	for _, u := range inv.Usage {
 		for _, c := range u.Channels {
 			if c.Writes != "" {
@@ -647,6 +661,43 @@ func diffContracts(reg *releases.Registry, spec releases.ReleaseSpec, inv *Inven
 		return a.Class+a.Subject+a.Detail < b.Class+b.Subject+b.Detail
 	})
 	_ = opt
+}
+
+// diffGRPC classifies the wire differences between each service's old and new gRPC contracts
+// (RL-FR-15, RL-FR-04) like API route differences: every finding is an api change with the contract
+// as source; one side without a contract is UNKNOWN.
+func diffGRPC(reg *releases.Registry, spec releases.ReleaseSpec, inv *Inventory, opt Options) {
+	for _, svc := range inv.Services {
+		var oldID, newID string
+		for _, id := range spec.Contracts {
+			c, ok := reg.Contracts[id]
+			if !ok || c.Service != svc.Name || c.ContractKind != "grpc" || c.GRPC == nil {
+				continue
+			}
+			if versionMatches(c.ServiceVersion, "old", svc) {
+				oldID = id
+			} else if versionMatches(c.ServiceVersion, "new", svc) {
+				newID = id
+			}
+		}
+		if oldID == "" && newID == "" {
+			continue
+		}
+		if oldID == "" || newID == "" {
+			inv.Unknowns = append(inv.Unknowns, Unknown{"grpc:" + svc.Name, "old and new gRPC contracts are required to classify gRPC changes"})
+			continue
+		}
+		fs := grpcwire.Diff(reg.Contracts[oldID].GRPC, reg.Contracts[newID].GRPC)
+		if fs == nil {
+			fs = []grpcwire.Finding{}
+		}
+		src := "contract:" + newID
+		for _, f := range fs {
+			inv.Changes = append(inv.Changes, Change{"api", svc.Name, fmt.Sprintf("grpc %s %s %s: %s", f.Severity, f.Rule, f.Subject, f.Detail), src})
+		}
+		inv.RPC = append(inv.RPC, RPCCompat{Service: svc.Name, OldContract: oldID, NewContract: newID,
+			Approved: opt.ApprovedContracts[oldID] && opt.ApprovedContracts[newID], Verdict: grpcwire.Worst(fs), Findings: fs})
+	}
 }
 
 // unionPaths merges the writable paths both revisions declare, sorted, capped like one revision.
