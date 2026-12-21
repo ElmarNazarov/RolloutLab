@@ -2,6 +2,7 @@ package fixtures
 
 import (
 	"os"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -17,6 +18,37 @@ func profile(t *testing.T) *Profile {
 		t.Fatal(err)
 	}
 	return p
+}
+
+// RL-FR-06: a uuid column (UUID primary keys of real projects) gets deterministic, well-formed,
+// distinct version-4 UUIDs: same profile and seed give the same values, another seed others.
+func TestUUIDColumn(t *testing.T) {
+	p, err := Parse([]byte(`{"apiVersion": "rolloutlab.io/v1", "kind": "FixtureProfile", "id": "uuids",
+		"tables": [{"name": "events", "rows": 300, "columns": {"event_id": {"gen": "uuid"}}}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := Generate(p, 7, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := Generate(p, 7, 0)
+	c, _ := Generate(p, 8, 0)
+	if a.SQL != b.SQL || a.SQL == c.SQL {
+		t.Fatal("uuid values not deterministic per seed")
+	}
+	re := regexp.MustCompile(`'([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})'`)
+	m := re.FindAllStringSubmatch(a.SQL, -1)
+	if len(m) != 300 {
+		t.Fatalf("well-formed v4 uuids: %d of 300\n%.300s", len(m), a.SQL)
+	}
+	seen := map[string]bool{}
+	for _, x := range m {
+		if seen[x[1]] {
+			t.Fatalf("duplicate uuid %s", x[1])
+		}
+		seen[x[1]] = true
+	}
 }
 
 // RL-FR-06: identical profile + seed => identical fixture; edge classes are reported.

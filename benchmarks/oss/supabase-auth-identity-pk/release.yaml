@@ -1,0 +1,21 @@
+apiVersion: rolloutlab.io/v1
+kind: ReleaseSpec
+project: oss-supabase-auth-identity-pk
+old: {commit: "9b93ac1d988519354a59ecff573ba22718896971", imageDigestRef: api-old}
+new: {commit: "d8ec8015e50f6199786a9e5f05589888fa8862be", imageDigestRef: api-new}
+topologyRef: supabase-auth-001
+runtime: compose-pg
+services: [api]
+migrations:
+  - {id: identities_provider_id, phase: contract, approvedRecipeRef: auth-20231117164230}
+contracts: [identities-api-v1, identities-api-v2]
+workloadRef: auth-identities-v1
+invariants: [no-server-errors-v1, read-after-write-v1]
+policyRef: test-only-v1
+budget: {maxPlans: 20, maxStates: 10000, maxWallSeconds: 1800, parallelLabs: 2, maxCandidateRuns: 2}
+seed: 10482
+candidates:
+  # Upstream rollout: the default command of the v2.116.0 binary runs the migrations, then serves
+  # (cmd/root_cmd.go), while v2.115.1 replicas keep serving.
+  - id: pr-author
+    actions: [migrate:identities_provider_id, deploy:api, deploy:api]

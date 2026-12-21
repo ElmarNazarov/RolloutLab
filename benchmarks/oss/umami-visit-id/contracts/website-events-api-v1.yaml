@@ -1,0 +1,13 @@
+apiVersion: rolloutlab.io/v1
+kind: Contract
+id: website-events-api-v1
+contractKind: api
+owner: team-oss
+version: "1"
+service: api
+serviceVersion: old
+api:
+  routes:
+    - {method: POST, path: /events, requiredFields: [website_id, session_id, url_path], responseFields: [id, website_id, session_id, url_path], expectedRejections: [400]}
+    - {method: GET, path: "/events/{id}", responseFields: [id, website_id, session_id, url_path], expectedRejections: [404]}
+provenance: {kind: declared, reference: benchmarks/oss/umami-visit-id/app/old/main.go}

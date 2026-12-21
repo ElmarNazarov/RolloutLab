@@ -1,0 +1,34 @@
+operations:
+- add_column:
+    column:
+      name: visit_id
+      nullable: true
+      type: uuid
+    table: website_event
+    up: 'TODO: Implement SQL data migration'
+- sql:
+    up: "UPDATE \"website_event\" we\nSET visit_id = a.uuid\nFROM (SELECT DISTINCT\n
+      \       s.session_id,\n        s.visit_time,\n        gen_random_uuid() uuid\n
+      \   FROM (SELECT DISTINCT session_id,\n            date_trunc('hour', created_at)
+      visit_time\n        FROM \"website_event\") s) a\nWHERE we.session_id = a.session_id
+      \n    and date_trunc('hour', we.created_at) = a.visit_time"
+- alter_column:
+    column: visit_id
+    down: 'TODO: Implement SQL data migration'
+    nullable: false
+    table: website_event
+    up: 'TODO: Implement SQL data migration'
+- create_index:
+    columns:
+    - column: visit_id
+    method: btree
+    name: website_event_visit_id_idx
+    table: website_event
+- create_index:
+    columns:
+    - column: website_id
+    - column: visit_id
+    - column: created_at
+    method: btree
+    name: website_event_website_id_visit_id_created_at_idx
+    table: website_event

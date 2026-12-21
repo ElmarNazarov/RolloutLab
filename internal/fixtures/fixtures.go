@@ -179,6 +179,13 @@ func value(c Column, r *rng, row int) string {
 		return "false"
 	case "const":
 		return QuoteLiteral(c.Value)
+	case "uuid":
+		// Version-4 layout from the column stream: deterministic per seed, distinct in practice
+		// (122 random bits), for UUID primary keys without a database default.
+		hi, lo := r.next(), r.next()
+		hi = hi&^0xf000 | 0x4000
+		lo = lo&^(0xc<<60) | 0x8<<60
+		return QuoteLiteral(fmt.Sprintf("%08x-%04x-%04x-%04x-%012x", hi>>32, (hi>>16)&0xffff, hi&0xffff, lo>>48, lo&0xffffffffffff))
 	default: // text
 		return QuoteLiteral(fmt.Sprintf("%s%d-%04x", c.Prefix, row, r.next()&0xffff))
 	}

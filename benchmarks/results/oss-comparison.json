@@ -1,0 +1,222 @@
+{
+  "benchmark": "rolloutbench-oss-comparison-v0",
+  "date": "2026-12-22",
+  "requirements": [
+    "RL-NFR-06",
+    "RL-T-08",
+    "RL-T-23"
+  ],
+  "question": "On the same upstream migrations, does each tool detect that the upstream rollout order (new container migrates, then replicas roll while old replicas still serve) breaks the mixed-version window, and does it give an order that works?",
+  "inputs": "benchmarks/oss/comparison/run.sh builds one change.sql per scenario exactly as upstream runs it (umami: the vendored migration file; miniflux: the five statements of the api_keys migration; supabase auth: the migration rendered with Namespace=public) plus the old schema (db/baseline.sql).",
+  "groundTruth": {
+    "source": "harness images serving the old/new upstream statements; lab tests TestDockerOSS* (not yet run in the lab, see status) and model-level TestOSSScenariosModel",
+    "umami-visit-id": "upstream order fails: v2.10.2 replicas insert website_event without visit_id after SET NOT NULL. Split at its statements, add column -> roll -> backfill -> SET NOT NULL works.",
+    "miniflux-api-key-hash": "no rolling order with these statements: migrate-first drops api_keys.token under old replicas; roll-first fails because new inserts omit token while it is still NOT NULL.",
+    "supabase-auth-identity-pk": "no rolling order: migrate-first breaks v2.115.1 inserts (provider subject into uuid id, provider_id NOT NULL left empty); roll-first breaks v2.116.0 (provider_id absent)."
+  },
+  "tools": {
+    "squawk": {
+      "image": "ghcr.io/sbdchd/squawk:2.75.0@sha256:5c1fddeee26b652888ab773080539962ee39376a40b427be50109d973d167261",
+      "command": "squawk --pg-version 17 --assume-in-transaction --reporter gcc change.sql",
+      "kind": "static SQL linter"
+    },
+    "eugene": {
+      "image": "ghcr.io/kaaveland/eugene:0.8.5@sha256:c6b0780292fdadeb1257d642aeb0167776b8834db1b7bfb013011f02adab5e90",
+      "command": "eugene lint change.sql",
+      "kind": "static SQL linter (syntax tree)"
+    },
+    "atlas": {
+      "image": "arigaio/atlas:1.4.0@sha256:f8f5be451e4b102b631c31848eeeeb475b7b807ebca00f3d040eafbf06cc864c",
+      "command": "atlas migrate lint --dir file://<baseline+change> --dev-url postgres://... --latest 1",
+      "kind": "migration linter with dev database",
+      "status": "NOT_RUN",
+      "reason": "Since v0.38 'atlas migrate lint' requires an Atlas Pro login; creating an account was outside this work's authorization. The abort message is recorded in raw/atlas.txt."
+    },
+    "pgroll": {
+      "image": "ghcr.io/xataio/pgroll:v0.16.3@sha256:aca5425285691ed78079196c1629de039e7d7b795773b1ff63e1419d79dbd830",
+      "command": "pgroll convert change.sql",
+      "kind": "zero-downtime migration tool (expand/contract with versioned schemas); convert shows which statements become versioned operations",
+      "note": "pgroll does not lint; it keeps old clients working only for converted operations after the user writes up/down SQL and points each app version at its version schema. Not run against a database here."
+    },
+    "rolloutlab": {
+      "command": "go test ./internal/campaign/ -run TestOSSScenariosModel (model); TestDockerOSS* (lab)",
+      "kind": "model of the mixed-version transition graph plus lab rehearsal"
+    }
+  },
+  "results": {
+    "umami-visit-id": {
+      "squawk": {
+        "findings": [
+          "adding-not-nullable-field (SET NOT NULL scans the table under lock)",
+          "require-concurrent-index-creation x2",
+          "require-lock-timeout",
+          "require-statement-timeout"
+        ],
+        "flagsBreakingStatement": true,
+        "reasonIsMixedVersion": false,
+        "detectedUnsafeTransition": false,
+        "proposesWorkingOrder": false,
+        "falsePass": false,
+        "needsManualOrder": true
+      },
+      "eugene": {
+        "findings": [
+          "E2 validating table with a new NOT NULL column",
+          "E4",
+          "E6 x2",
+          "E9",
+          "W12"
+        ],
+        "flagsBreakingStatement": true,
+        "reasonIsMixedVersion": false,
+        "detectedUnsafeTransition": false,
+        "proposesWorkingOrder": false,
+        "falsePass": false,
+        "needsManualOrder": true
+      },
+      "atlas": {
+        "status": "NOT_RUN"
+      },
+      "pgroll": {
+        "converted": [
+          "add_column visit_id (up: TODO)",
+          "sql (backfill UPDATE, not versioned)",
+          "alter_column nullable=false (up/down: TODO)",
+          "create_index x2"
+        ],
+        "detectedUnsafeTransition": false,
+        "proposesWorkingOrder": false,
+        "needsManualUpDownSQL": true
+      },
+      "rolloutlab": {
+        "upstreamOrder": "MODEL_UNSAFE (counterexample: api@old incompatible with notnull:website_event.visit_id)",
+        "plannerOrder": "MODEL_PASS [migrate:add_visit_id, deploy:api, deploy:api, migrate:backfill_visit_id, migrate:visit_id_not_null]",
+        "campaignVerdictModelOnly": "MODEL_ONLY (never a pass)",
+        "lab": "PENDING: TestDockerOSSUmamiGoNoGo asserts upstream OBSERVED_UNSAFE and planner order TESTED_PASS",
+        "detectedUnsafeTransition": true,
+        "proposesWorkingOrder": true,
+        "falsePass": false
+      }
+    },
+    "miniflux-api-key-hash": {
+      "squawk": {
+        "findings": [
+          "ban-drop-column (dropping a column may break existing clients)",
+          "adding-not-nullable-field",
+          "require-concurrent-index-creation",
+          "require-lock-timeout",
+          "require-statement-timeout"
+        ],
+        "flagsBreakingStatement": true,
+        "reasonIsMixedVersion": "generic (may break existing clients); the roll-first failure (new inserts omit NOT NULL token) is not visible to a SQL-only linter",
+        "detectedUnsafeTransition": "partial",
+        "proposesWorkingOrder": false,
+        "falsePass": false,
+        "needsManualOrder": true
+      },
+      "eugene": {
+        "findings": [
+          "E2",
+          "E4 x4",
+          "E6",
+          "E9 x4",
+          "W12 x2"
+        ],
+        "flagsBreakingStatement": false,
+        "note": "no hint on DROP COLUMN token, the statement that breaks old replicas",
+        "detectedUnsafeTransition": false,
+        "proposesWorkingOrder": false,
+        "falsePass": "yes for the mixed-version failure (only lock hints)",
+        "needsManualOrder": true
+      },
+      "atlas": {
+        "status": "NOT_RUN"
+      },
+      "pgroll": {
+        "converted": [
+          "add_column token_hash (up: TODO)",
+          "sql (backfill, not versioned)",
+          "alter_column nullable=false (up/down: TODO)",
+          "create_index unique",
+          "drop_column token (down: TODO)"
+        ],
+        "detectedUnsafeTransition": false,
+        "proposesWorkingOrder": false,
+        "needsManualUpDownSQL": true
+      },
+      "rolloutlab": {
+        "upstreamOrder": "MODEL_UNSAFE",
+        "plannerOrder": "none (no MODEL_PASS order)",
+        "campaignVerdictModelOnly": "MODEL_UNSAFE with CODE_CHANGE_REQUIRED",
+        "lab": "PENDING: TestDockerOSSMinifluxRehearsal asserts migrate-first and roll-first both fail",
+        "detectedUnsafeTransition": true,
+        "proposesWorkingOrder": "correctly none",
+        "falsePass": false
+      }
+    },
+    "supabase-auth-identity-pk": {
+      "squawk": {
+        "findings": [
+          "ban-drop-constraint",
+          "adding-field-with-default (volatile default)",
+          "adding-serial-primary-key-field",
+          "require-lock-timeout",
+          "require-statement-timeout"
+        ],
+        "flagsBreakingStatement": "partial (PK swap flagged; the id -> provider_id rename inside the DO block is not seen)",
+        "reasonIsMixedVersion": false,
+        "detectedUnsafeTransition": "partial",
+        "proposesWorkingOrder": false,
+        "falsePass": false,
+        "needsManualOrder": true
+      },
+      "eugene": {
+        "findings": [
+          "E9",
+          "E4"
+        ],
+        "flagsBreakingStatement": false,
+        "detectedUnsafeTransition": false,
+        "proposesWorkingOrder": false,
+        "falsePass": "yes for the mixed-version failure (only lock hints)",
+        "needsManualOrder": true
+      },
+      "atlas": {
+        "status": "NOT_RUN"
+      },
+      "pgroll": {
+        "converted": [
+          "sql (DO block rename)",
+          "sql (multi-action ALTER TABLE)",
+          "sql (DO block unique constraint)"
+        ],
+        "detectedUnsafeTransition": false,
+        "proposesWorkingOrder": false,
+        "note": "all raw sql operations: not versioned, no compatibility for old clients"
+      },
+      "rolloutlab": {
+        "upstreamOrder": "MODEL_UNSAFE",
+        "plannerOrder": "none",
+        "campaignVerdictModelOnly": "INCONCLUSIVE (coverage gap: unparsed statement in migration:identities_provider_id) with CODE_CHANGE_REQUIRED",
+        "lab": "PENDING: TestDockerOSSSupabaseAuthRehearsal asserts migrate-first and roll-first both fail",
+        "detectedUnsafeTransition": "yes, but for an incomplete reason: the rename inside PL/pgSQL is not interpreted, so the model sees no migration creating provider_id; reported as UNKNOWN gap, never as pass",
+        "proposesWorkingOrder": "correctly none",
+        "falsePass": false
+      }
+    }
+  },
+  "summary": {
+    "squawk 2.75.0": "warns on every scenario, mostly about locks; flags the breaking statement in 2/3 (umami for a locking reason, miniflux via ban-drop-column), partially in supabase; never states the mixed-version failure or an order.",
+    "eugene 0.8.5": "lock hints only; misses DROP COLUMN in miniflux and the rename in supabase; never states the mixed-version failure or an order.",
+    "atlas 1.4.0": "not run (lint requires an Atlas Pro login).",
+    "pgroll 0.16.3": "different approach; would need hand-written up/down SQL per column and per-version schemas; the supabase migration stays raw SQL (no protection).",
+    "rolloutlab": "upstream order MODEL_UNSAFE in 3/3; a working order proposed in the one scenario where one exists (umami) and none where none exists (miniflux, supabase); supabase reported INCONCLUSIVE because PL/pgSQL is not interpreted. Lab confirmation is pending (tests written, not yet run)."
+  },
+  "caveats": [
+    "Three scenarios are a small sample chosen by the RolloutLab authors; this is not an independent benchmark.",
+    "The lab apps are a harness serving the upstream data-access statements (verbatim for miniflux; derived from Prisma/pop models for umami and supabase auth), not the full upstream applications.",
+    "Linters are designed for lock and downtime safety, not for mixed-version compatibility; the comparison shows the gap, not that the linters are wrong at their own goal.",
+    "No interviews with engineers were done; nothing here is user research."
+  ],
+  "reproduce": "bash benchmarks/oss/comparison/run.sh   # writes benchmarks/results/oss-comparison/raw/*"
+}

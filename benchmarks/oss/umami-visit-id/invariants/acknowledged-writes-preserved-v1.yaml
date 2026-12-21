@@ -1,0 +1,9 @@
+apiVersion: rolloutlab.io/v1
+kind: Invariant
+id: acknowledged-writes-preserved-v1
+version: 1
+domain: data
+source: {kind: declared, reference: benchmarks/oss/umami-visit-id}
+observation: ackLedger
+expect:
+  ackedPresent: {table: website_event, key: event_id}

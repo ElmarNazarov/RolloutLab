@@ -1,0 +1,32 @@
+apiVersion: rolloutlab.io/v1
+kind: Project
+id: oss-miniflux-api-key-hash
+description: "miniflux 6f9bb6d: API keys stored as SHA-256 digests; api_keys.token_hash added, backfilled, set NOT NULL and api_keys.token dropped in one upstream migration."
+sources:
+  - {id: miniflux, kind: localDir, path: app}
+images:
+  # Harness images serving the upstream statements of each revision: benchmarks/oss/build-images.sh.
+  - {ref: api-old, image: "rolloutlab-oss/miniflux-api-key-hash:old"}
+  - {ref: api-new, image: "rolloutlab-oss/miniflux-api-key-hash:new"}
+  - {ref: postgres-17, image: "postgres:17.6-bookworm"}
+topology:
+  id: miniflux-001
+  compose: {old: deploy/compose.old.yaml, new: deploy/compose.new.yaml}
+  sourcePaths:
+    api: {old: app/old, new: app/new}
+database:
+  engine: postgres
+  version: "17"
+  baseline: db/baseline.sql
+  fixtureProfile: db/fixture-profile.yaml
+recipes:
+  # The upstream migration split at its statement boundaries (statements copied verbatim).
+  - {id: miniflux-01, kind: sql, file: migrations/01_add_token_hash.sql, transactional: true}
+  - {id: miniflux-02, kind: sql, file: migrations/02_backfill_token_hash.sql, transactional: true}
+  - {id: miniflux-03, kind: sql, file: migrations/03_token_hash_not_null.sql, transactional: true}
+  - {id: miniflux-04, kind: sql, file: migrations/04_drop_token.sql, transactional: true}
+contracts: [contracts/*.yaml]
+workloads: [workloads/*.yaml]
+invariants: [invariants/*.yaml]
+policies: [policies/*.yaml]
+releases: [release.yaml]

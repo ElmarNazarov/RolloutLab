@@ -1,0 +1,10 @@
+# Files copied byte for byte from upstream: <old|new revision> <upstream path> <path here> <sha256>.
+# Checked by fetch.sh against the pinned commits and by TestOSSVendoredDigests.
+new LICENSE _upstream/LICENSE c317de2f5a8987bf1d2f640e4a1b20985480ecc5656be0d676599b5419e0b0c9
+old internal/models/identity.go _upstream/old/internal/models/identity.go c596ce01b73bd577175bc327c0c3a63ddab7d9d7b57dc79c1ba9eed9a43240a4
+new internal/models/identity.go _upstream/new/internal/models/identity.go 63c80af11584a7dce9ea6918cd9bf4e587a5bc87209b5b1528887e9c7b5076cc
+old migrations/20210909172000_create_identities_table.up.sql _upstream/old/migrations/20210909172000_create_identities_table.up.sql 4c2d6a94d34d34f98f1fa83537a0068f4813e49a19cfc2fd4e9199e5a941cc84
+old migrations/20221215195800_add_identities_email_column.up.sql _upstream/old/migrations/20221215195800_add_identities_email_column.up.sql 2a5b41fdb1c23245f6a79be7f68b65eda4e1bd3ef2e6ce7296aa250eeb956538
+new migrations/20231117164230_add_id_pkey_identities.up.sql _upstream/new/migrations/20231117164230_add_id_pkey_identities.up.sql 8822b2807b672d38b212618193efdb6fc2cf787e564a495940c1a8844155d7b0
+new cmd/root_cmd.go _upstream/new/cmd/root_cmd.go a86fbbfe378f2d296d90a0a56051bf020259d1d7ff8c627f646c84a82b68187b
+old migrations/00_init_auth_schema.up.sql _upstream/old/migrations/00_init_auth_schema.up.sql 4c3ab2565f2836d8fa0a54fd9d153facaee0c4c6258fa0a794c93446ddc10f71

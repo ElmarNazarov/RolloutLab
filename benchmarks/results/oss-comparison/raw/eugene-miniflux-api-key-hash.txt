@@ -1,0 +1,14 @@
+/data/miniflux-api-key-hash/change.sql:1 E9 Taking dangerous lock without timeout https://kaveland.no/eugene/hints/E9/
+/data/miniflux-api-key-hash/change.sql:2 E4 Running more statements after taking `AccessExclusiveLock` https://kaveland.no/eugene/hints/E4/
+/data/miniflux-api-key-hash/change.sql:3 E2 Validating table with a new `NOT NULL` column https://kaveland.no/eugene/hints/E2/
+/data/miniflux-api-key-hash/change.sql:3 E4 Running more statements after taking `AccessExclusiveLock` https://kaveland.no/eugene/hints/E4/
+/data/miniflux-api-key-hash/change.sql:3 E9 Taking dangerous lock without timeout https://kaveland.no/eugene/hints/E9/
+/data/miniflux-api-key-hash/change.sql:3 W12 Multiple `ALTER TABLE` statements where one will do https://kaveland.no/eugene/hints/W12/
+/data/miniflux-api-key-hash/change.sql:4 E4 Running more statements after taking `AccessExclusiveLock` https://kaveland.no/eugene/hints/E4/
+/data/miniflux-api-key-hash/change.sql:4 E6 Creating a new index on an existing table https://kaveland.no/eugene/hints/E6/
+/data/miniflux-api-key-hash/change.sql:4 E9 Taking dangerous lock without timeout https://kaveland.no/eugene/hints/E9/
+/data/miniflux-api-key-hash/change.sql:5 E4 Running more statements after taking `AccessExclusiveLock` https://kaveland.no/eugene/hints/E4/
+/data/miniflux-api-key-hash/change.sql:5 E9 Taking dangerous lock without timeout https://kaveland.no/eugene/hints/E9/
+/data/miniflux-api-key-hash/change.sql:5 W12 Multiple `ALTER TABLE` statements where one will do https://kaveland.no/eugene/hints/W12/
+Error: Some checks failed
+exit 1

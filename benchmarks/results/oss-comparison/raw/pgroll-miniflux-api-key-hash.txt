@@ -1,0 +1,27 @@
+operations:
+- add_column:
+    column:
+      name: token_hash
+      nullable: true
+      type: bytea
+    table: api_keys
+    up: 'TODO: Implement SQL data migration'
+- sql:
+    up: UPDATE api_keys SET token_hash = sha256(convert_to(token, 'UTF8'))
+- alter_column:
+    column: token_hash
+    down: 'TODO: Implement SQL data migration'
+    nullable: false
+    table: api_keys
+    up: 'TODO: Implement SQL data migration'
+- create_index:
+    columns:
+    - column: token_hash
+    method: btree
+    name: api_keys_token_hash_idx
+    table: api_keys
+    unique: true
+- drop_column:
+    column: token
+    down: 'TODO: Implement SQL data migration'
+    table: api_keys

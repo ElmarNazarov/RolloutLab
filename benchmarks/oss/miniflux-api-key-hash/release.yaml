@@ -1,0 +1,24 @@
+apiVersion: rolloutlab.io/v1
+kind: ReleaseSpec
+project: oss-miniflux-api-key-hash
+old: {commit: "329307189a02fcdf33f33bead0a406a857f425a7", imageDigestRef: api-old}
+new: {commit: "6f9bb6d362c7ae6a6c4875cb3c70c9685062cbbd", imageDigestRef: api-new}
+topologyRef: miniflux-001
+runtime: compose-pg
+services: [api]
+migrations:
+  - {id: add_token_hash, phase: expand, approvedRecipeRef: miniflux-01}
+  - {id: backfill_token_hash, phase: backfill, approvedRecipeRef: miniflux-02}
+  - {id: token_hash_not_null, phase: contract, approvedRecipeRef: miniflux-03}
+  - {id: drop_token, phase: contract, approvedRecipeRef: miniflux-04}
+contracts: [api-keys-v1, api-keys-v2]
+workloadRef: miniflux-api-keys-v1
+invariants: [acknowledged-writes-preserved-v1, no-server-errors-v1, read-after-write-v1]
+policyRef: test-only-v1
+budget: {maxPlans: 20, maxStates: 10000, maxWallSeconds: 1800, parallelLabs: 2, maxCandidateRuns: 2}
+seed: 10482
+candidates:
+  # Upstream rollout: with RUN_MIGRATIONS=1 the new binary runs database.Migrate before it serves
+  # (internal/cli/cli.go), while old replicas keep serving: migrate everything, then roll.
+  - id: pr-author
+    actions: [migrate:add_token_hash, migrate:backfill_token_hash, migrate:token_hash_not_null, migrate:drop_token, deploy:api, deploy:api]

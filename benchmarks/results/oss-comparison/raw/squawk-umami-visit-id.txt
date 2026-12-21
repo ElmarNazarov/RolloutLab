@@ -1,0 +1,6 @@
+/data/umami-visit-id/change.sql:1:0: warning: require-lock-timeout missing `set lock_timeout` before potentially slow `access exclusive` lock operations
+/data/umami-visit-id/change.sql:1:0: warning: require-statement-timeout missing `set statement_timeout` before potentially slow operations
+/data/umami-visit-id/change.sql:15:52: warning: adding-not-nullable-field setting a column `not null` blocks reads while the table is scanned
+/data/umami-visit-id/change.sql:18:0: warning: require-concurrent-index-creation during normal index creation, table updates are blocked, but reads are still allowed
+/data/umami-visit-id/change.sql:21:0: warning: require-concurrent-index-creation during normal index creation, table updates are blocked, but reads are still allowed
+exit 1
