@@ -10,4 +10,5 @@
 | T6 | Lab manifests of both projects | internal/lab/reference_apps_test.go::TestGoReferenceAppManifest, internal/lab/reference_apps_test.go::TestNestJSReferenceAppManifest |
 | T7 | Model and planner | internal/compiler/reference_apps_test.go::TestReferenceAppsIR, internal/compiler/reference_apps_test.go::TestPlanReferenceApps |
 | T8 | Docker rehearsals (docker, run centrally) | internal/rehearsal/reference_apps_docker_test.go::TestDockerNestJSReferenceRehearsal, internal/rehearsal/reference_apps_docker_test.go::TestDockerGoReferenceRehearsal |
+| T8b | Portless replica refused; worker readiness endpoint | internal/lab/reference_apps_test.go::TestBuildRejectsPortlessReplica, internal/lab/reference_apps_test.go::TestGoReferenceAppManifest |
 | T9 | Docs, compatibility matrix, traceability | review |

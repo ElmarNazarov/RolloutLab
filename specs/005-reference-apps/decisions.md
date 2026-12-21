@@ -20,6 +20,10 @@
 - D8: source surface unknowns use the `api:`, `event:` and `source:` subjects, which the compiler reports as
   coverage gaps (not model unknowns about a service version): they block a tested pass without changing the
   planner's state space.
+- D10: readiness of a worker is HTTP like any replica under test: the Go worker serves `/healthz` on 8081, 200
+  only while subscribed to its queue. The lab refuses an in-scope service or worker without `rolloutlab.io/port`
+  at manifest build (`UNSUPPORTED`, RL-FR-11) instead of probing `host:0` until the deadline; process-running
+  readiness for portless workers is not added.
 - D9: `just reference-images` builds the six reference images; `just example-images` (used by `test-lab`) is
   unchanged, so the existing lab suite does not depend on network access for npm or Go modules. The new Docker
   rehearsals skip when the images are missing.

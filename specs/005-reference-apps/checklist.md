@@ -7,6 +7,7 @@
 - [x] Images: pinned base tags, non-root uid 10001, Go modules and npm lockfiles committed.
 - [x] Lab: only the local isolated lab runtime; broker and database URLs rewritten to lab-only credentials.
 - [x] Planner returns the expected order for both projects with the current planner binary.
-- [ ] Docker rehearsals of both projects green (`just reference-images` then the lab suite; not yet run).
-- [ ] Reference images built once by CI or a maintainer (the Dockerfiles were not built here).
+- [x] NestJS Docker rehearsal green (first central run).
+- [ ] Go Docker rehearsal green: first run INCONCLUSIVE (worker had no readiness port); fixed, re-run pending.
+- [x] Reference images built (all six).
 - [x] Traceability updated for RL-FR-04, RL-FR-08, RL-FR-10, RL-FR-12, RL-FR-16; docs carry requirement IDs only.

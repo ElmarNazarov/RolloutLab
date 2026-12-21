@@ -66,5 +66,7 @@ removed between versions appear as `api` / `event` changes linked to the source 
 
 Keep route and queue names literal (or same-file constants), declare an API contract per revision and an
 event contract per channel, and label the topology (`rolloutlab.io/kind`, `rolloutlab.io/port`,
-`rolloutlab.io/health`, `rolloutlab.io/role: worker` for consumers). Open one database connection per
+`rolloutlab.io/health`, `rolloutlab.io/role: worker` for consumers). Workers need a port and health path
+too: the lab probes every replica under test over HTTP and refuses a portless one (`UNSUPPORTED`). The Go
+worker answers `/healthz` on port 8081 only while its queue consumer is subscribed. Open one database connection per
 request or event, or make the pool survive terminated sessions: the lab restores snapshots between steps.
