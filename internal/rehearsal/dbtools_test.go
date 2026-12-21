@@ -83,8 +83,28 @@ func TestToolJobFromRecipe(t *testing.T) {
 	if d, _ := toolJob(alembicRecipe, []byte(alembicScript), lab.EnginePostgres, "h", testDigest, true); d.Steps[0][3] != "downgrade" || d.Steps[0][4] != "b2" {
 		t.Fatalf("alembic downgrade %v", d.Steps)
 	}
-	if _, err := toolJob(alembicRecipe, []byte("revision = 'x'\ndown_revision = ('a', 'b')\n"), lab.EnginePostgres, "h", testDigest, false); domain.CodeOf(err) != domain.CodeUnsupported {
-		t.Fatalf("merge revision: %v", err)
+	if _, err := toolJob(alembicRecipe, []byte("revision = 'c3'\ndown_revision = compute()\n\ndef upgrade():\n    op.drop_table('x')\n"), lab.EnginePostgres, "h", testDigest, false); domain.CodeOf(err) != domain.CodeUnsupported {
+		t.Fatalf("non-literal down revision: %v", err)
+	}
+	merge := []byte("revision = 'c3'\ndown_revision = ('a1', 'b1')\nbranch_labels = ('feature',)\ndepends_on = 'd1'\n\ndef upgrade():\n    op.drop_table('x')\n\n" +
+		"def downgrade():\n    op.create_table('x', sa.Column('id', sa.Integer()))\n")
+	j, err = toolJob(alembicRecipe, merge, lab.EnginePostgres, "h", testDigest, false)
+	if err != nil || !slices.Equal(j.Steps[0][3:], []string{"stamp", "--purge", "a1", "b1", "d1"}) || j.Files["versions/rl_base_d1.py"] == nil || j.Validate() != nil {
+		t.Fatalf("merge job %+v %v", j, err)
+	}
+	if d, _ := toolJob(alembicRecipe, merge, lab.EnginePostgres, "h", testDigest, true); !slices.Equal(d.Steps[0][3:], []string{"downgrade", "a1"}) {
+		t.Fatalf("merge downgrade %v", d.Steps)
+	}
+	rep := flywayRecipe
+	rep.File = "db/R__orders_view.sql"
+	if j, err := toolJob(rep, []byte("x"), lab.EnginePostgres, "h", testDigest, false); err != nil || j.Files["sql/R__orders_view.sql"] == nil ||
+		slices.ContainsFunc(j.Steps[0], func(a string) bool { return strings.HasPrefix(a, "-target") }) {
+		t.Fatalf("repeatable flyway job %+v %v", j, err)
+	}
+	undo := flywayRecipe
+	undo.File = "db/U3__contract.sql"
+	if _, err := toolJob(undo, nil, lab.EnginePostgres, "h", testDigest, false); domain.CodeOf(err) != domain.CodeInvalidInput {
+		t.Fatalf("undo script as forward step: %v", err)
 	}
 	wrong := alembicRecipe
 	wrong.Revision = "zz"
@@ -127,6 +147,54 @@ func TestRunToolOutcomes(t *testing.T) {
 	s = toolSession(rt, lab.EnginePostgres, unpinned)
 	if err := s.migrate(ctx, "m3", 0); domain.CodeOf(err) != domain.CodeInvalidInput {
 		t.Fatalf("undeclared runner: %v", err)
+	}
+}
+
+// recConn records the SQL a session executes.
+type recConn struct {
+	dialect string
+	execs   []string
+}
+
+func (c *recConn) Dialect() string { return c.dialect }
+func (c *recConn) Exec(_ context.Context, sql string) error {
+	c.execs = append(c.execs, sql)
+	return nil
+}
+func (c *recConn) QueryReadOnly(context.Context, string, ...any) ([][]any, error) {
+	return nil, nil
+}
+func (c *recConn) Close() {}
+
+// RL-FR-13, RL-FR-22: a flyway recipe's U-prefixed undo script is its reverse step; the undone
+// script leaves Flyway's schema history in the same transaction (PostgreSQL), so a later forward
+// step runs the version again instead of skipping it.
+func TestFlywayUndoReverse(t *testing.T) {
+	for _, engine := range []string{lab.EnginePostgres, lab.EngineMySQL} {
+		r := flywayRecipe
+		r.Reversible = "db/U3__contract.sql"
+		s := toolSession(&toolRuntime{}, engine, r)
+		s.env.Registry.Files["db/U3__contract.sql"] = releases.File{Path: "db/U3__contract.sql", Data: []byte("ALTER TABLE orders ADD COLUMN status text;")}
+		c := &recConn{dialect: map[string]string{lab.EnginePostgres: labdb.Postgres, lab.EngineMySQL: labdb.MySQL}[engine]}
+		s.db = c
+		ok, err := s.reverse(context.Background(), "m4")
+		if !ok || err != nil || len(c.execs) != 1 {
+			t.Fatalf("%s: undo %v %v %v", engine, ok, err, c.execs)
+		}
+		sql := c.execs[0]
+		forget, _ := lab.FlywayForgetSQL(engine, r.File)
+		if !strings.Contains(sql, "ADD COLUMN status") || !strings.Contains(sql, forget) || strings.Index(sql, "ADD COLUMN") > strings.Index(sql, forget) {
+			t.Fatalf("%s: undo SQL %q", engine, sql)
+		}
+		if engine == lab.EnginePostgres && (!strings.HasPrefix(sql, "BEGIN;") || !strings.HasSuffix(sql, "COMMIT;")) {
+			t.Fatalf("postgres undo is not one transaction: %q", sql)
+		}
+	}
+	// A flyway recipe without a reverse script has no reverse step.
+	s := toolSession(&toolRuntime{}, lab.EnginePostgres, flywayRecipe)
+	s.db = &recConn{dialect: labdb.Postgres}
+	if ok, err := s.reverse(context.Background(), "m4"); ok || err != nil {
+		t.Fatalf("flyway without reverse script: %v %v", ok, err)
 	}
 }
 

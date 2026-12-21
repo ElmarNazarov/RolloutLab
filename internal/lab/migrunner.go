@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/rolloutlab/rolloutlab/internal/domain"
+	"github.com/rolloutlab/rolloutlab/internal/releases"
 )
 
 // Migration tool runners (RL-FR-13). Alembic and Flyway run in a dedicated container per
@@ -129,19 +130,44 @@ func (j ToolJob) Validate() error {
 	return nil
 }
 
-// FlywaySteps is the fixed Flyway invocation for one versioned migration file shipped under
-// /work/sql: placeholder replacement off (the SQL that runs is the SQL that was analysed), clean
-// disabled, history baselined below the target on a lab schema that never saw Flyway, and earlier
-// versions applied by previous lab steps tolerated as missing files.
+// FlywaySteps is the fixed Flyway invocation for one migration file shipped under /work/sql:
+// placeholder replacement off (the SQL that runs is the SQL that was analysed), clean disabled,
+// history baselined below the target on a lab schema that never saw Flyway, and earlier versioned
+// or repeatable migrations applied by previous lab steps tolerated as missing files. version is
+// the target of a versioned file; "" runs a repeatable (R__) file, which Flyway applies when its
+// checksum is new to the schema history.
 func FlywaySteps(engine, dbHost, version string) [][]string {
 	url := fmt.Sprintf("jdbc:postgresql://%s:5432/%s", dbHost, DBName)
 	if engine == EngineMySQL {
 		url = fmt.Sprintf("jdbc:mysql://%s:3306/%s?allowPublicKeyRetrieval=true&useSSL=false", dbHost, DBName)
 	}
-	return [][]string{{ToolFlyway, "-url=" + url, "-user=" + DBUser, "-password=" + LabSecretValue,
+	argv := []string{ToolFlyway, "-url=" + url, "-user=" + DBUser, "-password=" + LabSecretValue,
 		"-locations=filesystem:" + RunnerWorkDir + "/sql", "-placeholderReplacement=false", "-cleanDisabled=true",
 		"-baselineOnMigrate=true", "-baselineVersion=0", "-ignoreMigrationPatterns=*:missing", "-outOfOrder=false",
-		"-validateMigrationNaming=true", "-target=" + version, "migrate"}}
+		"-validateMigrationNaming=true"}
+	if version != "" {
+		argv = append(argv, "-target="+version)
+	}
+	return [][]string{append(argv, "migrate")}
+}
+
+// FlywayForgetSQL removes a versioned or repeatable script from Flyway's schema history, when
+// the history table exists. The lab runs it with a Flyway undo (U) or reverse script: Flyway OSS
+// has no undo command, and without the history row a later forward step would see the version as
+// applied and skip it. The script name is a validated Flyway file name, the only text inlined.
+func FlywayForgetSQL(engine, file string) (string, error) {
+	f, ok := releases.ParseFlywayFile(file)
+	if !ok || f.Kind == releases.FlywayUndo {
+		return "", domain.E(domain.CodeInvalidInput, "%s is not a versioned or repeatable Flyway migration", file)
+	}
+	if engine == EngineMySQL {
+		del := "DELETE FROM flyway_schema_history WHERE script = ''" + f.Script + "''"
+		return "SET @rl_fw = (SELECT IF(COUNT(*) > 0, '" + del + "', 'DO 0') FROM information_schema.tables " +
+			"WHERE table_schema = DATABASE() AND table_name = 'flyway_schema_history');\n" +
+			"PREPARE rl_fw FROM @rl_fw;\nEXECUTE rl_fw;\nDEALLOCATE PREPARE rl_fw;\n", nil
+	}
+	return "DO $rl$ BEGIN IF to_regclass('flyway_schema_history') IS NOT NULL THEN " +
+		"DELETE FROM flyway_schema_history WHERE script = '" + f.Script + "'; END IF; END $rl$;\n", nil
 }
 
 // FlywayEnv disables product telemetry (the runner has no egress anyway).
@@ -170,41 +196,42 @@ func AlembicURL(engine, dbHost string) string {
 }
 
 // AlembicFiles is the script directory shipped to the runner: a generated alembic.ini and env.py,
-// the revision script from the bundle, and a generated empty placeholder for its down revision so
-// the lab schema can be stamped at the revision the step starts from.
-func AlembicFiles(engine, dbHost, scriptName string, script []byte, downRevision string) map[string][]byte {
+// the revision script from the bundle, and a generated empty base placeholder for every revision
+// the step starts from (its down revisions, two or more for a merge revision, and its depends_on
+// revisions), so the lab schema can be stamped at them.
+func AlembicFiles(engine, dbHost, scriptName string, script []byte, startRevisions []string) map[string][]byte {
 	ini := "[alembic]\nscript_location = " + RunnerWorkDir + "\nsqlalchemy.url = " + AlembicURL(engine, dbHost) + "\n"
 	files := map[string][]byte{
 		"alembic.ini":            []byte(ini),
 		"env.py":                 []byte(alembicEnvPy),
 		"versions/" + scriptName: script,
 	}
-	if downRevision != "" {
-		files["versions/rl_base_"+downRevision+".py"] = []byte(fmt.Sprintf(
-			"revision = %q\ndown_revision = None\nbranch_labels = None\ndepends_on = None\n\n\ndef upgrade():\n    pass\n\n\ndef downgrade():\n    pass\n", downRevision))
+	for _, r := range startRevisions {
+		files["versions/rl_base_"+r+".py"] = []byte(fmt.Sprintf(
+			"revision = %q\ndown_revision = None\nbranch_labels = None\ndepends_on = None\n\n\ndef upgrade():\n    pass\n\n\ndef downgrade():\n    pass\n", r))
 	}
 	return files
 }
 
-func alembicBase(downRevision string) string {
-	if downRevision == "" {
-		return "base"
-	}
-	return downRevision
-}
-
-// AlembicUpgradeSteps stamps the lab schema at the down revision, then upgrades to revision.
-func AlembicUpgradeSteps(downRevision, revision string) [][]string {
+// AlembicUpgradeSteps stamps the lab schema at every start revision (several heads for a merge
+// revision or a depends_on), then upgrades to revision.
+func AlembicUpgradeSteps(startRevisions []string, revision string) [][]string {
 	ini := RunnerWorkDir + "/alembic.ini"
-	return [][]string{
-		{ToolAlembic, "-c", ini, "stamp", "--purge", alembicBase(downRevision)},
-		{ToolAlembic, "-c", ini, "upgrade", revision},
+	stamp := []string{ToolAlembic, "-c", ini, "stamp", "--purge"}
+	if len(startRevisions) == 0 {
+		stamp = append(stamp, "base")
 	}
+	return [][]string{append(stamp, startRevisions...), {ToolAlembic, "-c", ini, "upgrade", revision}}
 }
 
-// AlembicDowngradeSteps runs downgrade() of the revision.
-func AlembicDowngradeSteps(downRevision string) [][]string {
-	return [][]string{{ToolAlembic, "-c", RunnerWorkDir + "/alembic.ini", "downgrade", alembicBase(downRevision)}}
+// AlembicDowngradeSteps runs downgrade() of the revision: down to its first down revision, which
+// for a merge revision unapplies the merge and the other branch's empty base placeholder.
+func AlembicDowngradeSteps(downRevisions []string) [][]string {
+	target := "base"
+	if len(downRevisions) > 0 {
+		target = downRevisions[0]
+	}
+	return [][]string{{ToolAlembic, "-c", RunnerWorkDir + "/alembic.ini", "downgrade", target}}
 }
 
 // AlembicEnv keeps Python from writing bytecode on the read-only filesystem.

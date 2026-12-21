@@ -292,6 +292,34 @@ func seedOrders(ctx context.Context, t *testing.T, rt *lab.DockerRuntime, l *lab
 	}
 }
 
+// clientArgv is the lab user's client argv of the engine (SQL on stdin, unaligned output).
+func clientArgv(engine string) []string {
+	if engine == lab.EngineMySQL {
+		return lab.MySQLClientArgv(false, lab.DBName)
+	}
+	return []string{"psql", "-U", lab.DBUser, "-d", lab.DBName, "-tA", "-v", "ON_ERROR_STOP=1", "-f", "-"}
+}
+
+// clientExec runs SQL as the lab user through the database's own client.
+func clientExec(ctx context.Context, t *testing.T, rt *lab.DockerRuntime, l *lab.Lab, sql string) {
+	t.Helper()
+	db := l.ByRole("database")
+	if r, err := rt.Exec(ctx, l, db, clientArgv(db.Engine), []byte(sql)); err != nil || r.ExitCode != 0 {
+		t.Fatalf("exec %q: %v %s", sql, err, r.Stderr)
+	}
+}
+
+// clientQuery returns the trimmed output of one query run as the lab user.
+func clientQuery(ctx context.Context, t *testing.T, rt *lab.DockerRuntime, l *lab.Lab, sql string) string {
+	t.Helper()
+	db := l.ByRole("database")
+	r, err := rt.Exec(ctx, l, db, clientArgv(db.Engine), []byte(sql+";\n"))
+	if err != nil || r.ExitCode != 0 {
+		t.Fatalf("query %q: %v %s", sql, err, r.Stderr)
+	}
+	return strings.TrimSpace(string(r.Stdout))
+}
+
 func dbImages() []string {
 	return []string{pgImages()[0], env("ROLLOUTLAB_TEST_MYSQL_IMAGE", "mysql:8.4.6")}
 }
@@ -323,6 +351,34 @@ func TestDockerFlywayRunner(t *testing.T) {
 			}
 			if got := columns(ctx, t, rt, l); got != "id,shipping_status,sku" {
 				t.Fatalf("columns after flyway: %s", got)
+			}
+			// A repeatable migration runs without a target version after the versioned ones.
+			res, err = rt.RunTool(ctx, l, job("R__orders_view.sql", "CREATE OR REPLACE VIEW orders_v AS SELECT id, sku FROM orders;\n", ""))
+			if err != nil || !res.OK {
+				t.Fatalf("flyway repeatable: %v %+v", err, res)
+			}
+			if got := clientQuery(ctx, t, rt, l, "SELECT count(*) FROM orders_v"); got != "3" {
+				t.Fatalf("repeatable view rows: %q", got)
+			}
+			// Undo of V4 (U4 script run as the reverse step) and the history row removed: V4 is
+			// pending again and a later forward step really runs it.
+			forget, err := lab.FlywayForgetSQL(db.Engine, "V4__drop_status.sql")
+			if err != nil {
+				t.Fatal(err)
+			}
+			clientExec(ctx, t, rt, l, "ALTER TABLE orders ADD COLUMN status varchar(20);\n"+forget)
+			if got := columns(ctx, t, rt, l); got != "id,shipping_status,sku,status" {
+				t.Fatalf("columns after undo: %s", got)
+			}
+			if got := clientQuery(ctx, t, rt, l, "SELECT count(*) FROM flyway_schema_history WHERE script = 'V4__drop_status.sql'"); got != "0" {
+				t.Fatalf("undone version still in history: %q", got)
+			}
+			res, err = rt.RunTool(ctx, l, job("V4__drop_status.sql", "ALTER TABLE orders DROP COLUMN status;\n", "4"))
+			if err != nil || !res.OK {
+				t.Fatalf("flyway V4 after undo: %v %+v", err, res)
+			}
+			if got := columns(ctx, t, rt, l); got != "id,shipping_status,sku" {
+				t.Fatalf("V4 skipped after undo: %s", got)
 			}
 			res, err = rt.RunTool(ctx, l, job("V5__broken.sql", "ALTER TABLE orders DROP COLUMN no_such_column;\n", "5"))
 			if err != nil || res.OK {
@@ -374,8 +430,8 @@ func TestDockerAlembicRunner(t *testing.T) {
 			if len(a.Problems) != 0 || !a.Reversible() {
 				t.Fatalf("script: %+v", a)
 			}
-			files := lab.AlembicFiles(db.Engine, db.Host, "c3_contract.py", []byte(alembicContract), a.DownRevision)
-			up := lab.ToolJob{Tool: lab.ToolAlembic, Image: image, Env: lab.AlembicEnv(), Files: files, Steps: lab.AlembicUpgradeSteps(a.DownRevision, a.Revision)}
+			files := lab.AlembicFiles(db.Engine, db.Host, "c3_contract.py", []byte(alembicContract), a.StartRevisions())
+			up := lab.ToolJob{Tool: lab.ToolAlembic, Image: image, Env: lab.AlembicEnv(), Files: files, Steps: lab.AlembicUpgradeSteps(a.StartRevisions(), a.Revision)}
 			res, err := rt.RunTool(ctx, l, up)
 			if err != nil || !res.OK {
 				t.Fatalf("alembic upgrade: %v %+v", err, res)
@@ -384,12 +440,75 @@ func TestDockerAlembicRunner(t *testing.T) {
 				t.Fatalf("columns after upgrade: %s", got)
 			}
 			down := up
-			down.Steps = lab.AlembicDowngradeSteps(a.DownRevision)
+			down.Steps = lab.AlembicDowngradeSteps(a.DownRevisions)
 			if res, err = rt.RunTool(ctx, l, down); err != nil || !res.OK {
 				t.Fatalf("alembic downgrade: %v %+v", err, res)
 			}
 			if got := columns(ctx, t, rt, l); got != "id,sku,status" {
 				t.Fatalf("columns after downgrade: %s", got)
+			}
+			if n := runnerLeftovers(ctx, t, rt, l); n != 0 {
+				t.Fatalf("%d runner objects left", n)
+			}
+		})
+	}
+}
+
+// alembicMerge is a merge revision with a branch label that also depends on a revision of another
+// branch: three start revisions (two heads to merge and one dependency).
+const alembicMerge = `"""merge feature and main, contract orders.status"""
+from alembic import op
+import sqlalchemy as sa
+
+revision = "m1"
+down_revision = ("a1", "b1")
+branch_labels = ("feature",)
+depends_on = "d1"
+
+
+def upgrade():
+    op.drop_column("orders", "status")
+
+
+def downgrade():
+    op.add_column("orders", sa.Column("status", sa.String(20), nullable=True))
+`
+
+// RL-FR-13: an Alembic merge revision with a branch label and depends_on runs in the lab: the schema
+// is stamped at every head it starts from, the merge upgrades, and downgrade() restores the column.
+func TestDockerAlembicMergeRevision(t *testing.T) {
+	rt := dockerRuntime(t, false)
+	for _, dbImg := range dbImages() {
+		t.Run(dbImg, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+			defer cancel()
+			image := imageID(ctx, t, rt, env("ROLLOUTLAB_TEST_ALEMBIC_IMAGE", "rolloutlab/alembic-runner:dev"))
+			l := databaseLab(ctx, t, rt, dbImg)
+			seedOrders(ctx, t, rt, l)
+			db := l.ByRole("database")
+			a := inventory.ParseAlembic(alembicMerge)
+			if len(a.Problems) != 0 || len(a.StartRevisions()) != 3 {
+				t.Fatalf("script: %+v", a)
+			}
+			up := lab.ToolJob{Tool: lab.ToolAlembic, Image: image, Env: lab.AlembicEnv(), Steps: lab.AlembicUpgradeSteps(a.StartRevisions(), a.Revision),
+				Files: lab.AlembicFiles(db.Engine, db.Host, "m1_merge.py", []byte(alembicMerge), a.StartRevisions())}
+			res, err := rt.RunTool(ctx, l, up)
+			if err != nil || !res.OK {
+				t.Fatalf("alembic merge upgrade: %v %+v", err, res)
+			}
+			if got := columns(ctx, t, rt, l); got != "id,sku" {
+				t.Fatalf("columns after merge upgrade: %s", got)
+			}
+			if got := clientQuery(ctx, t, rt, l, "SELECT count(*) FROM alembic_version WHERE version_num = 'm1'"); got != "1" {
+				t.Fatalf("merge revision not recorded as head: %q", got)
+			}
+			down := up
+			down.Steps = lab.AlembicDowngradeSteps(a.DownRevisions)
+			if res, err = rt.RunTool(ctx, l, down); err != nil || !res.OK {
+				t.Fatalf("alembic merge downgrade: %v %+v", err, res)
+			}
+			if got := columns(ctx, t, rt, l); got != "id,sku,status" {
+				t.Fatalf("columns after merge downgrade: %s", got)
 			}
 			if n := runnerLeftovers(ctx, t, rt, l); n != 0 {
 				t.Fatalf("%d runner objects left", n)

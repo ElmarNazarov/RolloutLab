@@ -85,14 +85,16 @@ func toolJob(r releases.RecipeDecl, data []byte, engine, dbHost, image string, d
 	switch r.Kind {
 	case lab.ToolFlyway:
 		if down {
-			return lab.ToolJob{}, domain.E(domain.CodeUnsupported, "recipe %s: flyway undo is not run in the lab; declare a reversible script", r.ID)
+			// Flyway OSS has no undo command: the U script declared as the recipe's reversible
+			// script runs as the reverse step (session.reverse).
+			return lab.ToolJob{}, domain.E(domain.CodeUnsupported, "recipe %s: flyway undo runs as the recipe's reversible (U<version>) script, not through the runner", r.ID)
 		}
-		version, ok := inventory.FlywayVersion(r.File)
-		if !ok {
-			return lab.ToolJob{}, domain.E(domain.CodeInvalidInput, "recipe %s: %s is not a Flyway versioned migration", r.ID, r.File)
+		f, ok := releases.ParseFlywayFile(r.File)
+		if !ok || f.Kind == releases.FlywayUndo {
+			return lab.ToolJob{}, domain.E(domain.CodeInvalidInput, "recipe %s: %s is not a Flyway versioned or repeatable migration", r.ID, r.File)
 		}
 		return lab.ToolJob{Tool: lab.ToolFlyway, Image: image, Env: lab.FlywayEnv(),
-			Files: map[string][]byte{"sql/" + path.Base(r.File): data}, Steps: lab.FlywaySteps(engine, dbHost, version)}, nil
+			Files: map[string][]byte{"sql/" + path.Base(r.File): data}, Steps: lab.FlywaySteps(engine, dbHost, f.Version)}, nil
 	case lab.ToolAlembic:
 		a := inventory.ParseAlembic(string(data))
 		if len(a.Problems) > 0 {
@@ -101,12 +103,14 @@ func toolJob(r releases.RecipeDecl, data []byte, engine, dbHost, image string, d
 		if a.Revision != r.Revision {
 			return lab.ToolJob{}, domain.E(domain.CodeInvalidInput, "recipe %s: revision %s does not match script revision %s", r.ID, r.Revision, a.Revision)
 		}
-		steps := lab.AlembicUpgradeSteps(a.DownRevision, a.Revision)
+		// Merge revisions, branch labels and depends_on: the schema is stamped at every revision
+		// the step starts from (generated empty placeholders), then upgraded (RL-FR-13).
+		steps := lab.AlembicUpgradeSteps(a.StartRevisions(), a.Revision)
 		if down {
-			steps = lab.AlembicDowngradeSteps(a.DownRevision)
+			steps = lab.AlembicDowngradeSteps(a.DownRevisions)
 		}
 		return lab.ToolJob{Tool: lab.ToolAlembic, Image: image, Env: lab.AlembicEnv(), Steps: steps,
-			Files: lab.AlembicFiles(engine, dbHost, path.Base(r.File), data, a.DownRevision)}, nil
+			Files: lab.AlembicFiles(engine, dbHost, path.Base(r.File), data, a.StartRevisions())}, nil
 	}
 	return lab.ToolJob{}, domain.E(domain.CodeUnsupported, "recipe kind %s has no lab runner", r.Kind)
 }

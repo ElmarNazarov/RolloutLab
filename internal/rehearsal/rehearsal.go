@@ -548,6 +548,15 @@ func (s *session) reverse(ctx context.Context, id string) (bool, error) {
 	default:
 		return false, nil
 	}
+	if r.Kind == lab.ToolFlyway {
+		// A Flyway undo (U) or reverse script: the undone script also leaves the schema history,
+		// in the same transaction on PostgreSQL, so a later forward step runs it again (RL-FR-13).
+		forget, err := lab.FlywayForgetSQL(s.dbEngine(), r.File)
+		if err != nil {
+			return false, err
+		}
+		down = strings.TrimRight(down, "\n") + "\n" + forget
+	}
 	if err := s.execStep(ctx, down, true); err != nil {
 		return true, &stepFailure{fmt.Sprintf("reverse %s failed: %v", id, err)}
 	}
