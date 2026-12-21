@@ -16,3 +16,7 @@
 - Open assumptions: the reference images build with the pinned tags and lockfiles (TypeScript and Go sources
   compile with the same toolchains); the lab settles the worker's queue before checkpoints so acknowledged
   events are present (as in the RabbitMQ channel rehearsal). Both are unverified until the Docker suite runs.
+
+## Lab results
+
+All reference rehearsals pass in the Docker lab: TestDockerGoReferenceRehearsal, TestDockerNestJSReferenceRehearsal, TestDockerGoKafkaReferenceRehearsal and TestDockerNestJSWorkerRehearsal reach a tested best plan, and each PR-author order fails an invariant.
