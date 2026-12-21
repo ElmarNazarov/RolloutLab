@@ -4,8 +4,11 @@
 # and lab tests (internal/lab/kind_test.go) against the real API server, installs the Helm chart
 # with worker.labMode=kube, a TLS secret and the RehearsalRun operator, checks that the OIDC egress
 # policy is admitted by the API server, rehearses the warehouse example through the worker pod's
-# kube lab runner and fails unless the verdict is TESTED_PASS. The cluster is deleted at the end
-# (ROLLOUTLAB_KIND_KEEP=1 keeps it). Nothing here talks to a non-kind cluster: the kubeconfig is a
+# kube lab runner and fails unless the verdict is TESTED_PASS, then rehearses the warehouse with an
+# apache/kafka broker, Memcached and delay and stall faults through the API's delay proxy pods
+# (deploy/kind/rehearsal-faults) and fails unless that is TESTED_PASS too, the traces record both
+# proxy faults and proxy pods ran. Image pins carry the VOLUME paths read from the node's image
+# metadata. The cluster is deleted at the end (ROLLOUTLAB_KIND_KEEP=1 keeps it). Nothing here talks to a non-kind cluster: the kubeconfig is a
 # private file written by kind for this cluster only.
 #
 # Needs: docker, kind, kubectl, helm, jq, openssl, curl; go (or docker for a golang container).
@@ -22,6 +25,9 @@ export KUBECONFIG="$WORK/kubeconfig"
 GO_IMAGE="${GO_IMAGE:-golang:1.27.5-bookworm}"
 PG_IMAGE=postgres:17.6-bookworm
 FLYWAY_IMAGE=flyway/flyway:11.14.1
+KAFKA_IMAGE=apache/kafka:3.9.0
+MC_IMAGE=memcached:1.6-alpine
+VOL_IMAGE=rolloutlab-kind/volume-app:e2e
 
 for tool in docker kind kubectl helm jq openssl curl; do
   command -v "$tool" >/dev/null || { echo "kind-e2e: $tool is required" >&2; exit 2; }
@@ -29,10 +35,12 @@ done
 
 pf_pid=""
 watch_pid=""
+proxy_watch_pid=""
 cleanup() {
   status=$?
   [ -n "$pf_pid" ] && kill "$pf_pid" 2>/dev/null || true
   [ -n "$watch_pid" ] && kill "$watch_pid" 2>/dev/null || true
+  [ -n "$proxy_watch_pid" ] && kill "$proxy_watch_pid" 2>/dev/null || true
   if [ "$status" -ne 0 ] && [ -f "$KUBECONFIG" ]; then
     kubectl get pods -A -o wide >&2 || true
     kubectl get ns -l io.rolloutlab.lab >&2 || true
@@ -64,24 +72,63 @@ fi
 # A pulled multi-platform image keeps an index whose other platforms have no local content, which
 # kind's "ctr images import --all-platforms" refuses ("content digest ... not found"). Rebuilding it
 # FROM itself yields a single-platform image under the same name, like the locally built images.
-for img in "$PG_IMAGE" "$FLYWAY_IMAGE"; do
+for img in "$PG_IMAGE" "$FLYWAY_IMAGE" "$KAFKA_IMAGE" "$MC_IMAGE"; do
   docker pull -q "$img"
   printf 'FROM %s\n' "$img" | docker build -q -t "$img" - >/dev/null
 done
+# An application-like image with a VOLUME of its own and a numeric non-root user: the kube lab
+# must make the VOLUME paths recorded with its pin writable (RL-FR-35).
+printf 'FROM %s\nVOLUME /srv/rl-data\nUSER 999:999\n' "$PG_IMAGE" | docker build -q -t "$VOL_IMAGE" - >/dev/null
 step "load images"
-kind load docker-image --name "$CLUSTER" rolloutlab/rolloutlab:dev rolloutlab-example/warehouse-api:v1 rolloutlab-example/warehouse-api:v2 "$PG_IMAGE" "$FLYWAY_IMAGE"
+kind load docker-image --name "$CLUSTER" rolloutlab/rolloutlab:dev rolloutlab-example/warehouse-api:v1 rolloutlab-example/warehouse-api:v2 \
+  "$PG_IMAGE" "$FLYWAY_IMAGE" "$KAFKA_IMAGE" "$MC_IMAGE" "$VOL_IMAGE"
 
 # Pins come from the lab node's own image store: the kube lab runs images by content ID only
 # (imagePullPolicy Never), so the pinned ID is exactly what the node starts.
 LAB_NODE="$CLUSTER-worker"
 pin() { docker exec "$LAB_NODE" crictl inspecti -o json "$1" | jq -er .status.id; }
+# VOLUME paths come from the image configuration in the node's image store (the Kubernetes API
+# cannot read it); whether the image ships content under one is probed on the identical local image
+# (same content ID), in a created, never started container without network (RL-FR-35, RL-FR-11).
+node_volumes() { docker exec "$LAB_NODE" crictl inspecti -o json "$1" | jq -r '(.info.imageSpec.config.Volumes // {}) | keys[]'; }
+pinned_volumes() { # <node ref> <local ref> <pin> -> JSON list of {path, shipsContent}
+  local node_ref="$1" ref="$2" want="$3" id cid p n out='[]'
+  id="$(docker image inspect -f '{{.Id}}' "$ref")"
+  [ "$id" = "$want" ] || { echo "kind-e2e: local $ref is $id but the node runs $want" >&2; return 1; }
+  local paths
+  paths="$(node_volumes "$node_ref")"
+  if [ -n "$paths" ]; then
+    cid="$(docker create --network none --entrypoint /rolloutlab-probe "$ref")"
+    for p in $paths; do
+      n="$(docker cp "$cid:$p" - 2>/dev/null | tar -tf - 2>/dev/null | wc -l || true)"
+      out="$(jq -c --arg p "$p" --argjson ships "$([ "${n:-0}" -gt 1 ] && echo true || echo false)" \
+        '. + [{path: $p} + (if $ships then {shipsContent: true} else {} end)]' <<<"$out")"
+    done
+    docker rm -v "$cid" >/dev/null
+  fi
+  echo "$out"
+}
 PIN_PG="$(pin docker.io/library/$PG_IMAGE)"
 PIN_FW="$(pin docker.io/$FLYWAY_IMAGE)"
 PIN_V1="$(pin docker.io/rolloutlab-example/warehouse-api:v1)"
 PIN_V2="$(pin docker.io/rolloutlab-example/warehouse-api:v2)"
+PIN_KAFKA="$(pin docker.io/$KAFKA_IMAGE)"
+PIN_MC="$(pin docker.io/library/$MC_IMAGE)"
+PIN_VOL="$(pin docker.io/$VOL_IMAGE)"
+PIN_RL="$(pin docker.io/rolloutlab/rolloutlab:dev)"
+VOLS_PG="$(pinned_volumes docker.io/library/$PG_IMAGE "$PG_IMAGE" "$PIN_PG")"
+VOLS_V1="$(pinned_volumes docker.io/rolloutlab-example/warehouse-api:v1 rolloutlab-example/warehouse-api:v1 "$PIN_V1")"
+VOLS_V2="$(pinned_volumes docker.io/rolloutlab-example/warehouse-api:v2 rolloutlab-example/warehouse-api:v2 "$PIN_V2")"
+VOLS_KAFKA="$(pinned_volumes docker.io/$KAFKA_IMAGE "$KAFKA_IMAGE" "$PIN_KAFKA")"
+VOLS_MC="$(pinned_volumes docker.io/library/$MC_IMAGE "$MC_IMAGE" "$PIN_MC")"
+VOL_PATHS="$(node_volumes docker.io/$VOL_IMAGE | paste -sd, -)"
+echo "pinned VOLUMEs: postgres $VOLS_PG, kafka $VOLS_KAFKA, memcached $VOLS_MC, volume image $VOL_PATHS"
+case ",$VOL_PATHS," in *,/srv/rl-data,*) ;; *) echo "kind-e2e: node image metadata of $VOL_IMAGE lacks VOLUME /srv/rl-data ($VOL_PATHS)" >&2; exit 1 ;; esac
 
 step "kind admission and lab tests (internal/lab/kind_test.go)"
-test_env=(ROLLOUTLAB_TEST_KIND=1 ROLLOUTLAB_KIND_CONTEXT="$CTX" ROLLOUTLAB_KIND_POSTGRES_IMAGE="$PIN_PG" ROLLOUTLAB_KIND_FLYWAY_IMAGE="$PIN_FW" CGO_ENABLED=0)
+test_env=(ROLLOUTLAB_TEST_KIND=1 ROLLOUTLAB_KIND_CONTEXT="$CTX" ROLLOUTLAB_KIND_POSTGRES_IMAGE="$PIN_PG" ROLLOUTLAB_KIND_FLYWAY_IMAGE="$PIN_FW" CGO_ENABLED=0
+  ROLLOUTLAB_KIND_KAFKA_IMAGE="$PIN_KAFKA" ROLLOUTLAB_KIND_MEMCACHED_IMAGE="$PIN_MC" ROLLOUTLAB_KIND_PROXY_IMAGE="$PIN_RL"
+  ROLLOUTLAB_KIND_VOLUME_IMAGE="$PIN_VOL" ROLLOUTLAB_KIND_VOLUME_PATHS="$VOL_PATHS")
 if command -v go >/dev/null; then
   env "${test_env[@]}" go test -count=1 -v -run 'TestKind' ./internal/lab/
 else
@@ -170,46 +217,88 @@ helm upgrade --install rolloutlab deploy/helm/rolloutlab -n "$NS" -f "$WORK/valu
 kubectl -n "$NS" rollout status deploy/rolloutlab-operator --timeout 180s
 kubectl -n "$NS" rollout status deploy/rolloutlab-worker --timeout 180s
 
-step "warehouse rehearsal through the worker's kube lab runner"
 W=(kubectl -n "$NS" exec deploy/rolloutlab-worker --)
+
+# rehearse <label> <registry dir in the worker> <home>: rehearses release.yaml through the worker's
+# kube lab runner with a private file store (so the chart's own worker process never claims the
+# campaign) and fails unless the verdict is TESTED_PASS on lab runtime kube, at least one rl-* lab
+# namespace was created during the run (a watch records even a lab that lived for seconds) and every
+# lab namespace is gone afterwards (RL-FR-35).
+rehearse() {
+  local label="$1" dir="$2" home="$3" rc verdict runtime left created
+  kubectl get ns -l io.rolloutlab.lab -o name >"$WORK/ns-before"
+  kubectl get ns -l io.rolloutlab.lab --watch-only -o name >"$WORK/ns-seen" 2>/dev/null &
+  watch_pid=$!
+  set +e
+  "${W[@]}" env -u ROLLOUTLAB_DATABASE_URL_FILE ROLLOUTLAB_HOME="$home" \
+    rolloutlab -o json rehearse --dir "$dir" --spec release.yaml --approve --timeout 40m >"$WORK/result.json"
+  rc=$?
+  set -e
+  verdict="$(jq -r '.verdict // empty' "$WORK/result.json")"
+  runtime="$(jq -r '[.. | objects | .labRuntime? // empty] | first // empty' "$WORK/result.json")"
+  echo "$label: rehearsal exit $rc, verdict ${verdict:-none}, lab runtime ${runtime:-unrecorded}"
+  if [ "$verdict" != TESTED_PASS ]; then
+    jq . "$WORK/result.json" >&2 || cat "$WORK/result.json" >&2
+    echo "kind-e2e: $label: expected TESTED_PASS from the kube lab" >&2
+    exit 1
+  fi
+  if [ "$runtime" != kube ]; then
+    echo "kind-e2e: $label: the result records lab runtime '${runtime:-none}', expected kube" >&2
+    exit 1
+  fi
+  for _ in $(seq 1 60); do
+    left="$(kubectl get ns -l io.rolloutlab.lab -o name | wc -l)"
+    [ "$left" -eq 0 ] && break
+    sleep 2
+  done
+  [ "$left" -eq 0 ] || { echo "kind-e2e: $label: lab namespaces left behind" >&2; kubectl get ns -l io.rolloutlab.lab >&2; exit 1; }
+  kill "$watch_pid" 2>/dev/null || true
+  wait "$watch_pid" 2>/dev/null || true
+  watch_pid=""
+  created="$(sort -u "$WORK/ns-seen" | grep '^namespace/rl-' | grep -vxF -f "$WORK/ns-before" | wc -l || true)"
+  echo "$label: lab namespaces created and deleted during the rehearsal: $created"
+  [ "$created" -ge 1 ] || { echo "kind-e2e: $label: no rl-* lab namespace was created during the rehearsal" >&2; exit 1; }
+  CREATED="$created"
+}
+
+step "warehouse rehearsal through the worker's kube lab runner"
 "${W[@]}" rm -rf /tmp/e2e-warehouse /tmp/e2e-home
 "${W[@]}" cp -r /opt/rolloutlab/examples/warehouse /tmp/e2e-warehouse
-printf '{"images": {"api-v1": "%s", "api-v2": "%s", "postgres-17": "%s"}}\n' "$PIN_V1" "$PIN_V2" "$PIN_PG" |
+jq -n --arg v1 "$PIN_V1" --arg v2 "$PIN_V2" --arg pg "$PIN_PG" \
+  --argjson vv1 "$VOLS_V1" --argjson vv2 "$VOLS_V2" --argjson vpg "$VOLS_PG" \
+  '{images: {"api-v1": $v1, "api-v2": $v2, "postgres-17": $pg}, volumes: {"api-v1": $vv1, "api-v2": $vv2, "postgres-17": $vpg}}' |
   kubectl -n "$NS" exec -i deploy/rolloutlab-worker -- tee /tmp/e2e-warehouse/rolloutlab.lock.json >/dev/null
-# Lab namespaces the rehearsal creates: a watch records every rl-* namespace added during the run,
-# so even a lab that lived for seconds is evidence that the kube runtime ran (RL-FR-35).
-kubectl get ns -l io.rolloutlab.lab -o name >"$WORK/ns-before"
-kubectl get ns -l io.rolloutlab.lab --watch-only -o name >"$WORK/ns-seen" 2>/dev/null &
-watch_pid=$!
-# A private file store for this run, so the chart's own worker process never claims the campaign.
-set +e
-"${W[@]}" env -u ROLLOUTLAB_DATABASE_URL_FILE ROLLOUTLAB_HOME=/tmp/e2e-home \
-  rolloutlab -o json rehearse --dir /tmp/e2e-warehouse --spec release.yaml --approve --timeout 40m >"$WORK/result.json"
-rc=$?
-set -e
-verdict="$(jq -r '.verdict // empty' "$WORK/result.json")"
-runtime="$(jq -r '[.. | objects | .labRuntime? // empty] | first // empty' "$WORK/result.json")"
-echo "rehearsal exit $rc, verdict ${verdict:-none}, lab runtime ${runtime:-unrecorded}"
-if [ "$verdict" != TESTED_PASS ]; then
-  jq . "$WORK/result.json" >&2 || cat "$WORK/result.json" >&2
-  echo "kind-e2e: expected TESTED_PASS from the kube lab" >&2
-  exit 1
-fi
-if [ "$runtime" != kube ]; then
-  echo "kind-e2e: the result records lab runtime '${runtime:-none}', expected kube" >&2
-  exit 1
-fi
+rehearse warehouse /tmp/e2e-warehouse /tmp/e2e-home
+WAREHOUSE_CREATED="$CREATED"
 
-step "lab namespaces are torn down"
-for _ in $(seq 1 60); do
-  left="$(kubectl get ns -l io.rolloutlab.lab -o name | wc -l)"
-  [ "$left" -eq 0 ] && break
-  sleep 2
+step "fault rehearsal: Kafka, Memcached, delay and stall through delay proxy pods (deploy/kind/rehearsal-faults)"
+"${W[@]}" rm -rf /tmp/e2e-faults /tmp/e2e-faults-home
+"${W[@]}" cp -r /opt/rolloutlab/examples/warehouse /tmp/e2e-faults
+for f in rolloutlab.yaml deploy/compose.v1.yaml deploy/compose.v2.yaml workloads/warehouse-flow-v1.yaml; do
+  kubectl -n "$NS" exec -i deploy/rolloutlab-worker -- tee "/tmp/e2e-faults/$f" <"deploy/kind/rehearsal-faults/$f" >/dev/null
 done
-[ "$left" -eq 0 ] || { echo "kind-e2e: lab namespaces left behind" >&2; kubectl get ns -l io.rolloutlab.lab >&2; exit 1; }
-kill "$watch_pid" 2>/dev/null || true
-wait "$watch_pid" 2>/dev/null || true
-created="$(sort -u "$WORK/ns-seen" | grep '^namespace/rl-' | grep -vxF -f "$WORK/ns-before" | wc -l || true)"
-echo "lab namespaces created and deleted during the rehearsal: $created"
-[ "$created" -ge 1 ] || { echo "kind-e2e: no rl-* lab namespace was created during the rehearsal" >&2; exit 1; }
-echo "kind-e2e: ok (TESTED_PASS recorded on lab runtime kube, $created lab namespace(s) created and deleted, chart with TLS and operator, restricted lab objects admitted)"
+jq -n --arg v1 "$PIN_V1" --arg v2 "$PIN_V2" --arg pg "$PIN_PG" --arg kf "$PIN_KAFKA" --arg mc "$PIN_MC" \
+  --argjson vv1 "$VOLS_V1" --argjson vv2 "$VOLS_V2" --argjson vpg "$VOLS_PG" --argjson vkf "$VOLS_KAFKA" --argjson vmc "$VOLS_MC" \
+  '{images: {"api-v1": $v1, "api-v2": $v2, "postgres-17": $pg, "kafka-3": $kf, "memcached-1": $mc},
+    volumes: {"api-v1": $vv1, "api-v2": $vv2, "postgres-17": $vpg, "kafka-3": $vkf, "memcached-1": $vmc}}' |
+  kubectl -n "$NS" exec -i deploy/rolloutlab-worker -- tee /tmp/e2e-faults/rolloutlab.lock.json >/dev/null
+# Every delay proxy pod the runs start is recorded, so the faults are known to have gone through
+# proxy pods on the cluster.
+kubectl get pods -A -l io.rolloutlab.role=proxy --watch-only -o name >"$WORK/proxies-seen" 2>/dev/null &
+proxy_watch_pid=$!
+rehearse faults /tmp/e2e-faults /tmp/e2e-faults-home
+FAULTS_CREATED="$CREATED"
+kill "$proxy_watch_pid" 2>/dev/null || true
+wait "$proxy_watch_pid" 2>/dev/null || true
+proxy_watch_pid=""
+proxies="$(sort -u "$WORK/proxies-seen" | grep -c '^pod/' || true)"
+echo "faults: delay proxy pods started: $proxies"
+[ "$proxies" -ge 1 ] || { echo "kind-e2e: faults: no delay proxy pod ran" >&2; exit 1; }
+# The run traces (file store of this run) record both faults as injected through the proxy.
+for mode in "mode proxy-latency: added 150 ms latency" "mode proxy-stall: held all traffic forwarded through the delay proxy"; do
+  if ! "${W[@]}" grep -rqF "$mode" /tmp/e2e-faults-home; then
+    echo "kind-e2e: faults: no trace records '$mode'" >&2
+    exit 1
+  fi
+done
+echo "kind-e2e: ok (TESTED_PASS on lab runtime kube for the warehouse ($WAREHOUSE_CREATED lab namespace(s)) and for the fault rehearsal with Kafka, Memcached, proxy delay and proxy stall ($FAULTS_CREATED lab namespace(s), $proxies proxy pod(s)); chart with TLS and operator; restricted lab objects admitted)"

@@ -1,0 +1,43 @@
+# Warehouse workload with faults for the kind rehearsal (RL-FR-35, RL-FR-19): a delay through the
+# API's delay proxy pod and a stall that holds all traffic in it.
+apiVersion: rolloutlab.io/v1
+kind: Workload
+id: warehouse-flow-v1
+seed: 10482
+actors:
+  - id: shopper
+    target: api
+    perVersion: true
+    actions:
+      - id: create-order
+        kind: http
+        method: POST
+        path: /orders
+        weight: 3
+        body: {sku: "$pick:sku-1|sku-2|sku-3", qty: "$int:1|5"}
+        expectStatus: [201]
+        ack: {idField: id, table: orders, fields: [sku, qty]}
+      - id: read-order
+        kind: http
+        method: GET
+        path: /orders/$ledger.id
+        weight: 2
+        expectStatus: [200]
+        compare: [sku, qty]
+      - id: reject-bad-qty
+        kind: http
+        method: POST
+        path: /orders
+        weight: 1
+        body: {sku: sku-1, qty: "$int:0|0"}
+        expectStatus: [422]
+        intentionalReject: [422]
+schedule:
+  perStep: 12
+  warmup: 3
+  concurrency: 2
+  maxRps: 50
+  minActionsPerVersion: 3
+faults:
+  - {id: slow-api, kind: delay, target: api, atStep: 1, durationMs: 3000, latencyMs: 150, jitterMs: 20}
+  - {id: stall-api, kind: stall, target: api, atStep: 2, durationMs: 1500}
