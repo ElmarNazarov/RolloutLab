@@ -68,16 +68,20 @@ example-images:
     for v in v1 v2 v2-compatible; do docker build -q --build-arg VERSION=$v -t rolloutlab-example/grpc-orders:$v examples/grpc-contracts/app; done
     docker pull -q postgres:17.6-bookworm
 
-# Images of the Go net/http (with RabbitMQ worker) and NestJS reference projects (RL-FR-12, RL-FR-16).
+# Images of the Go net/http (with RabbitMQ and Kafka workers) and NestJS (API and RabbitMQ worker)
+# reference projects (RL-FR-12, RL-FR-16).
 reference-images:
     docker build -q -t rolloutlab-example/warehouse-go-api:v1 examples/warehouse-go/app/v1
     docker build -q -t rolloutlab-example/warehouse-go-api:v2 examples/warehouse-go/app/v2
     docker build -q -t rolloutlab-example/warehouse-go-worker:v1 examples/warehouse-go/worker/v1
     docker build -q -t rolloutlab-example/warehouse-go-worker:v2 examples/warehouse-go/worker/v2
+    docker build -q -t rolloutlab-example/warehouse-go-kafka-worker:v1 examples/warehouse-go-kafka/worker/v1
+    docker build -q -t rolloutlab-example/warehouse-go-kafka-worker:v2 examples/warehouse-go-kafka/worker/v2
     docker build -q -t rolloutlab-example/warehouse-nestjs-api:v1 examples/warehouse-nestjs/app/v1
     docker build -q -t rolloutlab-example/warehouse-nestjs-api:v2 examples/warehouse-nestjs/app/v2
     docker pull -q postgres:17.6-bookworm
     docker pull -q rabbitmq:4.0-alpine
+    docker pull -q apache/kafka:3.9.0
 
 lint:
     cargo fmt --all --check

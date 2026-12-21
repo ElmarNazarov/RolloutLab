@@ -1,0 +1,11 @@
+apiVersion: rolloutlab.io/v1
+kind: Invariant
+id: events-consumed-v1
+version: 1
+domain: message
+source: {kind: declared, reference: examples/warehouse-go-kafka}
+# Every produced OrderCreated.v1 event is consumed and its offset committed by the worker's group
+# once the window settles (lag per partition from the broker's committed offsets, RL-FR-16).
+observation: queueLag
+expect:
+  queueLag: {max: 0}

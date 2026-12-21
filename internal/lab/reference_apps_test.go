@@ -59,6 +59,34 @@ func TestGoReferenceAppManifest(t *testing.T) {
 	}
 }
 
+// RL-FR-11, RL-FR-12, RL-FR-16: the Go Kafka variant builds old and new templates of the API and the
+// Kafka worker next to an apache/kafka broker the lab drives (compose-pg-kafka); the worker reaches
+// the broker by its in-lab alias and gets the lab DSN; nothing is left unmodelled.
+func TestGoKafkaReferenceAppManifest(t *testing.T) {
+	m, notes := exampleManifest(t, "warehouse-go-kafka")
+	if len(Unmodeled(notes)) != 0 {
+		t.Fatalf("unmodelled components: %v", notes)
+	}
+	byName := map[string]ContainerDecl{}
+	for _, c := range m.Containers {
+		byName[c.Name] = c
+	}
+	for _, n := range []string{DBHost, "kafka", "api-old", "api-new", "worker-old", "worker-new"} {
+		if _, ok := byName[n]; !ok {
+			t.Fatalf("container %s missing: %+v", n, m.Containers)
+		}
+	}
+	if k := byName["kafka"]; k.Engine != EngineKafka || k.Port != KafkaPort {
+		t.Fatalf("broker: %+v", k)
+	}
+	for _, n := range []string{"worker-old", "worker-new"} {
+		w := byName[n]
+		if w.Role != "worker" || w.Port != 8081 || w.Health != "/healthz" || w.Env["DATABASE_URL"] != DSN() || w.Env["KAFKA_BROKERS"] != "kafka:9092" {
+			t.Fatalf("worker template: %+v", w)
+		}
+	}
+}
+
 // RL-FR-11, RL-FR-12: the NestJS reference project builds the same manifest shape as the FastAPI one.
 func TestNestJSReferenceAppManifest(t *testing.T) {
 	m, notes := exampleManifest(t, "warehouse-nestjs")

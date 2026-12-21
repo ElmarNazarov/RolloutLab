@@ -34,8 +34,8 @@ func exampleIR(t *testing.T, dir string) (*IR, []ModelGap) {
 }
 
 // RL-FR-07, RL-FR-10: the reference projects compile to a model without unknowns or coverage gaps:
-// NestJS with one service like the FastAPI warehouse, Go with the API, the worker and the
-// orders.created queue.
+// NestJS with one service like the FastAPI warehouse, Go (RabbitMQ and Kafka workers) with the API,
+// the worker and the orders.created channel.
 func TestReferenceAppsIR(t *testing.T) {
 	ns, gaps := exampleIR(t, "warehouse-nestjs")
 	if len(gaps) != 0 || len(ns.Model.Unknowns) != 0 || len(ns.Model.Services) != 1 || len(ns.Model.Migrations) != 3 {
@@ -44,6 +44,10 @@ func TestReferenceAppsIR(t *testing.T) {
 	gm, gaps := exampleIR(t, "warehouse-go")
 	if len(gaps) != 0 || len(gm.Model.Unknowns) != 0 || len(gm.Model.Services) != 2 || len(gm.Model.Channels) != 1 || gm.Model.Channels[0].Name != "orders.created" {
 		t.Fatalf("go model %+v gaps %+v", gm.Model, gaps)
+	}
+	km, gaps := exampleIR(t, "warehouse-go-kafka")
+	if len(gaps) != 0 || len(km.Model.Unknowns) != 0 || len(km.Model.Services) != 2 || len(km.Model.Channels) != 1 || km.Model.Channels[0].Name != "orders.created" {
+		t.Fatalf("go kafka model %+v gaps %+v", km.Model, gaps)
 	}
 }
 
@@ -58,6 +62,7 @@ func TestPlanReferenceApps(t *testing.T) {
 	}{
 		{"warehouse-nestjs", []string{"migrate:expand_orders", "deploy:api", "deploy:api", "migrate:populate_shipping_status", "migrate:remove_old_status"}},
 		{"warehouse-go", []string{"migrate:expand_orders", "deploy:api", "deploy:api", "deploy:worker", "migrate:populate_shipping_status", "migrate:remove_old_status"}},
+		{"warehouse-go-kafka", []string{"migrate:expand_orders", "deploy:api", "deploy:api", "deploy:worker", "migrate:populate_shipping_status", "migrate:remove_old_status"}},
 	} {
 		ir, _ := exampleIR(t, c.dir)
 		res, _, err := p.Plan(context.Background(), ir, false)

@@ -121,3 +121,54 @@ func TestDockerGoReferenceRehearsal(t *testing.T) {
 	cp, r, _ := pr.FirstFailure()
 	t.Logf("pr-author first failure after %d steps: %s %s", cp.AfterSteps, r.Invariant, r.Detail)
 }
+
+// RL-FR-12, RL-FR-16, RL-T-11, RL-T-12: the Go Kafka variant rehearses the same release in a
+// compose-pg-kafka lab: OrderCreated.v1 events (JSON, keyed by order id, duplicates allowed) are
+// produced to a three-partition topic and consumed by the old and new worker in one consumer group
+// that commits offsets only after the write. The planned order passes with every window's lag back
+// at zero (events-consumed-v1), and the pull request's migrate-first order is observed unsafe.
+func TestDockerGoKafkaReferenceRehearsal(t *testing.T) {
+	env := referenceEnv(t, "warehouse-go-kafka")
+	if rt := env.Runtime.(*lab.DockerRuntime); rt.Self == "" {
+		t.Skip("must run inside a container attached to lab networks")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	defer cancel()
+	tr := env.Run(ctx, goBest, RunOptions{LabID: labID("t-gokafka-best-")})
+	if st := tr.Status(); st != oracle.Pass {
+		logCheckpoints(t, tr)
+		t.Fatalf("best plan: %s infra=%s failure=%s", st, tr.InfraError, tr.Failure)
+	}
+	published := 0
+	for _, o := range tr.Outcomes {
+		if o.Kind == "publish" {
+			if o.Class != workload.OK {
+				t.Fatalf("publish outcome %+v", o)
+			}
+			published++
+		}
+	}
+	if published == 0 {
+		t.Fatal("no OrderCreated.v1 event was produced to the worker's topic")
+	}
+	lagChecked := 0
+	for _, c := range tr.Checkpoints {
+		for _, r := range c.Results {
+			if r.Invariant == "events-consumed-v1" {
+				if r.Status != oracle.Pass {
+					t.Fatalf("cp %d: %+v", c.AfterSteps, r)
+				}
+				lagChecked++
+			}
+		}
+	}
+	if lagChecked == 0 {
+		t.Fatal("consumer-group lag was never judged")
+	}
+	pr := env.Run(ctx, env.Spec.Candidates[0].Actions, RunOptions{LabID: labID("t-gokafka-pr-"), StopOnFail: true})
+	if st := pr.Status(); st != oracle.Fail {
+		t.Fatalf("pr-author order: %s infra=%s", st, pr.InfraError)
+	}
+	cp, r, _ := pr.FirstFailure()
+	t.Logf("pr-author first failure after %d steps: %s %s", cp.AfterSteps, r.Invariant, r.Detail)
+}

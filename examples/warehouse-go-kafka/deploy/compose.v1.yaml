@@ -1,0 +1,47 @@
+# Topology of revision v1 (input to the importer; the lab never runs this file verbatim).
+services:
+  postgres:
+    image: postgres:17.6-bookworm
+    labels:
+      rolloutlab.io/role: database
+      rolloutlab.io/owner: platform
+    environment:
+      POSTGRES_USER: app
+      POSTGRES_PASSWORD: app-lab-only
+      POSTGRES_DB: app
+  kafka:
+    image: apache/kafka:3.9.0
+    labels:
+      rolloutlab.io/role: broker
+      rolloutlab.io/owner: platform
+  api:
+    image: rolloutlab-example/warehouse-go-api:v1
+    depends_on: [postgres]
+    environment:
+      DATABASE_URL: postgresql://app:app-lab-only@postgres:5432/app
+    deploy:
+      replicas: 2
+      update_config:
+        parallelism: 1
+        order: start-first
+    labels:
+      rolloutlab.io/kind: http
+      rolloutlab.io/owner: team-orders
+      rolloutlab.io/port: "8000"
+      rolloutlab.io/health: /healthz
+  worker:
+    image: rolloutlab-example/warehouse-go-kafka-worker:v1
+    depends_on: [postgres, kafka]
+    environment:
+      DATABASE_URL: postgresql://app:app-lab-only@postgres:5432/app
+      KAFKA_BROKERS: kafka:9092
+    deploy:
+      replicas: 1
+      update_config:
+        parallelism: 1
+        order: stop-first
+    labels:
+      rolloutlab.io/role: worker
+      rolloutlab.io/owner: team-orders
+      rolloutlab.io/port: "8081"
+      rolloutlab.io/health: /healthz
