@@ -1,6 +1,7 @@
 package inventory
 
 import (
+	"bytes"
 	"fmt"
 	"regexp"
 	"sort"
@@ -443,24 +444,40 @@ func ScanSource(files map[string][]byte, commit string, s *Schema) Usage {
 	}
 	sort.Strings(paths)
 	for _, p := range paths {
-		src := string(files[p])
 		if !isSourceFile(p) {
 			continue
 		}
-		for _, loc := range reStrLit.FindAllStringSubmatchIndex(src, -1) {
+		// Scan the bytes in place: no copy of the (possibly tens of MiB) file, matches are found one
+		// at a time and line numbers are counted incrementally, so the scan is linear in the file size.
+		src := files[p]
+		pos, line, counted := 0, 1, 0 // counted: offset up to which newlines are already in line
+		for pos < len(src) {
+			rel := reStrLit.FindSubmatchIndex(src[pos:])
+			if rel == nil {
+				break
+			}
+			loc := make([]int, len(rel))
+			for i, v := range rel {
+				if v >= 0 {
+					v += pos
+				}
+				loc[i] = v
+			}
+			pos = loc[1]
 			var lit string
 			for g := 2; g < len(loc); g += 2 {
 				if loc[g] >= 0 {
-					lit = src[loc[g]:loc[g+1]]
+					lit = string(src[loc[g]:loc[g+1]])
 					break
 				}
 			}
 			if !reSQLHead.MatchString(lit) {
 				continue
 			}
-			line := strings.Count(src[:loc[0]], "\n") + 1
+			line += bytes.Count(src[counted:loc[0]], []byte{'\n'})
+			counted = loc[0]
 			ref := fmt.Sprintf("%s@%s:%d", p, short(commit), line)
-			if reDynamic.MatchString(lit) || reDynamic.MatchString(src[loc[0]:min(len(src), loc[1]+3)]) {
+			if reDynamic.MatchString(lit) || reDynamic.Match(src[loc[0]:min(len(src), loc[1]+3)]) {
 				u.Dynamic = append(u.Dynamic, ref)
 				continue
 			}
