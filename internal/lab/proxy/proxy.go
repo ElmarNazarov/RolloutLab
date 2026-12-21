@@ -35,11 +35,18 @@ type Latency struct {
 // FormatState renders a latency as state file content.
 func FormatState(l Latency) []byte { return []byte(fmt.Sprintf("%d %d\n", l.Ms, l.JitterMs)) }
 
-// ParseState parses state file content: two integers in [0, MaxMs].
+// ParseState parses state file content: two integers in [0, MaxMs], optionally followed by a
+// numeric generation the serving proxy acknowledges (SetAndWait).
 func ParseState(b []byte) (Latency, error) {
 	f := strings.Fields(string(b))
+	if len(f) == 3 {
+		if g, err := strconv.ParseUint(f[2], 10, 64); err != nil || strconv.FormatUint(g, 10) != f[2] {
+			return Latency{}, fmt.Errorf("state: generation %q is not a number", f[2])
+		}
+		f = f[:2]
+	}
 	if len(f) != 2 {
-		return Latency{}, errors.New("state: want \"<latencyMs> <jitterMs>\"")
+		return Latency{}, errors.New("state: want \"<latencyMs> <jitterMs> [generation]\"")
 	}
 	var v [2]int
 	for i, s := range f {
@@ -53,15 +60,41 @@ func ParseState(b []byte) (Latency, error) {
 }
 
 // WriteState replaces the state file atomically (temporary file and rename).
-func WriteState(path string, l Latency) error {
+func WriteState(path string, l Latency) error { return writeAtomic(path, FormatState(l)) }
+
+func writeAtomic(path string, b []byte) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
 	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, FormatState(l), 0o644); err != nil {
+	if err := os.WriteFile(tmp, b, 0o644); err != nil {
 		return err
 	}
 	return os.Rename(tmp, path)
+}
+
+// AppliedPath is where the serving proxy acknowledges the state content it applied.
+func AppliedPath(state string) string { return state + ".applied" }
+
+// SetAndWait writes a latency with a fresh generation and returns once the serving proxy has applied
+// it (Watch acknowledges the exact content), so the latency is in force when it returns. A proxy that
+// does not acknowledge it within timeout is an error (RL-FR-19: a latency is never reported as set
+// when it is not).
+func SetAndWait(path string, l Latency, timeout time.Duration) error {
+	content := []byte(fmt.Sprintf("%d %d %d\n", l.Ms, l.JitterMs, time.Now().UnixNano()))
+	if err := writeAtomic(path, content); err != nil {
+		return err
+	}
+	deadline := time.Now().Add(timeout)
+	for {
+		if b, err := os.ReadFile(AppliedPath(path)); err == nil && string(b) == string(content) {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("latency %d ms / jitter %d ms not applied by the proxy within %s", l.Ms, l.JitterMs, timeout)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
 }
 
 // Route is one forwarded port: Listen (":port") to Upstream ("host:port").
@@ -125,15 +158,22 @@ func (p *Proxy) delay() time.Duration {
 	return time.Duration(ms) * time.Millisecond
 }
 
-// Watch polls the state file and applies every valid latency it finds; invalid content keeps the
-// last valid latency.
+// Watch polls the state file and applies every valid latency it finds, then acknowledges the
+// applied content in AppliedPath; invalid content keeps the last valid latency and is not
+// acknowledged.
 func (p *Proxy) Watch(ctx context.Context, path string, every time.Duration) {
 	t := time.NewTicker(every)
 	defer t.Stop()
+	var acked string
 	for {
 		if b, err := os.ReadFile(path); err == nil {
-			if l, err := ParseState(b); err == nil && l != p.Current() {
-				p.Set(l)
+			if l, err := ParseState(b); err == nil {
+				if l != p.Current() {
+					p.Set(l)
+				}
+				if string(b) != acked && writeAtomic(AppliedPath(path), b) == nil {
+					acked = string(b)
+				}
 			}
 		}
 		select {

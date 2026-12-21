@@ -226,7 +226,7 @@ func TestStateParse(t *testing.T) {
 			t.Fatalf("round trip %+v: %+v %v", got, back, err)
 		}
 	}
-	for _, in := range []string{"", "abc", "-1 0", "1 -1", "60001 0", "0 60001", "1 2 3", "1"} {
+	for _, in := range []string{"", "abc", "-1 0", "1 -1", "60001 0", "0 60001", "1 2 3 4", "1 2 -3", "1 2 03", "1"} {
 		if _, err := ParseState([]byte(in)); err == nil {
 			t.Fatalf("ParseState(%q) accepted", in)
 		}
@@ -239,5 +239,36 @@ func TestStateParse(t *testing.T) {
 		if _, err := ParseRoute(in); err == nil {
 			t.Fatalf("ParseRoute(%q) accepted", in)
 		}
+	}
+}
+
+// RL-FR-19: setting a latency returns only once the serving proxy has applied it (it acknowledges
+// the state's generation), so traffic right after the set already carries the latency; a proxy that
+// never applies it makes the set fail instead of reporting a latency that is not in force.
+func TestSetWaitsForProxy(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "latency")
+	if err := WriteState(path, Latency{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := SetAndWait(path, Latency{Ms: 300}, 300*time.Millisecond); err == nil {
+		t.Fatal("set without a serving proxy must fail")
+	}
+	p := New(1)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go p.Watch(ctx, path, 150*time.Millisecond)
+	for _, l := range []Latency{{Ms: 300}, {Ms: 300, JitterMs: 20}, {}} {
+		if err := SetAndWait(path, l, 3*time.Second); err != nil {
+			t.Fatal(err)
+		}
+		if got := p.Current(); got != l {
+			t.Fatalf("set returned before the proxy applied %+v: current %+v", l, got)
+		}
+	}
+	if l, err := ParseState([]byte("250 10 1734800000000000001\n")); err != nil || l != (Latency{Ms: 250, JitterMs: 10}) {
+		t.Fatalf("state with generation: %+v %v", l, err)
+	}
+	if _, err := ParseState([]byte("250 10 x\n")); err == nil {
+		t.Fatal("non-numeric generation accepted")
 	}
 }

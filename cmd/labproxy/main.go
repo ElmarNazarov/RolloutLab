@@ -95,7 +95,8 @@ func set(args []string) {
 	if err != nil {
 		fail("set: " + err.Error())
 	}
-	if err := proxy.WriteState(*state, l); err != nil {
+	// Returns only once the serving proxy applied the latency (RL-FR-19).
+	if err := proxy.SetAndWait(*state, l, 5*time.Second); err != nil {
 		fail("set: " + err.Error())
 	}
 }
