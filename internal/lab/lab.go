@@ -36,15 +36,15 @@ const (
 )
 
 type ContainerDecl struct {
-	Name     string            `json:"name"`
-	Image    string            `json:"image"`
-	Role     string            `json:"role"`
-	Service  string            `json:"service,omitempty"`
-	Version  string            `json:"version,omitempty"`
-	Env      map[string]string `json:"env,omitempty"`
-	Command  []string          `json:"command,omitempty"`
-	Port     int               `json:"port,omitempty"`
-	Health   string            `json:"health,omitempty"`
+	Name    string            `json:"name"`
+	Image   string            `json:"image"`
+	Role    string            `json:"role"`
+	Service string            `json:"service,omitempty"`
+	Version string            `json:"version,omitempty"`
+	Env     map[string]string `json:"env,omitempty"`
+	Command []string          `json:"command,omitempty"`
+	Port    int               `json:"port,omitempty"`
+	Health  string            `json:"health,omitempty"`
 	// Protocol grpc makes readiness a grpc.health.v1 check instead of an HTTP probe (RL-FR-15).
 	Protocol string   `json:"protocol,omitempty"`
 	MemoryMB int      `json:"memoryMb,omitempty"`
