@@ -34,11 +34,27 @@ First complete build against the Master specification 1.0-draft (2026-11-20).
   actions and `grpc.health.v1` readiness (RL-FR-15).
 - Reference apps: Go net/http API with a RabbitMQ worker and a NestJS API sharing the warehouse
   release; inventory recognises their routes and message producers and consumers (RL-FR-04, RL-FR-12).
+- Reference workers: Go Kafka worker (franz-go consumer group, offsets committed after the idempotent
+  insert) and NestJS RabbitMQ worker with manual acks; `rolloutlab init --example` offers every reference
+  project (RL-FR-12, RL-FR-16, RL-FR-29).
+- Migrations: Flyway repeatable and undo scripts, Alembic merge, branch and `depends_on` revisions,
+  resumable batched backfill on MySQL, Flyway and Alembic runner pods on Kubernetes under restricted Pod
+  Security, atomic MySQL restore through a verified scratch load and one `RENAME TABLE` swap (RL-FR-13).
+- Kubernetes lab: proxy delay and stall, Kafka, Memcached and network-policy partitions on kind;
+  pinned images are checked for shipped VOLUME content on the node (RL-FR-35).
+- RolloutBench OSS scenarios from umami (MIT), miniflux (Apache-2.0) and supabase/auth (MIT) at pinned
+  upstream commits with vendored files and a verifying fetch script; comparison with squawk, eugene and
+  pgroll on the same migrations (RL-NFR-06, RL-T-08).
+- Release workflow: multi-platform binaries and container image, keyless cosign signatures, SPDX SBOMs and
+  build provenance (RL-FR-36, SD-11).
 
 ### Verified
 - Full warehouse campaign from the container image: planned order `TESTED_PASS` (two matching
   runs, rollback tested at step 2, forward at step 4); the pull-request order `OBSERVED_UNSAFE`
   after 3 steps; bundle replay reproduces the verdict.
+- umami v2.10.2 to v2.11.0 go/no-go in the Docker lab: the upstream order is `OBSERVED_UNSAFE`, the
+  planned order (add column, roll, backfill, NOT NULL) is `TESTED_PASS` with rollback tested at steps 2
+  and 4. For miniflux and supabase/auth no order passes without a code change.
 
 ### Changed
 - Source files under a project's `sourcePaths` are analysed and snapshotted up to a server-side hard cap
