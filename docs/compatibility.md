@@ -29,6 +29,7 @@ reports unsupported inputs as `UNSUPPORTED` rather than guessing.
 | Kafka channels | model only (`UNSUPPORTED` in the lab) |
 | Redis-protocol caches | run in the lab: invalidation steps; other caches are `UNKNOWN` |
 | Feature flags | toggles are mirrored to the lab cache and flags table; no external flag service |
+| Faults (`compose-pg*`) | `crash` and `partialBackfill`; `delay`: TCP latency (`latencyMs`, optional `jitterMs`) per direction through a lab-owned delay proxy on the target's declared ports (ADR 0007; no UDP, packet loss or bandwidth limits); `stall`: target paused; `timeout`: target partitioned; `workerInterrupt`: one replica of an in-scope service or worker killed mid-window, restarted at once (single replica) or after the window (several), verified by an `ackedPresent` invariant (without one: `UNSUPPORTED`). The `delay` proxy needs the `rolloutlab-labproxy` binary next to `rolloutlab` or `ROLLOUTLAB_LABPROXY`; without it delays are `UNSUPPORTED` |
 
 ## Migration recipe kinds
 

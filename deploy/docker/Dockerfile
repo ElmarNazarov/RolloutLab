@@ -1,4 +1,5 @@
-# RolloutLab control plane image: single `rolloutlab` binary (API, worker, MCP, CLI) + planner.
+# RolloutLab control plane image: single `rolloutlab` binary (API, worker, MCP, CLI) + planner, and the
+# lab delay proxy the worker builds its proxy image from (RL-FR-19, ADR 0007).
 # Build: docker build -f deploy/docker/Dockerfile -t rolloutlab/rolloutlab:dev .
 FROM rust:1.100.1-bookworm AS planner
 WORKDIR /src
@@ -16,13 +17,14 @@ COPY schemas ./schemas
 COPY examples ./examples
 ARG VERSION=0.1.0-dev
 RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X github.com/rolloutlab/rolloutlab/internal/boot.Version=${VERSION}" -o /out/rolloutlab ./cmd/rolloutlab \
- && CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o /out/rolloutlab-operator ./cmd/operator
+ && CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o /out/rolloutlab-operator ./cmd/operator \
+ && CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o /out/rolloutlab-labproxy ./cmd/labproxy
 
 FROM debian:bookworm-slim
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates && rm -rf /var/lib/apt/lists/* \
  && useradd --system --uid 10001 --home /var/lib/rolloutlab rolloutlab && mkdir -p /var/lib/rolloutlab && chown rolloutlab /var/lib/rolloutlab
 COPY --from=planner /src/target/release/rolloutlab-planner /usr/local/bin/rolloutlab-planner
-COPY --from=control /out/rolloutlab /out/rolloutlab-operator /usr/local/bin/
+COPY --from=control /out/rolloutlab /out/rolloutlab-operator /out/rolloutlab-labproxy /usr/local/bin/
 COPY examples /opt/rolloutlab/examples
 ENV ROLLOUTLAB_HOME=/var/lib/rolloutlab ROLLOUTLAB_PLANNER=/usr/local/bin/rolloutlab-planner
 USER 10001

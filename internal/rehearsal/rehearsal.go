@@ -175,7 +175,13 @@ func (e *Env) service(name string) *inventory.Service {
 func (s *session) targets(svc, ver string) []workload.Target {
 	var out []workload.Target
 	for _, in := range s.l.Replicas(svc, ver) {
-		out = append(out, workload.Target{Service: svc, Version: in.Version, Replica: in.Alias, BaseURL: fmt.Sprintf("http://%s:%d", in.Host, in.Port)})
+		// A replica fronted by a delay proxy is driven through it, so the driver's requests see the
+		// latency of a delay fault too (RL-FR-19).
+		host := in.Host
+		if in.Proxy != nil {
+			host = in.Proxy.Host
+		}
+		out = append(out, workload.Target{Service: svc, Version: in.Version, Replica: in.Alias, BaseURL: fmt.Sprintf("http://%s:%d", host, in.Port)})
 	}
 	return out
 }
@@ -309,6 +315,9 @@ type unhealthyError struct{ err error }
 func (e *unhealthyError) Error() string { return e.err.Error() }
 func (e *unhealthyError) Unwrap() error { return e.err }
 
+// healthTimeout bounds the wait for a started replica to become healthy.
+var healthTimeout = 90 * time.Second
+
 func (s *session) waitHealthy(ctx context.Context, in *lab.Instance) error {
 	d, _ := s.l.Decl(s.decl(in.Service, in.Version))
 	path := d.Health
@@ -319,7 +328,7 @@ func (s *session) waitHealthy(ctx context.Context, in *lab.Instance) error {
 	hosts := &workload.LabHosts{}
 	hosts.Allow(net.JoinHostPort(in.Host, strconv.Itoa(in.Port)))
 	c := workload.NewLabClient(2*time.Second, hosts)
-	deadline := time.Now().Add(90 * time.Second)
+	deadline := time.Now().Add(healthTimeout)
 	for time.Now().Before(deadline) {
 		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, probe, nil)
 		if resp, err := c.Do(req); err == nil {
@@ -520,25 +529,6 @@ type stepFailure struct{ msg string }
 
 func (e *stepFailure) Error() string { return e.msg }
 
-// fault injection at a step boundary (kill one replica abruptly; it is replaced by the same version).
-func (s *session) faults(ctx context.Context, step int) {
-	for _, f := range s.env.Workload.Faults {
-		if faultKind(f.Kind) != "crash" || f.AtStep != step {
-			continue
-		}
-		reps := s.l.Replicas(f.Target, "")
-		if len(reps) == 0 {
-			continue
-		}
-		victim := reps[0]
-		if err := s.env.Runtime.Kill(ctx, s.l, victim); err == nil {
-			s.markInjected(f.ID)
-			s.env.emit(s.trace, Event{Kind: "fault.injected", Step: step, Detail: "killed " + victim.Name})
-			_ = s.startReplica(ctx, victim.Service, victim.Version)
-		}
-	}
-}
-
 func phaseFor(active map[string][]string, step, total int, recovery bool) string {
 	switch {
 	case recovery:
@@ -559,6 +549,12 @@ func phaseFor(active map[string][]string, step, total int, recovery bool) string
 
 // window runs traffic for a step and evaluates the oracle.
 func (s *session) window(ctx context.Context, afterSteps, total int, recovery bool, excluded map[string]bool) Checkpoint {
+	return s.windowWith(ctx, afterSteps, total, recovery, excluded, nil)
+}
+
+// windowWith is window with the step's worker interruptions fired after half of the window's
+// requests completed, while the rest are in flight (RL-FR-19).
+func (s *session) windowWith(ctx context.Context, afterSteps, total int, recovery bool, excluded map[string]bool, wi *interruption) Checkpoint {
 	act, ready := s.active()
 	phase := phaseFor(act, afterSteps, total, recovery)
 	count := s.env.Workload.Schedule.PerStep
@@ -576,7 +572,10 @@ func (s *session) window(ctx context.Context, afterSteps, total int, recovery bo
 	if len(pending) > 0 {
 		s.env.emit(s.trace, Event{Kind: "events.pending", Step: afterSteps, Detail: "pending old events of retired producers: " + strings.Join(pending, ", ")})
 	}
-	outs := s.runner.Run(ctx, reqs)
+	outs := s.runner.RunHooked(ctx, reqs, len(reqs)/2, wi.hook())
+	if wi != nil {
+		wi.outs = outs
+	}
 	s.trace.Outcomes = append(s.trace.Outcomes, outs...)
 	s.unsupportedOutcomes(afterSteps, outs)
 	depths := s.settle(ctx, afterSteps, reqs)
@@ -705,9 +704,15 @@ func (e *Env) drive(ctx context.Context, s *session, actions []string, opt RunOp
 		}
 		s.trace.CompletedTo = i + 1
 		heal := s.netFaults(ctx, i+1)
-		cp := s.window(ctx, i+1, len(actions), false, nil)
-		if err := heal(); err != nil {
-			s.trace.InfraError = fmt.Sprintf("step %d: %v", i+1, err)
+		wi := s.workerInterrupts(i + 1)
+		cp := s.windowWith(ctx, i+1, len(actions), false, nil, wi)
+		herr := heal()
+		if err := wi.finish(ctx); err != nil {
+			s.faultError(i+1, err)
+			return
+		}
+		if herr != nil {
+			s.trace.InfraError = fmt.Sprintf("step %d: %v", i+1, herr)
 			return
 		}
 		if snap[i+1] {

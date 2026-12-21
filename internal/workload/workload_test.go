@@ -247,3 +247,42 @@ func TestRunnerRefusesPathThatChangesHost(t *testing.T) {
 		t.Fatalf("request left the lab (hit=%v): %+v", foreignHit, o)
 	}
 }
+
+// RL-FR-19: RunHooked starts the hook once the given number of requests completed, keeps running the
+// rest meanwhile, waits for the hook, and stamps each outcome with its completion time.
+func TestRunHookedMidWindow(t *testing.T) {
+	r := &Runner{Concurrency: 1}
+	reqs := make([]Request, 10)
+	for i := range reqs {
+		reqs[i] = Request{Seq: i, Kind: "skip"}
+	}
+	var hookAt time.Time
+	outs := r.RunHooked(context.Background(), reqs, 5, func(context.Context) {
+		hookAt = time.Now()
+		time.Sleep(20 * time.Millisecond)
+	})
+	if hookAt.IsZero() {
+		t.Fatal("hook did not run")
+	}
+	before := 0
+	for _, o := range outs {
+		if o.Done.IsZero() {
+			t.Fatalf("outcome %d without completion time", o.Seq)
+		}
+		if !o.Done.After(hookAt) {
+			before++
+		}
+	}
+	if before < 5 {
+		t.Fatalf("hook started after %d of 10 requests, want at least 5", before)
+	}
+	fired := 0
+	r.RunHooked(context.Background(), nil, 3, func(context.Context) { fired++ })
+	r.RunHooked(context.Background(), reqs, 99, func(context.Context) { fired++ })
+	if fired != 2 {
+		t.Fatalf("hook must fire once per run, also with no requests or after past the end: %d", fired)
+	}
+	if outs := r.Run(context.Background(), reqs[:2]); len(outs) != 2 || outs[1].Class != Skipped {
+		t.Fatalf("run without hook: %+v", outs)
+	}
+}
