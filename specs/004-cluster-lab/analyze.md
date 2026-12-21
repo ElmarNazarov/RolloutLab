@@ -14,7 +14,9 @@
   and outbound traffic keep running; trace mode proxy-stall); application image VOLUMEs are writable only
   when recorded with the pin (otherwise read-only and noted UNKNOWN); kube lab volumes are not noexec;
   dedicated clusters are not certified.
-- Open assumptions of the fault additions (unverified until `kind-e2e` runs them): `crictl inspecti`
-  exposes the image configuration under `.info.imageSpec.config`; the memcached image ships busybox `nc`;
-  the apache/kafka image VOLUMEs ship no content (otherwise the fault rehearsal is not TESTED_PASS, by
-  design); kindnet enforces the lab network policies.
+- Fault additions on kind: confirmed in CI that `crictl inspecti` exposes `.info.imageSpec.config.Volumes`,
+  `ctr images mount` probes shipped content on the node (the apache/kafka and postgres VOLUMEs ship none),
+  the memcached image ships busybox `nc`, Kafka stores and serves a record and pinned VOLUMEs are writable.
+  The proxy check must address the memcached service by its namespace-qualified name: the bare name is
+  the pod's own hostname in /etc/hosts and bypassed the proxy (latency not observed). Still open:
+  delay, stall and partition enforcement on kind, and the fault rehearsal.

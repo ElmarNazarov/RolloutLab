@@ -177,11 +177,14 @@ func TestKindMigrationRunner(t *testing.T) {
 	}
 }
 
-// memcachedVersion sends "version" and "quit" to the in-lab name memcached from inside the memcached
-// pod (busybox nc, fixed argv, the commands on stdin), so the request crosses the lab network and the
-// delay proxy pod that holds the name. It returns the reply and how long the exec took.
+// memcachedVersion sends "version" and "quit" to the memcached service from inside the memcached pod
+// (busybox nc, fixed argv, the commands on stdin), so the request crosses the lab network and the
+// delay proxy pod that holds the service's selector labels. The service is addressed by its
+// namespace-qualified name: the bare name "memcached" is the pod's own hostname, which the kubelet
+// maps to the pod's IP in /etc/hosts, so it would bypass the proxy. It returns the reply and how
+// long the exec took.
 func memcachedVersion(ctx context.Context, k *KubeRuntime, l *Lab, in *Instance, extra ...string) (string, time.Duration, error) {
-	argv := append(append([]string{"nc"}, extra...), "memcached", strconv.Itoa(MemcachedPort))
+	argv := append(append([]string{"nc"}, extra...), "memcached."+l.Network+".svc", strconv.Itoa(MemcachedPort))
 	start := time.Now()
 	r, err := k.Exec(ctx, l, in, argv, []byte("version\r\nquit\r\n"))
 	took := time.Since(start)
