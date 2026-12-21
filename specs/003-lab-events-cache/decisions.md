@@ -4,7 +4,11 @@
   `KAFKA_*` variables into `/opt/kafka/config`, which becomes a tmpfs, so the root filesystem stays
   read-only. The broker starts as uid 1000 without capabilities, so its tmpfs mounts are created owned
   by 1000:1000 (tmpfs `uid`/`gid` options); the entrypoint copies its default configuration from
-  `/etc/kafka/docker` into the empty config tmpfs. Other Kafka-compatible images need different hardening and stay UNKNOWN.
+  `/etc/kafka/docker` into the empty config tmpfs. Docker tmpfs mounts are noexec, so the broker's
+  snappy/zstd codecs could not load the native libraries they extract (a produce failed with
+  UNKNOWN_SERVER_ERROR): one 32 MiB tmpfs `/opt/kafka/native` is exec (nosuid, nodev, owned by the
+  broker user) and `KAFKA_OPTS` points both codecs at it; every other mount stays noexec. The lab's
+  own producer sends uncompressed batches. Other Kafka-compatible images need different hardening and stay UNKNOWN.
 - D2: the worker talks to Kafka with franz-go (pure Go) instead of the CLI tools inside the broker: exact
   offsets per partition without a JVM per probe, binary-safe values and headers. The dialer maps every
   advertised address to the broker container's unique name (aliases are ambiguous across parallel labs).

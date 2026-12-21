@@ -344,7 +344,7 @@ func Build(labID, project string, inv *inventory.Inventory, images map[string]st
 				c.Port = KafkaPort
 				c.MemoryMB = 1536
 				c.Env = kafkaEnv(c.Name)
-				c.Tmpfs = append(c.Tmpfs, kafkaWritable...)
+				c.Tmpfs = append(c.Tmpfs, append(kafkaWritable, kafkaNativeDir)...)
 			} else if imageIs(s.Image, "rabbitmq") {
 				// The management API delivers workload events to lab channels (RL-FR-16). The
 				// plugins file lives on the data tmpfs: the root filesystem is read-only.

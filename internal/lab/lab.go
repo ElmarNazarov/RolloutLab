@@ -428,6 +428,8 @@ func containerSpec(l *Lab, c ContainerDecl, index int, aliases []string, imageVo
 		// and writes only its tmpfs configuration, log and data directories (RL-FR-16, RL-FR-11).
 		spec.User = KafkaUser
 		spec.TmpfsOwner = KafkaUser
+		spec.TmpfsExec = map[string]bool{kafkaNativeDir: true}
+		tmpfs[kafkaNativeDir] = kafkaNativeMB
 	case c.Role == "database" || c.Role == "broker" || c.Role == "cache":
 		spec.CapAdd = dbCaps
 		for _, p := range infraRuntimeDirs[c.Role] {

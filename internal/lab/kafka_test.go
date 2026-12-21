@@ -112,6 +112,22 @@ func TestKafkaContainerSpecReadOnlyNonRoot(t *testing.T) {
 			t.Fatalf("tmpfs %s options %q", p, tm[p])
 		}
 	}
+	// Compression codecs (snappy, zstd) load native libraries they extract at run time: only the
+	// small dedicated native dir is exec, every other tmpfs stays noexec (Docker's default).
+	if o := tm[kafkaNativeDir]; !strings.Contains(o, ",exec") || !strings.Contains(o, "nosuid,nodev") || !strings.Contains(o, "size=32m") || !strings.Contains(o, "uid=1000") {
+		t.Fatalf("native dir options %q", o)
+	}
+	for p, o := range tm {
+		if p != kafkaNativeDir && strings.Contains(o, "exec") {
+			t.Fatalf("only the native dir may be exec: %s %q", p, o)
+		}
+	}
+	opts := decl.Env["KAFKA_OPTS"]
+	for _, want := range []string{"-Dorg.xerial.snappy.tempdir=" + kafkaNativeDir, "-DZstdTempFolder=" + kafkaNativeDir} {
+		if !strings.Contains(opts, want) {
+			t.Fatalf("KAFKA_OPTS %q lacks %s", opts, want)
+		}
+	}
 	other := createBody(containerSpec(l, ContainerDecl{Name: "redis", Image: "r", Role: "cache", Engine: EngineRedis}, 0, []string{"redis"}, nil))
 	for p, o := range other["HostConfig"].(map[string]any)["Tmpfs"].(map[string]string) {
 		if strings.Contains(o, "uid=") {

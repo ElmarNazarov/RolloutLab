@@ -265,6 +265,8 @@ type ContainerSpec struct {
 	// TmpfsOwner ("uid:gid") owns every tmpfs mount of a container that starts unprivileged and
 	// has no capability to chown its writable paths (RL-FR-11).
 	TmpfsOwner string
+	// TmpfsExec are the tmpfs mounts allowed to hold executable code; all others are noexec.
+	TmpfsExec map[string]bool
 }
 
 // createBody renders the Engine API create request. There are never port bindings, binds or
@@ -283,6 +285,9 @@ func createBody(s ContainerSpec) map[string]any {
 		opts := fmt.Sprintf("rw,nosuid,nodev,size=%dm", mb)
 		if uid, gid, ok := strings.Cut(s.TmpfsOwner, ":"); ok && numeric(uid) && numeric(gid) {
 			opts += ",uid=" + uid + ",gid=" + gid
+		}
+		if s.TmpfsExec[p] {
+			opts += ",exec"
 		}
 		tmpfs[p] = opts
 	}

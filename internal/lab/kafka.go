@@ -32,6 +32,15 @@ const kafkaClusterID = "cm9sbG91dGxhYmthZmthMQ"
 // rootfs (RL-FR-11).
 var kafkaWritable = []string{"/opt/kafka/config", "/opt/kafka/logs"}
 
+// kafkaNativeDir is where the broker's compression codecs (snappy-java, zstd-jni) extract the native
+// libraries they load. Every other tmpfs is noexec, so a produce with such a codec would fail with
+// an unexpected server error; this one small tmpfs is exec (still nosuid, nodev, owned by the
+// broker user) and nothing else is (RL-FR-16, RL-FR-11).
+const kafkaNativeDir = "/opt/kafka/native"
+
+// kafkaNativeMB caps the native library tmpfs.
+const kafkaNativeMB = 32
+
 // kafkaEnv configures a single-node KRaft broker that advertises its in-lab alias (RL-FR-16).
 func kafkaEnv(alias string) map[string]string {
 	port := strconv.Itoa(KafkaPort)
@@ -54,6 +63,7 @@ func kafkaEnv(alias string) map[string]string {
 		"KAFKA_LOG_DIRS":                                 "/var/lib/kafka/data",
 		"KAFKA_HEAP_OPTS":                                "-Xmx512m -Xms256m",
 		"LOG_DIR":                                        "/opt/kafka/logs",
+		"KAFKA_OPTS":                                     "-Dorg.xerial.snappy.tempdir=" + kafkaNativeDir + " -DZstdTempFolder=" + kafkaNativeDir,
 	}
 }
 
@@ -87,6 +97,8 @@ func NewKafka(l *Lab) (*Kafka, error) {
 		kgo.ClientID("rolloutlab-lab"),
 		kgo.RequestTimeoutOverhead(10*time.Second),
 		kgo.ProducerLinger(0),
+		// Lab events are stored as produced: consumers read the exact encoded payload.
+		kgo.ProducerBatchCompression(kgo.NoCompression()),
 	)
 	if err != nil {
 		return nil, err
