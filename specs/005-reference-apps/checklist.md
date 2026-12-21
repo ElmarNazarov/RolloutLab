@@ -10,4 +10,7 @@
 - [x] NestJS Docker rehearsal green (first central run).
 - [ ] Go Docker rehearsal green: first run INCONCLUSIVE (worker had no readiness port); fixed, re-run pending.
 - [x] Reference images built (all six).
+- [x] Go Kafka and NestJS worker projects: inventory, manifest, IR and planner tests green; worker images build.
+- [ ] TestDockerGoKafkaReferenceRehearsal and TestDockerNestJSWorkerRehearsal green (written, run centrally).
+- [x] `rolloutlab init --example` for every project; module archive equal to the source tree.
 - [x] Traceability updated for RL-FR-04, RL-FR-08, RL-FR-10, RL-FR-12, RL-FR-16; docs carry requirement IDs only.

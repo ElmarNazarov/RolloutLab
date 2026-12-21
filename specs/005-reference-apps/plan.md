@@ -12,6 +12,9 @@
 5. Tests: surface unit tests, contract checks, reference inventories, lab manifests, IR, planner, Docker
    rehearsals (written, run centrally).
 6. `justfile` `reference-images`; `docs/guides/reference-apps.md`; `docs/compatibility.md`; traceability.
+7. Worker variants: `examples/warehouse-go-kafka` (franz-go), `examples/warehouse-nestjs-worker` (amqplib);
+   franz-go recognition in `surface.go`; `examples/modules.tar.gz` and `rolloutlab init --example`.
 
 Failure model: unrecognised or non-literal surface -> unknown (gap), never pass; contract/source mismatch ->
-unknown; Kafka -> model only (lab `UNSUPPORTED`).
+unknown; Kafka runs in `compose-pg-kafka` (specs/003-lab-events-cache); an unknown example or an existing
+registry at init -> refused, nothing overwritten.

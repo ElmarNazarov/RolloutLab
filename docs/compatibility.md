@@ -45,7 +45,8 @@ reports unsupported inputs as `UNSUPPORTED` rather than guessing.
 | FastAPI (`examples/warehouse`, Python 3.12.12) | inventory, planner and lab rehearsal tested |
 | Go `net/http` + RabbitMQ worker (`examples/warehouse-go`, Go 1.27.5, pgx v5.13.0, amqp091-go v1.10.0) | inventory, lab manifest and planner tested; lab rehearsal written, not yet run |
 | NestJS (`examples/warehouse-nestjs`, NestJS 11.1.6, Node 22.21.1, pg 8.16.3) | inventory, lab manifest and planner tested; lab rehearsal written, not yet run |
-| Kafka workers | inventory recognises producers/consumers; the broker runs in the lab (Kafka channels above); no Kafka reference app |
+| Go Kafka worker (`examples/warehouse-go-kafka`, franz-go v1.22.4, kadm v1.20.1, consumer group, committed offsets) | inventory, lab manifest and planner tested; lab rehearsal written, not yet run |
+| NestJS RabbitMQ worker (`examples/warehouse-nestjs-worker`, NestJS 11.1.6, amqplib 2.4.4) | inventory, lab manifest and planner tested; lab rehearsal written, not yet run |
 
 ## Migration recipe kinds
 
