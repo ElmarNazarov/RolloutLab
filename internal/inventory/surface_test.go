@@ -194,6 +194,40 @@ ch.basic_consume(queue="mail.sent", on_message_callback=cb)
 	}
 }
 
+// RL-FR-04, RL-FR-16: franz-go (kgo) consumers and producers are recognised: ConsumeTopics lists,
+// record and default produce topics, literal or same-file constants; an unresolved topic is dynamic.
+func TestSurfaceFranzGoKafka(t *testing.T) {
+	src := []byte(`package main
+
+import "github.com/twmb/franz-go/pkg/kgo"
+
+const topic = "orders.created"
+
+func run(other string) {
+	cl, _ := kgo.NewClient(kgo.ConsumerGroup("warehouse-worker"), kgo.ConsumeTopics(topic, "orders.retry"), kgo.DefaultProduceTopic("orders.audit"))
+	cl.ProduceSync(ctx, &kgo.Record{Key: []byte("1"), Topic: "orders.imported", Value: nil})
+	kgo.NewClient(kgo.ConsumeTopics(other))
+}
+`)
+	s := ScanSurface(map[string][]byte{"worker/main.go": src}, "feedbeef")
+	want := []string{"consume kafka orders.created", "consume kafka orders.retry", "produce kafka orders.audit", "produce kafka orders.imported"}
+	if got := channelKeys(s); !slices.Equal(got, want) {
+		t.Fatalf("channels\n got %v\nwant %v", got, want)
+	}
+	if len(s.Dynamic) != 1 || !strings.HasPrefix(s.Dynamic[0], "worker/main.go@feedbeef:10") {
+		t.Fatalf("dynamic %v", s.Dynamic)
+	}
+	for _, c := range s.Channels {
+		if c.Channel == "orders.created" && c.Ref != "worker/main.go@feedbeef:8" {
+			t.Fatalf("consume provenance %q", c.Ref)
+		}
+	}
+	// Without a franz-go or kafka import nothing is recognised.
+	if s := ScanSurface(map[string][]byte{"x.go": []byte("package x\nfunc f() { ConsumeTopics(\"a\") }\n")}, "c"); len(s.Channels) != 0 {
+		t.Fatalf("unrelated call recognised: %+v", s.Channels)
+	}
+}
+
 // RL-FR-04: messaging calls are only recognised in files that import a messaging client, so an
 // unrelated .publish or .send is not mistaken for a producer.
 func TestSurfaceIgnoresUnrelatedCalls(t *testing.T) {

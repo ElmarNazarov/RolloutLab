@@ -68,12 +68,17 @@ var (
 	rePyPos      = regexp.MustCompile(`^\s*` + argPat + `\s*(?:,|$)`)
 
 	// Kafka (segmentio/kafka-go, confluent-kafka-go, kafkajs, kafka-python).
-	reGoKafka      = regexp.MustCompile(`(?s)kafka\.(Writer|WriterConfig|NewWriter|ReaderConfig|NewReader)\b.{0,600}?\bTopic:\s*` + argPat)
-	reGoSubscribe  = regexp.MustCompile(`\.SubscribeTopics\(\s*\[\]string\{([^}]*)\}`)
-	reTSKafkaSend  = regexp.MustCompile(`(?s)\.send\(\s*\{.{0,200}?\btopic\s*:\s*` + argPat)
-	reTSKafkaSub   = regexp.MustCompile(`(?s)\.subscribe\(\s*\{.{0,200}?\btopics?\s*:\s*(\[[^\]]*\]|` + argPat + `)`)
-	rePyKafkaCons  = regexp.MustCompile(`KafkaConsumer\(\s*` + argPat + `\s*[,)]`)
-	rePyKafkaSend  = regexp.MustCompile(`\.send\(\s*` + argPat + `\s*,`)
+	reGoKafka     = regexp.MustCompile(`(?s)kafka\.(Writer|WriterConfig|NewWriter|ReaderConfig|NewReader)\b.{0,600}?\bTopic:\s*` + argPat)
+	reGoSubscribe = regexp.MustCompile(`\.SubscribeTopics\(\s*\[\]string\{([^}]*)\}`)
+	reTSKafkaSend = regexp.MustCompile(`(?s)\.send\(\s*\{.{0,200}?\btopic\s*:\s*` + argPat)
+	reTSKafkaSub  = regexp.MustCompile(`(?s)\.subscribe\(\s*\{.{0,200}?\btopics?\s*:\s*(\[[^\]]*\]|` + argPat + `)`)
+	rePyKafkaCons = regexp.MustCompile(`KafkaConsumer\(\s*` + argPat + `\s*[,)]`)
+	rePyKafkaSend = regexp.MustCompile(`\.send\(\s*` + argPat + `\s*,`)
+	// franz-go (kgo): consumer topic lists, record topics and the client's default produce topic.
+	reKgoConsume   = regexp.MustCompile(`kgo\.ConsumeTopics\(([^)]*)\)`)
+	reKgoRecord    = regexp.MustCompile(`(?s)kgo\.Record\{.{0,300}?\bTopic:\s*` + argPat)
+	reKgoDefault   = regexp.MustCompile(`kgo\.DefaultProduceTopic\(\s*` + argPat + `\s*\)`)
+	reArgOnly      = regexp.MustCompile(`^\s*` + argPat + `\s*$`)
 	reListLiterals = regexp.MustCompile(`"([^"\\\n]*)"|'([^'\\\n]*)'`)
 
 	// NestJS microservices (transport configured at runtime).
@@ -145,8 +150,8 @@ func (f *fileScan) route(off int, method, path, fw string) {
 
 // ScanSurface recovers routes and message producers/consumers from service source files
 // (RL-FR-04, RL-FR-10). It recognises FastAPI, Go net/http (and chi-style routers), NestJS and
-// Express routes; RabbitMQ (amqp091-go, amqplib, pika), Kafka (kafka-go, confluent-kafka-go,
-// kafkajs, kafka-python) and NestJS microservice patterns. Messaging calls count only in files
+// Express routes; RabbitMQ (amqp091-go, amqplib, pika), Kafka (kafka-go, franz-go,
+// confluent-kafka-go, kafkajs, kafka-python) and NestJS microservice patterns. Messaging calls count only in files
 // that import a messaging client. Every fact carries path@commit:line provenance; registrations
 // whose route or channel is not a literal (or a same-file string constant) are Dynamic.
 func ScanSurface(files map[string][]byte, commit string) Surface {
@@ -297,7 +302,7 @@ func joinRoute(parts ...string) string {
 
 func (f *fileScan) messaging(text, ext string) {
 	amqp := strings.Contains(text, "amqp") || (ext == "py" && strings.Contains(text, "pika"))
-	kafka := strings.Contains(text, "kafka") || strings.Contains(text, "Kafka")
+	kafka := strings.Contains(text, "kafka") || strings.Contains(text, "Kafka") || strings.Contains(text, "franz-go")
 	nest := strings.Contains(text, "@nestjs/microservices")
 	one := func(re *regexp.Regexp, g int, broker, dir string) {
 		for _, mi := range re.FindAllStringSubmatchIndex(text, -1) {
@@ -350,6 +355,26 @@ func (f *fileScan) messaging(text, ext string) {
 					f.channel(mi[0], "kafka", "consume", l[1]+l[2])
 				}
 			}
+			for _, mi := range reKgoConsume.FindAllStringSubmatchIndex(text, -1) {
+				list := text[mi[2]:mi[3]]
+				for _, a := range strings.Split(list, ",") {
+					if strings.TrimSpace(a) == "" {
+						continue
+					}
+					am := reArgOnly.FindStringSubmatchIndex(a)
+					if am == nil {
+						f.dynamic(mi[0], "consume kafka topic is not a literal")
+						continue
+					}
+					if name, ok := f.arg(a, am, 1); ok && name != "" {
+						f.channel(mi[0], "kafka", "consume", name)
+					} else {
+						f.dynamic(mi[0], "consume kafka topic is not a literal")
+					}
+				}
+			}
+			one(reKgoRecord, 1, "kafka", "produce")
+			one(reKgoDefault, 1, "kafka", "produce")
 		}
 	case "py":
 		if amqp {

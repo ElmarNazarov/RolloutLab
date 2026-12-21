@@ -1,0 +1,38 @@
+apiVersion: rolloutlab.io/v1
+kind: Project
+id: demo-order-go-kafka
+description: Fictional warehouse orders service (Go net/http API and Kafka import worker) moving orders.status to orders.shipping_status.
+sources:
+  - {id: api, kind: localDir, path: app}
+  - {id: worker, kind: localDir, path: worker}
+images:
+  # App images are built locally from app/v* and worker/v*; `rolloutlab release pin` records digests.
+  # app/ is the same source as examples/warehouse-go/app, so the API images are shared.
+  - {ref: api-v1, image: "rolloutlab-example/warehouse-go-api:v1", build: {context: app/v1}}
+  - {ref: api-v2, image: "rolloutlab-example/warehouse-go-api:v2", build: {context: app/v2}}
+  - {ref: worker-v1, image: "rolloutlab-example/warehouse-go-kafka-worker:v1", build: {context: worker/v1}}
+  - {ref: worker-v2, image: "rolloutlab-example/warehouse-go-kafka-worker:v2", build: {context: worker/v2}}
+  - {ref: postgres-17, image: "postgres:17.6-bookworm"}
+  - {ref: kafka-3, image: "apache/kafka:3.9.0"}
+topology:
+  id: inventory-go-kafka-001
+  compose: {old: deploy/compose.v1.yaml, new: deploy/compose.v2.yaml}
+  sourcePaths:
+    api: {old: app/v1, new: app/v2}
+    worker: {old: worker/v1, new: worker/v2}
+database:
+  engine: postgres
+  version: "17"
+  baseline: db/baseline.sql
+  fixtureProfile: db/fixture-profile.yaml
+recipes:
+  - {id: migration-01, kind: sql, file: migrations/001_expand.sql, transactional: true}
+  - id: migration-02
+    kind: backfill
+    backfill: {table: orders, set: {shipping_status: status}, nullFallback: {shipping_status: legacy-unknown}, key: id, batchSize: 25}
+  - {id: migration-03, kind: sql, file: migrations/003_contract.sql, transactional: true, reversible: migrations/003_contract_down.sql}
+contracts: [contracts/*.yaml]
+workloads: [workloads/*.yaml]
+invariants: [invariants/*.yaml]
+policies: [policies/*.yaml]
+releases: [release.yaml]

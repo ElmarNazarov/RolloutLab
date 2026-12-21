@@ -1,6 +1,9 @@
 package inventory
 
 import (
+	"bytes"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -106,6 +109,71 @@ func TestGoReferenceAppInventory(t *testing.T) {
 	for _, c := range []string{"db", "api", "image", "worker"} {
 		if !classes[c] {
 			t.Fatalf("change class %s missing: %+v", c, inv.Changes)
+		}
+	}
+}
+
+// RL-FR-04, RL-FR-10, RL-FR-16: the Go Kafka variant (same API, franz-go worker in a consumer
+// group) is inventoried like the RabbitMQ one: the worker's topic consumer matches its event
+// contract (consumer group, partitions, key field) and nothing about routes, channels or data usage
+// is unknown. Its API source is the warehouse-go API, file for file.
+func TestGoKafkaReferenceAppInventory(t *testing.T) {
+	inv := buildExample(t, "warehouse-go-kafka")
+	if len(inv.Services) != 2 {
+		t.Fatalf("services: %+v", inv.Services)
+	}
+	noSurfaceGaps(t, inv)
+	checkWarehouseUsage(t, usageOf(inv, "api", "old"), usageOf(inv, "api", "new"))
+	w1, w2 := usageOf(inv, "worker", "old"), usageOf(inv, "worker", "new")
+	checkWarehouseUsage(t, w1, w2)
+	for _, u := range []VersionUsage{w1, w2} {
+		if len(u.Messaging) != 1 || u.Messaging[0].Channel != "orders.created" || u.Messaging[0].Direction != "consume" || u.Messaging[0].Broker != "kafka" {
+			t.Fatalf("%s messaging: %+v", u.Version, u.Messaging)
+		}
+		c := u.Channels
+		if len(c) != 1 || c[0].Channel != "orders.created" || !c[0].DuplicatesAllowed || c[0].ConsumerGroup != "warehouse-worker" || c[0].Partitions != 3 || c[0].KeyField != "id" {
+			t.Fatalf("%s contract channels: %+v", u.Version, c)
+		}
+	}
+	for _, v := range []string{"v1", "v2"} {
+		for _, f := range []string{"main.go", "go.mod", "go.sum", "Dockerfile"} {
+			a, errA := os.ReadFile(filepath.Join("../../examples/warehouse-go/app", v, f))
+			b, errB := os.ReadFile(filepath.Join("../../examples/warehouse-go-kafka/app", v, f))
+			if errA != nil || errB != nil || !bytes.Equal(a, b) {
+				t.Fatalf("app/%s/%s differs from examples/warehouse-go (the API images are shared): %v %v", v, f, errA, errB)
+			}
+		}
+	}
+}
+
+// RL-FR-04, RL-FR-10, RL-FR-16: the NestJS worker project (the NestJS API plus an amqplib worker
+// in NestJS) is inventoried like the Go RabbitMQ one: the worker's queue consumer (a same-file
+// constant) matches its event contract, its SQL follows the warehouse scenario and nothing about
+// routes, channels or data usage is unknown. Its API source is the warehouse-nestjs API.
+func TestNestJSWorkerReferenceAppInventory(t *testing.T) {
+	inv := buildExample(t, "warehouse-nestjs-worker")
+	if len(inv.Services) != 2 {
+		t.Fatalf("services: %+v", inv.Services)
+	}
+	noSurfaceGaps(t, inv)
+	checkWarehouseUsage(t, usageOf(inv, "api", "old"), usageOf(inv, "api", "new"))
+	w1, w2 := usageOf(inv, "worker", "old"), usageOf(inv, "worker", "new")
+	checkWarehouseUsage(t, w1, w2)
+	for _, u := range []VersionUsage{w1, w2} {
+		if len(u.Messaging) != 1 || u.Messaging[0].Channel != "orders.created" || u.Messaging[0].Direction != "consume" || u.Messaging[0].Broker != "rabbitmq" || !strings.Contains(u.Messaging[0].Ref, "consumer.service.ts@") {
+			t.Fatalf("%s messaging: %+v", u.Version, u.Messaging)
+		}
+		if len(u.Channels) != 1 || u.Channels[0].Channel != "orders.created" || !u.Channels[0].DuplicatesAllowed {
+			t.Fatalf("%s contract channels: %+v", u.Version, u.Channels)
+		}
+	}
+	for _, v := range []string{"v1", "v2"} {
+		for _, f := range []string{"package.json", "package-lock.json", "tsconfig.json", "Dockerfile", "src/app.module.ts", "src/db.ts", "src/health.controller.ts", "src/main.ts", "src/orders.controller.ts"} {
+			a, errA := os.ReadFile(filepath.Join("../../examples/warehouse-nestjs/app", v, f))
+			b, errB := os.ReadFile(filepath.Join("../../examples/warehouse-nestjs-worker/app", v, f))
+			if errA != nil || errB != nil || !bytes.Equal(a, b) {
+				t.Fatalf("app/%s/%s differs from examples/warehouse-nestjs (the API images are shared): %v %v", v, f, errA, errB)
+			}
 		}
 	}
 }

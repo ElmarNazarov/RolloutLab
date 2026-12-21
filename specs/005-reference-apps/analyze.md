@@ -10,6 +10,13 @@
   extend the support matrix and are recorded as not yet run in its notes.
 - Conflict check: surface unknowns are coverage gaps, so a project whose framework is not recognised now gets
   an `api:` gap where it had none; this is intended (no route coverage was ever established).
+- Worker variants (T10-T14) add RL-FR-29 (init); RL-FR-12 and RL-FR-16 stay implemented, the new Docker
+  rehearsals are recorded as not yet run. The Kafka rehearsal assumes the worker joins its group before
+  the first window and that queueLag is observed every window (the workload publishes every window).
 - Open assumptions: the reference images build with the pinned tags and lockfiles (TypeScript and Go sources
   compile with the same toolchains); the lab settles the worker's queue before checkpoints so acknowledged
   events are present (as in the RabbitMQ channel rehearsal). Both are unverified until the Docker suite runs.
+
+## Lab results
+
+All reference rehearsals pass in the Docker lab: TestDockerGoReferenceRehearsal, TestDockerNestJSReferenceRehearsal, TestDockerGoKafkaReferenceRehearsal and TestDockerNestJSWorkerRehearsal reach a tested best plan, and each PR-author order fails an invariant.

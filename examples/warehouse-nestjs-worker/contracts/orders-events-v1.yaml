@@ -1,0 +1,12 @@
+apiVersion: rolloutlab.io/v1
+kind: Contract
+id: orders-events-v1
+contractKind: event
+owner: team-orders
+version: "1"
+service: worker
+serviceVersion: v1
+# The worker consumes OrderCreated.v1 from an upstream producer outside this project (the lab
+# workload stands in for it); duplicate deliveries are allowed and must be harmless.
+event: {channel: orders.created, reads: [OrderCreated.v1], duplicatesAllowed: true}
+provenance: {kind: declared, reference: examples/warehouse-nestjs-worker/worker/v1/src/consumer.service.ts}
