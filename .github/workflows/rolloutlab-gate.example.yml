@@ -13,6 +13,8 @@ jobs:
     # and waits. The CI token has read+start scopes and cannot approve: reviewers approve the
     # digest-bound inputs in RolloutLab, otherwise the job exits 2 (WAITING_APPROVAL).
     runs-on: ubuntu-24.04
+    # The example lives in the RolloutLab repository itself only as documentation; it runs in consumer repositories.
+    if: github.repository != 'ElmarNazarov/RolloutLab'
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
