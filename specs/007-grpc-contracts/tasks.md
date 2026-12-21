@@ -9,7 +9,7 @@
 | T5 | Inventory change classes and unknowns | internal/inventory/grpc_test.go::TestGRPCWireChangesClassified, internal/inventory/grpc_test.go::TestGRPCCompatibleChangeAndMissingSide |
 | T6 | IR mapping and gaps | internal/compiler/grpc_test.go::TestGRPCCompatibilityModelled, internal/compiler/grpc_test.go::TestGRPCUnapprovedOrUnmodelledIsAGap |
 | T7 | Planner round trip (needs the planner binary) | internal/compiler/grpc_test.go::TestPlannerGRPCBreakingChange |
-| T8 | Workload grpc actions | internal/workload/grpc_test.go::TestRunnerGRPC, internal/workload/grpc_test.go::TestRunnerGRPCServerErrorAndTransport, internal/workload/grpc_test.go::TestPlanGRPCAction |
+| T8 | Workload grpc actions | internal/workload/grpc_test.go::TestRunnerGRPC, internal/workload/grpc_test.go::TestRunnerGRPCServerErrorAndTransport, internal/workload/grpc_test.go::TestPlanGRPCAction, internal/workload/grpc_test.go::TestPlannedGRPCReadComparesAgainstLedger |
 | T9 | Rehearsal codec wiring | internal/rehearsal/grpc_test.go::TestGRPCCallers |
 | T10 | Docs, compatibility matrix and traceability | scripts/spec/check.py |
 | T11 | Protocol declaration and grpc.health.v1 readiness | internal/inventory/protocol_test.go::TestServiceProtocol, internal/lab/protocol_test.go::TestBuildManifestCarriesProtocol, internal/workload/health_test.go::TestGRPCHealthCheck |
