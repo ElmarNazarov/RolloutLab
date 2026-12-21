@@ -62,8 +62,15 @@ func NewEnv(in EnvInput) (*Env, []Excluded, []string, error) {
 	// profile name; otherwise the lab notes it as UNKNOWN coverage (RL-FR-11, RL-NFR-16).
 	notes = append(notes, lab.DatabaseNotes(in.Inventory, in.Registry.Project.Database)...)
 	notes = append(notes, runtimeDatabaseNotes(in.Spec.Runtime, m)...)
+	if in.Spec.Runtime == "compose-pg-kafka" && !hasEngine(m, lab.EngineKafka) {
+		notes = append(notes, lab.UnknownNotePrefix+"out-of-scope broker kafka: runtime compose-pg-kafka but the topology declares no apache/kafka broker; events are not delivered in the lab")
+	}
+	corpora, err := loadCorpora(in.Registry, in.Inventory)
+	if err != nil {
+		return nil, nil, nil, err
+	}
 	env := &Env{Runtime: in.Runtime, Registry: in.Registry, Spec: in.Spec, Inventory: in.Inventory, Manifest: m,
-		Workload: &w, Invariants: invs, Seed: in.Spec.Seed, Images: in.Images}
+		Workload: &w, Invariants: invs, Seed: in.Spec.Seed, Images: in.Images, Corpora: corpora}
 	if db := in.Registry.Project.Database; db != nil {
 		if db.Baseline != "" {
 			f, err := in.Registry.ReadFile(db.Baseline)

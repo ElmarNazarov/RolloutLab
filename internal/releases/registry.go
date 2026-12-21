@@ -584,6 +584,9 @@ func LoadDir(dir string) (*Registry, error) {
 		if _, dup := r.Contracts[c.ID]; dup {
 			return domain.E(domain.CodeInvalidInput, "duplicate contract %s", c.ID)
 		}
+		if err := r.validateChannelContract(p, &c); err != nil {
+			return err
+		}
 		r.Contracts[c.ID], r.ContractPath[c.ID] = c, p
 		return nil
 	}); err != nil {

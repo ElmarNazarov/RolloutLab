@@ -4,6 +4,7 @@
 package inventory
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
@@ -65,6 +66,15 @@ type RPCCompat struct {
 	Findings    []grpcwire.Finding `json:"findings"`
 }
 
+// channelUse copies an approved channel contract into the usage summary (RL-FR-16, RL-FR-17).
+func channelUse(kind string, ch *releases.ChannelContract) ChannelUse {
+	return ChannelUse{Channel: ch.Channel, Kind: kind, Writes: ch.Writes, Reads: ch.Reads,
+		DuplicatesAllowed: ch.DuplicatesAllowed, OutOfOrderAllowed: ch.OutOfOrderAllowed,
+		Encoding: ch.Encoding, AvroSchema: ch.AvroSchema, Exchange: ch.Exchange, RoutingKey: ch.RoutingKey,
+		Queue: ch.Queue, BindingKey: ch.BindingKey, ConsumerGroup: ch.ConsumerGroup, Partitions: ch.Partitions,
+		KeyField: ch.KeyField, Corpus: ch.Corpus, KeyPattern: ch.KeyPattern, Flags: ch.Flags, Seed: ch.Seed}
+}
+
 type ChannelUse struct {
 	Channel string   `json:"channel"`
 	Kind    string   `json:"kind"` // queue|cache
@@ -74,6 +84,21 @@ type ChannelUse struct {
 	// duplicate deliveries only on channels that allow them (RL-FR-16).
 	DuplicatesAllowed bool `json:"duplicatesAllowed,omitempty"`
 	OutOfOrderAllowed bool `json:"outOfOrderAllowed,omitempty"`
+	// Broker topology and payload encoding of an event channel (RL-FR-16), from the contract.
+	Encoding      string                 `json:"encoding,omitempty"`
+	AvroSchema    json.RawMessage        `json:"avroSchema,omitempty"`
+	Exchange      *releases.ExchangeDecl `json:"exchange,omitempty"`
+	RoutingKey    string                 `json:"routingKey,omitempty"`
+	Queue         string                 `json:"queue,omitempty"`
+	BindingKey    string                 `json:"bindingKey,omitempty"`
+	ConsumerGroup string                 `json:"consumerGroup,omitempty"`
+	Partitions    int                    `json:"partitions,omitempty"`
+	KeyField      string                 `json:"keyField,omitempty"`
+	Corpus        string                 `json:"corpus,omitempty"`
+	// Key convention, flag storage and old-shape seed entries of a cache channel (RL-FR-17).
+	KeyPattern string               `json:"keyPattern,omitempty"`
+	Flags      bool                 `json:"flags,omitempty"`
+	Seed       []releases.CacheSeed `json:"seed,omitempty"`
 }
 
 // VersionUsage is the per service-version compatibility summary consumed by the IR compiler.
@@ -535,8 +560,7 @@ func Build(reg *releases.Registry, spec releases.ReleaseSpec, opt Options) (*Inv
 					if ch == c.Cache {
 						kind = "cache"
 					}
-					vu.Channels = append(vu.Channels, ChannelUse{Channel: ch.Channel, Kind: kind, Writes: ch.Writes, Reads: ch.Reads,
-						DuplicatesAllowed: ch.DuplicatesAllowed, OutOfOrderAllowed: ch.OutOfOrderAllowed})
+					vu.Channels = append(vu.Channels, channelUse(kind, ch))
 					vu.Provenance = append(vu.Provenance, ref)
 				}
 			}

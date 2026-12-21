@@ -1,6 +1,8 @@
 package releases
 
 import (
+	"encoding/json"
+
 	"github.com/rolloutlab/rolloutlab/internal/domain"
 	"github.com/rolloutlab/rolloutlab/internal/grpcwire"
 )
@@ -176,6 +178,34 @@ type ChannelContract struct {
 	Reads             []string `json:"reads,omitempty"`
 	DuplicatesAllowed bool     `json:"duplicatesAllowed,omitempty"`
 	OutOfOrderAllowed bool     `json:"outOfOrderAllowed,omitempty"`
+	// Event channel topology and payload encoding (RL-FR-16).
+	Encoding      string          `json:"encoding,omitempty"`
+	AvroSchema    json.RawMessage `json:"avroSchema,omitempty"`
+	Exchange      *ExchangeDecl   `json:"exchange,omitempty"`
+	RoutingKey    string          `json:"routingKey,omitempty"`
+	Queue         string          `json:"queue,omitempty"`
+	BindingKey    string          `json:"bindingKey,omitempty"`
+	ConsumerGroup string          `json:"consumerGroup,omitempty"`
+	Partitions    int             `json:"partitions,omitempty"`
+	KeyField      string          `json:"keyField,omitempty"`
+	Corpus        string          `json:"corpus,omitempty"`
+	// Cache key convention, flag storage and old-shape seed entries (RL-FR-17).
+	KeyPattern string      `json:"keyPattern,omitempty"`
+	Flags      bool        `json:"flags,omitempty"`
+	Seed       []CacheSeed `json:"seed,omitempty"`
+}
+
+// ExchangeDecl is the RabbitMQ exchange an event channel is published to (RL-FR-16).
+type ExchangeDecl struct {
+	Name string `json:"name"`
+	Type string `json:"type"` // direct|topic|fanout
+}
+
+// CacheSeed is one cache entry of the shape a cache contract writes (RL-FR-17). Value is a string
+// or a JSON object (stored JSON-encoded).
+type CacheSeed struct {
+	Key   string `json:"key"`
+	Value any    `json:"value"`
 }
 
 type Route struct {

@@ -73,7 +73,9 @@
               "postgres",
               "mysql",
               "rabbitmq",
-              "redis"
+              "redis",
+              "kafka",
+              "memcached"
             ]
           },
           "latencyProxy": {
