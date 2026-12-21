@@ -131,7 +131,7 @@ There is no stable release yet, and contracts may still change.
 | REST API, CLI, MCP server, webhooks, SDKs | ✅ Working |
 | Web UI in English and Russian | ✅ Working |
 | Signed bundles and CI gate (Linux and Windows) | ✅ Working |
-| Kubernetes | 🟡 Lab runner for kind in progress; no dedicated cluster run yet |
+| Kubernetes lab (kind, Helm with TLS and operator) | 🟡 `TESTED_PASS` on kind in CI; no dedicated cluster run yet |
 | Independent security review | ⬜ Not done |
 
 Every requirement, its tests and its known gaps are listed in
@@ -147,7 +147,8 @@ Every requirement, its tests and its known gaps are listed in
 - [x] PostgreSQL 16/17, MySQL 8, Flyway and Alembic in the lab
 - [x] gRPC contracts; Go and NestJS reference apps
 - [x] Proxy latency and worker interruption faults
-- [ ] Lab runner inside a Kubernetes cluster
+- [x] Lab runner inside a Kubernetes cluster (kind)
+- [ ] Lab runs on a dedicated Kubernetes cluster
 - [ ] Performance measurements on the reference host
 - [ ] Independent security review
 - [ ] First signed public release with an SBOM
