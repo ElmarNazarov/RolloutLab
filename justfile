@@ -79,6 +79,8 @@ reference-images:
     docker build -q -t rolloutlab-example/warehouse-go-kafka-worker:v2 examples/warehouse-go-kafka/worker/v2
     docker build -q -t rolloutlab-example/warehouse-nestjs-api:v1 examples/warehouse-nestjs/app/v1
     docker build -q -t rolloutlab-example/warehouse-nestjs-api:v2 examples/warehouse-nestjs/app/v2
+    docker build -q -t rolloutlab-example/warehouse-nestjs-worker:v1 examples/warehouse-nestjs-worker/worker/v1
+    docker build -q -t rolloutlab-example/warehouse-nestjs-worker:v2 examples/warehouse-nestjs-worker/worker/v2
     docker pull -q postgres:17.6-bookworm
     docker pull -q rabbitmq:4.0-alpine
     docker pull -q apache/kafka:3.9.0

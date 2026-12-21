@@ -83,7 +83,8 @@ func TestDockerNestJSReferenceRehearsal(t *testing.T) {
 }
 
 // goBest rolls the API and the worker before the backfill, so no old writer of orders.status is
-// left when the backfill completes and the contract migration drops the column.
+// left when the backfill completes and the contract migration drops the column. Every project with
+// a worker (Go RabbitMQ, Go Kafka, NestJS) is planned to this order.
 var goBest = []string{"migrate:expand_orders", "deploy:api", "deploy:api", "deploy:worker", "migrate:populate_shipping_status", "migrate:remove_old_status"}
 
 // RL-FR-12, RL-FR-16, RL-T-11, RL-T-12: the Go net/http reference app and its RabbitMQ worker
@@ -166,6 +167,42 @@ func TestDockerGoKafkaReferenceRehearsal(t *testing.T) {
 		t.Fatal("consumer-group lag was never judged")
 	}
 	pr := env.Run(ctx, env.Spec.Candidates[0].Actions, RunOptions{LabID: labID("t-gokafka-pr-"), StopOnFail: true})
+	if st := pr.Status(); st != oracle.Fail {
+		t.Fatalf("pr-author order: %s infra=%s", st, pr.InfraError)
+	}
+	cp, r, _ := pr.FirstFailure()
+	t.Logf("pr-author first failure after %d steps: %s %s", cp.AfterSteps, r.Invariant, r.Detail)
+}
+
+// RL-FR-12, RL-FR-16, RL-T-11, RL-T-12: the NestJS worker project rehearses the warehouse release in
+// a compose-pg-rabbitmq lab: OrderCreated.v1 events (duplicates allowed) are consumed by the old and
+// new NestJS worker (amqplib, manual acks, readiness on 8081) while old and new NestJS API replicas
+// serve traffic; the planned order passes and the pull request's order is observed unsafe.
+func TestDockerNestJSWorkerRehearsal(t *testing.T) {
+	env := referenceEnv(t, "warehouse-nestjs-worker")
+	if rt := env.Runtime.(*lab.DockerRuntime); rt.Self == "" {
+		t.Skip("must run inside a container attached to lab networks")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	defer cancel()
+	tr := env.Run(ctx, goBest, RunOptions{LabID: labID("t-nestw-best-")})
+	if st := tr.Status(); st != oracle.Pass {
+		logCheckpoints(t, tr)
+		t.Fatalf("best plan: %s infra=%s failure=%s", st, tr.InfraError, tr.Failure)
+	}
+	published := 0
+	for _, o := range tr.Outcomes {
+		if o.Kind == "publish" {
+			if o.Class != workload.OK {
+				t.Fatalf("publish outcome %+v", o)
+			}
+			published++
+		}
+	}
+	if published == 0 {
+		t.Fatal("no OrderCreated.v1 event was published to the NestJS worker")
+	}
+	pr := env.Run(ctx, env.Spec.Candidates[0].Actions, RunOptions{LabID: labID("t-nestw-pr-"), StopOnFail: true})
 	if st := pr.Status(); st != oracle.Fail {
 		t.Fatalf("pr-author order: %s infra=%s", st, pr.InfraError)
 	}

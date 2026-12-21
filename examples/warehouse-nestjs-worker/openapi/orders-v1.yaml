@@ -1,0 +1,87 @@
+openapi: 3.1.0
+info:
+  title: Warehouse orders API (NestJS reference, revision v1)
+  version: "1.0.0"
+  description: >-
+    Fictional warehouse sample (Apache-2.0). The RolloutLab contract contracts/orders-api-v1.yaml is
+    the approved expectation derived from this document (RL-FR-05).
+  license: {name: Apache-2.0, identifier: Apache-2.0}
+paths:
+  /healthz:
+    get:
+      operationId: healthz
+      summary: Liveness and database reachability (probed by the lab, not a contract route).
+      responses:
+        "200":
+          description: Healthy.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, version]
+                properties:
+                  ok: {type: boolean}
+                  version: {type: string, const: v1}
+        "503": {description: Database unavailable.}
+  /orders:
+    post:
+      operationId: createOrder
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/OrderIn"}
+      responses:
+        "201":
+          description: Created.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Order"}
+        "422":
+          description: Missing field or qty not positive.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+  /orders/{id}:
+    get:
+      operationId: getOrder
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: integer, format: int64}}
+      responses:
+        "200":
+          description: The order.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Order"}
+        "404":
+          description: Not found.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "422":
+          description: id is not an integer.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Problem"}
+components:
+  schemas:
+    OrderIn:
+      type: object
+      required: [sku, qty]
+      properties:
+        sku: {type: string}
+        qty: {type: integer, minimum: 1}
+    Order:
+      type: object
+      required: [id, sku, qty, status, version]
+      properties:
+        id: {type: integer, format: int64}
+        sku: {type: string}
+        qty: {type: integer}
+        status: {type: [string, "null"], description: Shipping state stored in orders.status (nullable for legacy rows).}
+        version: {type: string, const: v1}
+    Problem:
+      type: object
+      required: [detail]
+      properties:
+        detail: {type: string}

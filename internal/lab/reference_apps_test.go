@@ -87,6 +87,34 @@ func TestGoKafkaReferenceAppManifest(t *testing.T) {
 	}
 }
 
+// RL-FR-11, RL-FR-12, RL-FR-16: the NestJS worker project builds old and new templates of the API
+// and the NestJS worker (readiness on its declared port) next to a RabbitMQ broker the lab drives,
+// with broker and database URLs rewritten to lab-only credentials.
+func TestNestJSWorkerReferenceAppManifest(t *testing.T) {
+	m, notes := exampleManifest(t, "warehouse-nestjs-worker")
+	if len(Unmodeled(notes)) != 0 {
+		t.Fatalf("unmodelled components: %v", notes)
+	}
+	byName := map[string]ContainerDecl{}
+	for _, c := range m.Containers {
+		byName[c.Name] = c
+	}
+	for _, n := range []string{DBHost, "queue", "api-old", "api-new", "worker-old", "worker-new"} {
+		if _, ok := byName[n]; !ok {
+			t.Fatalf("container %s missing: %+v", n, m.Containers)
+		}
+	}
+	if byName["queue"].Engine != EngineRabbitMQ {
+		t.Fatalf("broker engine %q", byName["queue"].Engine)
+	}
+	for _, n := range []string{"worker-old", "worker-new"} {
+		w := byName[n]
+		if w.Role != "worker" || w.Port != 8081 || w.Health != "/healthz" || w.Env["DATABASE_URL"] != DSN() || strings.Contains(w.Env["AMQP_URL"], "app-lab-only") || !strings.Contains(w.Env["AMQP_URL"], LabSecretValue+"@queue:5672") {
+			t.Fatalf("worker template: %+v", w)
+		}
+	}
+}
+
 // RL-FR-11, RL-FR-12: the NestJS reference project builds the same manifest shape as the FastAPI one.
 func TestNestJSReferenceAppManifest(t *testing.T) {
 	m, notes := exampleManifest(t, "warehouse-nestjs")
