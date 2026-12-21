@@ -87,7 +87,8 @@
                   "enum": [
                     "http",
                     "publish",
-                    "sqlRead"
+                    "sqlRead",
+                    "grpc"
                   ]
                 },
                 "weight": {
@@ -184,6 +185,23 @@
                     "type": "string",
                     "maxLength": 64
                   }
+                },
+                "rpc": {
+                  "description": "Unary gRPC method <package.Service>/<Method> of a grpc action (RL-FR-15); body is the request message in JSON form.",
+                  "type": "string",
+                  "pattern": "^[A-Za-z_][A-Za-z0-9_.]{0,200}/[A-Za-z_][A-Za-z0-9_]{0,100}$"
+                },
+                "caller": {
+                  "description": "Contract version the simulated caller is built against (default old).",
+                  "enum": ["old", "new"]
+                },
+                "expectCodes": {
+                  "type": "array",
+                  "items": {"type": "integer", "minimum": 0, "maximum": 16}
+                },
+                "intentionalCodes": {
+                  "type": "array",
+                  "items": {"type": "integer", "minimum": 1, "maximum": 16}
                 }
               }
             }

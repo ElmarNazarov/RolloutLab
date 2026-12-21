@@ -36,18 +36,20 @@ const (
 )
 
 type ContainerDecl struct {
-	Name     string            `json:"name"`
-	Image    string            `json:"image"`
-	Role     string            `json:"role"`
-	Service  string            `json:"service,omitempty"`
-	Version  string            `json:"version,omitempty"`
-	Env      map[string]string `json:"env,omitempty"`
-	Command  []string          `json:"command,omitempty"`
-	Port     int               `json:"port,omitempty"`
-	Health   string            `json:"health,omitempty"`
-	MemoryMB int               `json:"memoryMb,omitempty"`
-	CPUs     float64           `json:"cpus,omitempty"`
-	Tmpfs    []string          `json:"tmpfs,omitempty"`
+	Name    string            `json:"name"`
+	Image   string            `json:"image"`
+	Role    string            `json:"role"`
+	Service string            `json:"service,omitempty"`
+	Version string            `json:"version,omitempty"`
+	Env     map[string]string `json:"env,omitempty"`
+	Command []string          `json:"command,omitempty"`
+	Port    int               `json:"port,omitempty"`
+	Health  string            `json:"health,omitempty"`
+	// Protocol grpc makes readiness a grpc.health.v1 check instead of an HTTP probe (RL-FR-15).
+	Protocol string   `json:"protocol,omitempty"`
+	MemoryMB int      `json:"memoryMb,omitempty"`
+	CPUs     float64  `json:"cpus,omitempty"`
+	Tmpfs    []string `json:"tmpfs,omitempty"`
 	// Engine names infrastructure the launcher can drive (EnginePostgres, EngineMySQL,
 	// EngineRabbitMQ, EngineRedis); empty for anything else, which is started but never exercised
 	// beyond reachability.

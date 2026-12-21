@@ -249,6 +249,7 @@ func (e *Env) open(ctx context.Context, labID string) (*session, error) {
 		return nil, err
 	}
 	s.runner = workload.NewRunner(e.Workload, s.targets, s.ledger)
+	s.runner.GRPC = grpcCallers(e.Registry, e.Inventory)
 	if s.broker != nil {
 		s.runner.Publisher = s.broker
 	}
@@ -318,6 +319,9 @@ var healthTimeout = 90 * time.Second
 
 func (s *session) waitHealthy(ctx context.Context, in *lab.Instance) error {
 	d, _ := s.l.Decl(s.decl(in.Service, in.Version))
+	if d.Protocol == "grpc" {
+		return s.waitGRPCHealthy(ctx, in)
+	}
 	path := d.Health
 	probe, err := healthURL(in.Host, in.Port, path)
 	if err != nil {

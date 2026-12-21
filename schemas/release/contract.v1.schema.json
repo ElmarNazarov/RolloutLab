@@ -15,6 +15,16 @@
     "serviceVersion",
     "provenance"
   ],
+  "allOf": [
+    {
+      "if": {"properties": {"contractKind": {"const": "grpc"}}, "required": ["contractKind"]},
+      "then": {
+        "required": ["source"],
+        "properties": {"source": {"properties": {"format": {"enum": ["proto", "protoset"]}}}},
+        "not": {"anyOf": [{"required": ["api"]}, {"required": ["event"]}, {"required": ["db"]}, {"required": ["cache"]}]}
+      }
+    }
+  ],
   "properties": {
     "apiVersion": {
       "const": "rolloutlab.io/v1"
@@ -56,14 +66,15 @@
       "maxLength": 512
     },
     "source": {
-      "description": "A contract document in a foreign format (for example OpenAPI or AsyncAPI) that a pinned contract-adapter plugin imports into api or event (RL-FR-33). api/event must then be omitted.",
+      "description": "A contract document in a foreign format. A pinned contract-adapter plugin imports OpenAPI/AsyncAPI-like formats into api or event (RL-FR-33); api/event must then be omitted. The built-in formats proto (a .proto entry file, imports resolved below root) and protoset (a binary FileDescriptorSet with all imports) are imported into grpc contracts (RL-FR-15).",
       "type": "object",
       "additionalProperties": false,
       "required": ["format", "file"],
       "properties": {
         "format": {"type": "string", "pattern": "^[a-z][a-z0-9-]{1,31}$"},
         "file": {"type": "string", "maxLength": 512},
-        "channel": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$"}
+        "channel": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$"},
+        "root": {"type": "string", "maxLength": 512, "description": "Import root of a proto source; source.file must be below it. Default: the release root."}
       }
     },
     "db": {

@@ -114,6 +114,10 @@
             "maxLength": 256,
             "pattern": "^/([A-Za-z0-9._~!$&'()*+,;=:%?-][A-Za-z0-9._~!$&'()*+,;=:%/?-]*)?$"
           },
+          "protocol": {
+            "description": "grpc: readiness is a grpc.health.v1 check (RL-FR-15); default http.",
+            "enum": ["http", "grpc"]
+          },
           "memoryMb": {
             "type": "integer",
             "minimum": 16,

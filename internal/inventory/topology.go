@@ -18,20 +18,23 @@ import (
 
 // TopoService is one discovered workload in a topology manifest.
 type TopoService struct {
-	Name           string            `json:"name"`
-	Role           string            `json:"role"` // service|worker|job|database|broker|cache
-	Kind           string            `json:"kind"` // http|worker|job
-	Image          string            `json:"image"`
-	Replicas       int               `json:"replicas"`
-	MaxSurge       int               `json:"maxSurge"`
-	MaxUnavailable int               `json:"maxUnavailable"`
-	Port           int               `json:"port,omitempty"`
-	Health         string            `json:"health,omitempty"`
-	Owner          string            `json:"owner"`
-	Env            map[string]string `json:"env,omitempty"`
-	DependsOn      []string          `json:"dependsOn,omitempty"`
-	Source         string            `json:"source"`
-	Flags          map[string]string `json:"flags,omitempty"`
+	Name           string `json:"name"`
+	Role           string `json:"role"` // service|worker|job|database|broker|cache
+	Kind           string `json:"kind"` // http|worker|job
+	Image          string `json:"image"`
+	Replicas       int    `json:"replicas"`
+	MaxSurge       int    `json:"maxSurge"`
+	MaxUnavailable int    `json:"maxUnavailable"`
+	Port           int    `json:"port,omitempty"`
+	Health         string `json:"health,omitempty"`
+	// Protocol is http (default) or grpc; a grpc service is ready when grpc.health.v1 reports
+	// SERVING (RL-FR-15, RL-FR-11).
+	Protocol  string            `json:"protocol,omitempty"`
+	Owner     string            `json:"owner"`
+	Env       map[string]string `json:"env,omitempty"`
+	DependsOn []string          `json:"dependsOn,omitempty"`
+	Source    string            `json:"source"`
+	Flags     map[string]string `json:"flags,omitempty"`
 	// Writable lists the paths the workload declares it writes (compose tmpfs and named-volume
 	// targets, Kubernetes emptyDir mounts, the rolloutlab.io/writable-paths label). The lab gives
 	// each a size-capped tmpfs over a read-only rootfs (RL-FR-11, RL-NFR-12).
@@ -81,6 +84,8 @@ func labelPaths(v string) []string {
 	}
 	return strings.Split(v, ",")
 }
+
+func validProtocol(p string) bool { return p == "" || p == "http" || p == "grpc" }
 
 // healthPath allows an absolute path with an optional query; no userinfo, scheme, authority,
 // backslash or whitespace, so the probe URL always stays on the lab instance (RL-FR-11, SD-05).
@@ -235,7 +240,7 @@ func ParseCompose(b []byte, source string) ([]TopoService, error) {
 		ts := TopoService{
 			Name: name, Image: image, Replicas: 1, MaxSurge: 1, MaxUnavailable: 0,
 			Role: roleOf(image, labels["rolloutlab.io/role"]), Kind: labels["rolloutlab.io/kind"],
-			Health: labels["rolloutlab.io/health"], Owner: labels["rolloutlab.io/owner"],
+			Health: labels["rolloutlab.io/health"], Protocol: labels["rolloutlab.io/protocol"], Owner: labels["rolloutlab.io/owner"],
 			Env: asStringMap(s["environment"]), DependsOn: asStrings(s["depends_on"]), Source: source,
 			Writable: writable,
 		}
@@ -269,6 +274,9 @@ func ParseCompose(b []byte, source string) ([]TopoService, error) {
 		}
 		if ts.Health != "" && !ValidHealthPath(ts.Health) {
 			bad("health path %q must be an absolute path on the service (no host, scheme or '@')", ts.Health)
+		}
+		if !validProtocol(ts.Protocol) {
+			bad("protocol %q must be http or grpc", ts.Protocol)
 		}
 		if ts.Replicas < 0 || ts.Replicas > 16 {
 			bad("replicas %d outside lab cap 0..16", ts.Replicas)
@@ -384,7 +392,11 @@ func ParseKubernetes(b []byte, source string) ([]TopoService, error) {
 				}
 			}
 		}
-		ts := TopoService{Name: name, Replicas: 1, MaxSurge: 1, Owner: labels["rolloutlab.io/owner"], Source: source, Kind: labels["rolloutlab.io/kind"]}
+		ts := TopoService{Name: name, Replicas: 1, MaxSurge: 1, Owner: labels["rolloutlab.io/owner"], Source: source, Kind: labels["rolloutlab.io/kind"],
+			Protocol: labels["rolloutlab.io/protocol"]}
+		if !validProtocol(ts.Protocol) {
+			bad("protocol %q must be http or grpc", ts.Protocol)
+		}
 		if kind == "Job" {
 			ts.Kind, ts.Role = "job", "job"
 		}
@@ -421,6 +433,12 @@ func ParseKubernetes(b []byte, source string) ([]TopoService, error) {
 				}
 			}
 			if rp, ok := c["readinessProbe"].(map[string]any); ok {
+				if g, ok := rp["grpc"].(map[string]any); ok {
+					ts.Protocol = "grpc"
+					if p, ok := g["port"].(int); ok {
+						ts.Port = p
+					}
+				}
 				if hg, ok := rp["httpGet"].(map[string]any); ok {
 					if p, ok := hg["path"].(string); ok {
 						ts.Health = p
