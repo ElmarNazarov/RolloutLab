@@ -40,7 +40,10 @@ type Config struct {
 	NoLab         bool // model-only: never touch a container runtime
 	// LabRuntime activates an installed runtime-adapter plugin for this worker (RL-FR-33), written
 	// "name@version/kind@sha256:<digest>". Empty uses DOCKER_HOST (or the default socket).
-	LabRuntime   string
+	LabRuntime string
+	// LabMode selects the lab runtime: "" or "docker" (local Docker engine) or "kube" (the worker
+	// pod's own cluster, Helm worker.labMode: kube; RL-FR-35). Read from ROLLOUTLAB_LAB_MODE.
+	LabMode      string
 	Worker       string
 	OIDCIssuer   string
 	OIDCClientID string
@@ -110,6 +113,9 @@ func (c *Config) FromEnv() {
 	if c.LabRuntime == "" {
 		c.LabRuntime = os.Getenv("ROLLOUTLAB_LAB_RUNTIME")
 	}
+	if c.LabMode == "" {
+		c.LabMode = os.Getenv("ROLLOUTLAB_LAB_MODE")
+	}
 	if c.Worker == "" {
 		h, _ := os.Hostname()
 		c.Worker = fmt.Sprintf("%s-%d", h, os.Getpid())
@@ -162,7 +168,11 @@ type Plane struct {
 	App    *app.App
 	Auth   *auth.Service
 	Docker *lab.DockerRuntime // nil when unavailable
+	Kube   *lab.KubeRuntime   // set only with LabMode kube (RL-FR-35)
 }
+
+// newKubeLab builds the in-cluster Kubernetes lab; a variable so tests run without a cluster.
+var newKubeLab = lab.NewKubeRuntimeInCluster
 
 // Open wires everything. Lab runtime problems never fail Open: they surface as coverage gaps.
 func Open(ctx context.Context, cfg Config) (*Plane, error) {
@@ -225,7 +235,27 @@ func Open(ctx context.Context, cfg Config) (*Plane, error) {
 		}
 		p.Auth.OIDC = v
 	}
-	if !cfg.NoLab && cfg.LabRuntime != "" {
+	switch cfg.LabMode {
+	case "", "docker", lab.LabModeKube:
+	default:
+		return nil, domain.E(domain.CodeInvalidInput, "ROLLOUTLAB_LAB_MODE %q: want docker or kube", cfg.LabMode)
+	}
+	if !cfg.NoLab && cfg.LabMode == lab.LabModeKube {
+		// A configured runtime that cannot be activated is an error, never a silent fallback to
+		// another engine or to model-only (RL-FR-35).
+		if cfg.LabRuntime != "" {
+			return nil, domain.E(domain.CodeInvalidInput, "ROLLOUTLAB_LAB_MODE=kube and ROLLOUTLAB_LAB_RUNTIME are exclusive")
+		}
+		o, err := lab.KubeOptionsFromEnv(os.Getenv)
+		if err != nil {
+			return nil, err
+		}
+		rt, err := newKubeLab(o)
+		if err != nil {
+			return nil, err
+		}
+		p.Kube = rt
+	} else if !cfg.NoLab && cfg.LabRuntime != "" {
 		// A configured runtime plugin that cannot be activated is an error, never a silent fallback
 		// to another engine.
 		rt, err := pluginRuntime(ctx, plugins.Open(cfg.DataDir), cfg.LabRuntime, fileExists)
@@ -253,6 +283,9 @@ func Open(ctx context.Context, cfg Config) (*Plane, error) {
 		Version: Version, LabAvailable: func() bool { _, err := p.labRuntime(); return err == nil },
 		// Non-nil so ValidateRelease and registry errors are logged; planes (cli/serve) may override it.
 		Log: slog.Default()}
+	if p.Kube != nil {
+		p.App.LabRuntime = p.Kube.Name()
+	}
 	p.App.ImageID = func(ctx context.Context, name string) (string, bool) {
 		if p.Docker == nil {
 			return "", false
@@ -280,6 +313,9 @@ func (p *Plane) labRuntime() (lab.Runtime, error) {
 	if p.Cfg.NoLab {
 		return nil, errors.New("lab disabled (--no-lab)")
 	}
+	if p.Kube != nil {
+		return p.Kube, nil
+	}
 	if p.Docker == nil {
 		return nil, errors.New("no reachable container runtime (DOCKER_HOST)")
 	}
@@ -294,7 +330,23 @@ func (p *Plane) LabStatus() (bool, string) {
 	if _, err := p.labRuntime(); err != nil {
 		return false, err.Error()
 	}
+	if p.Kube != nil {
+		return true, "kube runtime (in-cluster); lab pods admit traffic from worker namespace " + p.Kube.Opts.WorkerNamespace
+	}
 	return true, "docker runtime reachable; worker attached as " + p.Docker.Self
+}
+
+// LabReaper is the runtime whose orphaned labs the reaper collects (nil without a lab runtime).
+func (p *Plane) LabReaper() lab.Reaper {
+	switch {
+	case p.Cfg.NoLab:
+		return nil
+	case p.Kube != nil:
+		return p.Kube
+	case p.Docker != nil:
+		return p.Docker
+	}
+	return nil
 }
 
 func (p *Plane) Close() error { return p.Store.Close() }

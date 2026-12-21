@@ -222,10 +222,11 @@ func startWorker(ctx context.Context, work func(context.Context), grace time.Dur
 // (RL-NFR-10, RL-FR-34, §17.3 cleanup drills).
 func startReaper(ctx context.Context, p *boot.Plane, log *slog.Logger) {
 	go runRetention(ctx, p, time.Hour, log)
-	if p.Docker == nil {
+	r := p.LabReaper()
+	if r == nil {
 		return
 	}
-	go lab.RunReaper(ctx, p.Docker, p.Store, time.Minute, log)
+	go lab.RunReaper(ctx, r, p.Store, time.Minute, log)
 }
 
 // runRetention deletes the evidence of finished campaigns whose retention expired, honouring legal

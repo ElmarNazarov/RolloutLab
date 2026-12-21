@@ -13,7 +13,7 @@ reports unsupported inputs as `UNSUPPORTED` rather than guessing.
 | Python | 3.13 (`python:3.13-slim`) | AI package and SDK require ≥ 3.12 |
 | Node.js | 22 (`node:22-bookworm-slim`) | web UI, TypeScript SDK |
 | Helm | 3.19.0 (lint/template only) | |
-| Kubernetes (kind profile) | node image v1.34.0 | manifest-level, not executed in CI here |
+| Kubernetes (kind profile) | node image v1.34.0, kind v0.30.0 | kube lab runner (`worker.labMode: kube`); end-to-end in CI job `kind-e2e` (`scripts/dev/kind-e2e.sh`) |
 
 ## Lab targets
 
@@ -28,7 +28,7 @@ reports unsupported inputs as `UNSUPPORTED` rather than guessing.
 | Compose topology files (subset: image, environment, healthcheck, depends_on, deploy.replicas) | tested; hostile fields rejected |
 | Kubernetes Deployments (strategy, replicas) | inventory only |
 | Lab runtime profiles | `compose-pg`, `compose-pg-rabbitmq`, `compose-pg-kafka` and `compose-mysql` run full campaigns (a topology database of another engine than the profile names is an `UNKNOWN` lab note); any other runtime is `UNSUPPORTED` (`capabilities` lists the engine's runtimes) |
-| Helm workers | `worker.labMode: model-only` only (no in-cluster lab; `dedicated-runner` was removed) |
+| Helm workers | `worker.labMode: model-only` (default) or `kube` (in-cluster lab: namespace per lab, restricted Pod Security, default-deny network policies; delay faults through a delay proxy pod; Kafka and Memcached infrastructure as in the Docker lab, not yet exercised on a cluster; stall faults `UNSUPPORTED`) |
 | RabbitMQ channels | run in the lab (`compose-pg-rabbitmq`): publishing, duplicates, out-of-order delivery where allowed, queue depth, drain; default exchange or contract-declared `direct`/`topic`/`fanout` exchanges with bindings (exchanges: Docker test `TestDockerRabbitExchanges` passed) |
 | Kafka channels | `apache/kafka` 3.9.0 single-node KRaft broker in the lab (`compose-pg-kafka`): produce, topic creation, exact per-partition consumer-group lag, drain (Docker tests `TestDockerKafkaBrokerLag`, `TestDockerRehearsalKafkaAvroCorpus` passed); other Kafka-compatible images are `UNKNOWN` |
 | Event encodings | JSON; Avro single-object encoding from contract record schemas (primitive, enum and nullable-union fields; other field types make the class `UNSUPPORTED`); no schema registry |

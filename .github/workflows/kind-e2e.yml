@@ -1,0 +1,32 @@
+# Kind end-to-end of the Kubernetes profile (RL-FR-35, RL-T-29): chart with worker.labMode=kube,
+# TLS secret and operator on a disposable kind cluster, restricted-PSA admission of lab objects, and
+# a warehouse rehearsal through the kube lab runner that must end TESTED_PASS. Nothing is published.
+name: kind-e2e
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: kind-e2e-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  kind-e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with: {go-version: "1.27.5"}
+      - uses: azure/setup-helm@v4
+        with: {version: v3.19.0}
+      - name: install kind and kubectl
+        run: |
+          curl -fsSLo kind https://kind.sigs.k8s.io/dl/v0.30.0/kind-linux-amd64
+          curl -fsSLo kubectl https://dl.k8s.io/release/v1.34.0/bin/linux/amd64/kubectl
+          sudo install -m 0755 kind kubectl /usr/local/bin/
+          rm -f kind kubectl
+      - run: bash scripts/dev/kind-e2e.sh

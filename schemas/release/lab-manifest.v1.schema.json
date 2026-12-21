@@ -57,6 +57,11 @@
             "type": "string",
             "pattern": "@sha256:[0-9a-f]{64}$|^sha256:[0-9a-f]{64}$"
           },
+          "imageRef": {
+            "description": "Declared image name the digest was pinned from; selects server-side per-image settings only (RL-FR-35).",
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._/:@+-]{0,255}$"
+          },
           "role": {
             "enum": [
               "database",
