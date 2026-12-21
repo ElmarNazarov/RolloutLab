@@ -20,6 +20,8 @@ import (
 	"sync"
 	"time"
 
+	"google.golang.org/protobuf/encoding/protowire"
+
 	"github.com/rolloutlab/rolloutlab/internal/domain"
 	"github.com/rolloutlab/rolloutlab/internal/releases"
 )
@@ -785,6 +787,66 @@ func (r *Runner) grpc(ctx context.Context, q Request) Outcome {
 	}
 	r.settle(&o, q, doc, t.Version)
 	return o
+}
+
+// GRPCHealthCheck asks a lab replica's grpc.health.v1 service for the overall status ("" service)
+// and returns nil only for SERVING (RL-FR-15, RL-FR-11). baseURL is http://host:port.
+func GRPCHealthCheck(ctx context.Context, client *http.Client, baseURL string) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+"/grpc.health.v1.Health/Check", bytes.NewReader([]byte{0, 0, 0, 0, 0}))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/grpc")
+	req.Header.Set("TE", "trailers")
+	resp, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 1<<10))
+	if err != nil {
+		return err
+	}
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("health check: HTTP status %d", resp.StatusCode)
+	}
+	st := resp.Trailer.Get("Grpc-Status")
+	if st == "" {
+		st = resp.Header.Get("Grpc-Status")
+	}
+	if st != "0" {
+		return fmt.Errorf("health check: grpc status %q", st)
+	}
+	msg, err := grpcPayload(data)
+	if err != nil {
+		return fmt.Errorf("health check: %v", err)
+	}
+	// HealthCheckResponse{status = 1 (SERVING)}: field 1, varint.
+	var status uint64
+	for len(msg) > 0 {
+		num, typ, n := protowire.ConsumeTag(msg)
+		if n < 0 {
+			return fmt.Errorf("health check: malformed response")
+		}
+		msg = msg[n:]
+		if num == 1 && typ == protowire.VarintType {
+			v, m := protowire.ConsumeVarint(msg)
+			if m < 0 {
+				return fmt.Errorf("health check: malformed response")
+			}
+			status, msg = v, msg[m:]
+			continue
+		}
+		m := protowire.ConsumeFieldValue(num, typ, msg)
+		if m < 0 {
+			return fmt.Errorf("health check: malformed response")
+		}
+		msg = msg[m:]
+	}
+	if status != 1 {
+		return fmt.Errorf("health check: status %d, not SERVING", status)
+	}
+	return nil
 }
 
 // grpcPayload extracts the single uncompressed message of a unary response body.

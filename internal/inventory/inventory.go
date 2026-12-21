@@ -28,6 +28,7 @@ type Service struct {
 	MaxUnavailable int                 `json:"maxUnavailable"`
 	Port           int                 `json:"port,omitempty"`
 	Health         string              `json:"health,omitempty"`
+	Protocol       string              `json:"protocol,omitempty"`
 	OldEnv         map[string]string   `json:"oldEnv,omitempty"`
 	NewEnv         map[string]string   `json:"newEnv,omitempty"`
 	Writable       []string            `json:"writablePaths,omitempty"` // declared writable paths (old and new revision)
@@ -212,13 +213,13 @@ func Build(reg *releases.Registry, spec releases.ReleaseSpec, opt Options) (*Inv
 		svc := Service{
 			Name: n, Role: nw.Role, Kind: nw.Kind, Owner: nw.Owner, OldImage: o.Image, NewImage: nw.Image,
 			OldReplicas: o.Replicas, NewReplicas: nw.Replicas, MaxSurge: nw.MaxSurge, MaxUnavailable: nw.MaxUnavailable,
-			Port: nw.Port, Health: nw.Health, OldEnv: o.Env, NewEnv: nw.Env, Writable: unionPaths(o.Writable, nw.Writable),
+			Port: nw.Port, Health: nw.Health, Protocol: nw.Protocol, OldEnv: o.Env, NewEnv: nw.Env, Writable: unionPaths(o.Writable, nw.Writable),
 			Provenance: []domain.Provenance{{Kind: domain.EvidenceDeclared, Reference: oldSrc + "#services." + n}, {Kind: domain.EvidenceDeclared, Reference: newSrc + "#services." + n}},
 		}
 		if svc.Owner == "UNKNOWN" {
 			unknown("owner:"+n, "no rolloutlab.io/owner label")
 		}
-		if svc.Health == "" && svc.Kind == "http" {
+		if svc.Health == "" && svc.Kind == "http" && svc.Protocol != "grpc" {
 			unknown("health:"+n, "no health endpoint declared (rolloutlab.io/health)")
 		}
 		if o.Image != nw.Image {

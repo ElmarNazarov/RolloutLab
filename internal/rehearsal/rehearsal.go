@@ -319,6 +319,9 @@ var healthTimeout = 90 * time.Second
 
 func (s *session) waitHealthy(ctx context.Context, in *lab.Instance) error {
 	d, _ := s.l.Decl(s.decl(in.Service, in.Version))
+	if d.Protocol == "grpc" {
+		return s.waitGRPCHealthy(ctx, in)
+	}
 	path := d.Health
 	probe, err := healthURL(in.Host, in.Port, path)
 	if err != nil {
