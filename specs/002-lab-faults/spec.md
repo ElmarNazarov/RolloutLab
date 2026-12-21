@@ -31,7 +31,8 @@
   without a proxy: the delay is `UNSUPPORTED` with the reason, never reported as injected.
 - A latency that cannot be removed at the end of the window is an infrastructure error (`INCONCLUSIVE`).
 - `delay` without `latencyMs` is refused by the workload schema; `latencyMs` 1..60000, `jitterMs` 0..60000.
-- `workerInterrupt` on a target with no running replica, or on infrastructure: `UNSUPPORTED`.
+- `workerInterrupt` on a target with no running replica, on infrastructure or on an out-of-scope container: `UNSUPPORTED`.
+- A kill the runtime refuses: `UNSUPPORTED`, never `fault.injected`.
 - `workerInterrupt` without an `ackedPresent` invariant: acknowledged writes are not verified, `UNSUPPORTED`.
 - A killed single replica that does not become healthy again is an observed failure of the revision.
 - `timeout` on a proxied target partitions both target and proxy; healing restores the proxy's aliases.
