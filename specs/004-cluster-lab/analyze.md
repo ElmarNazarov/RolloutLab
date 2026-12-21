@@ -18,5 +18,5 @@
   `ctr images mount` probes shipped content on the node (the apache/kafka and postgres VOLUMEs ship none),
   the memcached image ships busybox `nc`, Kafka stores and serves a record and pinned VOLUMEs are writable.
   The proxy check must address the memcached service by its namespace-qualified name: the bare name is
-  the pod's own hostname in /etc/hosts and bypassed the proxy (latency not observed). Still open:
-  delay, stall and partition enforcement on kind, and the fault rehearsal.
+  the pod's own hostname in /etc/hosts and bypassed the proxy (latency not observed). Delay, stall,
+  partition enforcement by kindnet and the fault rehearsal (TESTED_PASS) then passed in CI run 50917809106.
