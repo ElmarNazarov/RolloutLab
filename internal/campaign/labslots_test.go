@@ -152,3 +152,18 @@ func TestRegistryPolicyApprovalGatesRelaxation(t *testing.T) {
 		t.Fatalf("unknown policy id falls back to builtin: %s", p.ID)
 	}
 }
+
+// RL-FR-35: the campaign's lab wrappers expose the runtime they wrap, so the rehearsal sees that the
+// kube lab stalls targets in their delay proxy.
+func TestLabWrappersReportStallMode(t *testing.T) {
+	k := &lab.KubeRuntime{}
+	var r run
+	for _, rt := range []lab.Runtime{&notedLabs{Runtime: k, notes: &r.labNotes}, &projectLabs{Runtime: &notedLabs{Runtime: k, notes: &r.labNotes}}} {
+		if !lab.StallsThroughProxy(rt) {
+			t.Fatalf("%T hides the stall mode of the kube lab", rt)
+		}
+	}
+	if lab.StallsThroughProxy(&notedLabs{Runtime: &lab.DockerRuntime{}, notes: &r.labNotes}) {
+		t.Fatal("the Docker lab pauses")
+	}
+}

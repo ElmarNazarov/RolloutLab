@@ -272,3 +272,134 @@ func TestSetWaitsForProxy(t *testing.T) {
 		t.Fatal("non-numeric generation accepted")
 	}
 }
+
+// readWithin reads len(want) bytes from c within d; ok is false when nothing complete arrived.
+func readWithin(c net.Conn, n int, d time.Duration) (string, bool) {
+	buf := make([]byte, n)
+	_ = c.SetReadDeadline(time.Now().Add(d))
+	defer c.SetReadDeadline(time.Time{})
+	if _, err := io.ReadFull(c, buf); err != nil {
+		return "", false
+	}
+	return string(buf), true
+}
+
+// RL-FR-19, RL-FR-35: in mode stall the proxy holds every forwarded chunk, in both directions and on
+// new connections too, until the mode returns to forward; then the held bytes are delivered in
+// order and nothing is lost.
+func TestStallHoldsAllForwardedTraffic(t *testing.T) {
+	p := New(1)
+	addr := startProxy(t, p, echoServer(t))
+	open, err := net.Dial("tcp", addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer open.Close()
+	if d := rtt(t, open, "warm"); d > 2*time.Second {
+		t.Fatalf("forward mode round trip %s", d)
+	}
+	p.SetMode(ModeStall)
+	if p.Mode() != ModeStall {
+		t.Fatalf("mode %q", p.Mode())
+	}
+	if _, err := open.Write([]byte("held")); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := readWithin(open, 4, 300*time.Millisecond); ok {
+		t.Fatalf("open connection answered %q during the stall", got)
+	}
+	fresh, err := net.Dial("tcp", addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer fresh.Close()
+	if _, err := fresh.Write([]byte("new!")); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := readWithin(fresh, 4, 300*time.Millisecond); ok {
+		t.Fatalf("new connection answered %q during the stall", got)
+	}
+	p.SetMode(ModeForward)
+	if got, ok := readWithin(open, 4, 5*time.Second); !ok || got != "held" {
+		t.Fatalf("held bytes after release: %q %v", got, ok)
+	}
+	if got, ok := readWithin(fresh, 4, 5*time.Second); !ok || got != "new!" {
+		t.Fatalf("new connection after release: %q %v", got, ok)
+	}
+	// A second stall after a release holds again; an unknown mode changes nothing.
+	p.SetMode(ModeStall)
+	p.SetMode("pause")
+	if p.Mode() != ModeStall {
+		t.Fatalf("unknown mode changed the proxy: %q", p.Mode())
+	}
+	if _, err := open.Write([]byte("two!")); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := readWithin(open, 4, 300*time.Millisecond); ok {
+		t.Fatalf("second stall answered %q", got)
+	}
+	p.SetMode(ModeForward)
+	if got, ok := readWithin(open, 4, 5*time.Second); !ok || got != "two!" {
+		t.Fatalf("after second release: %q %v", got, ok)
+	}
+}
+
+// RL-FR-19: mode state is "forward" or "stall" with an optional numeric generation; anything else
+// is refused and keeps the mode in force.
+func TestModeStateParse(t *testing.T) {
+	for in, want := range map[string]string{"forward\n": ModeForward, "stall": ModeStall, "stall 17\n": ModeStall, " forward 3 ": ModeForward} {
+		got, err := ParseMode([]byte(in))
+		if err != nil || got != want {
+			t.Fatalf("ParseMode(%q) = %q, %v", in, got, err)
+		}
+	}
+	for _, in := range []string{"", "pause", "stall x", "stall 1 2", "STALL", "forward -1"} {
+		if _, err := ParseMode([]byte(in)); err == nil {
+			t.Fatalf("ParseMode(%q) accepted", in)
+		}
+	}
+	if string(FormatMode(ModeStall)) != "stall\n" {
+		t.Fatalf("format %q", FormatMode(ModeStall))
+	}
+	p := New(1)
+	path := filepath.Join(t.TempDir(), "mode")
+	if err := os.WriteFile(path, []byte("pause\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go p.WatchMode(ctx, path, 5*time.Millisecond)
+	time.Sleep(50 * time.Millisecond)
+	if p.Mode() != ModeForward {
+		t.Fatalf("invalid state changed the mode: %q", p.Mode())
+	}
+	if _, err := os.Stat(AppliedPath(path)); err == nil {
+		t.Fatal("invalid state was acknowledged")
+	}
+}
+
+// RL-FR-19: SetModeAndWait returns only once the serving proxy applied the mode, and fails when no
+// proxy acknowledges it (a stall is never reported as injected when it is not).
+func TestSetModeWaitsForProxy(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "mode")
+	if err := SetModeAndWait(path, ModeStall, 100*time.Millisecond); err == nil {
+		t.Fatal("no proxy acknowledged the stall, yet SetModeAndWait succeeded")
+	}
+	p := New(1)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go p.WatchMode(ctx, path, 5*time.Millisecond)
+	if err := SetModeAndWait(path, ModeStall, 5*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if p.Mode() != ModeStall {
+		t.Fatalf("mode %q after SetModeAndWait", p.Mode())
+	}
+	if err := SetModeAndWait(path, ModeForward, 5*time.Second); err != nil || p.Mode() != ModeForward {
+		t.Fatalf("release: %v %q", err, p.Mode())
+	}
+	if err := SetModeAndWait(path, "pause", time.Second); err == nil {
+		t.Fatal("unknown mode accepted")
+	}
+}

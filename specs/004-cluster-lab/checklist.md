@@ -9,3 +9,5 @@
 - [x] Kind tests compile and skip without `ROLLOUTLAB_TEST_KIND=1`.
 - [ ] Kind tests and `scripts/dev/kind-e2e.sh` green (pending the first `kind-e2e` CI run; the gap stays until then).
 - [x] Traceability RL-FR-35 updated; status stays partial until the end-to-end run is green.
+- [x] Stall and VOLUME additions are test-first (proxy, kube runtime, rehearsal, releases); kind tests compile and skip.
+- [x] Kind fault tests and the fault rehearsal green in `kind-e2e` (CI run 50917809106).

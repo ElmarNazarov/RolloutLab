@@ -59,6 +59,11 @@ type ContainerDecl struct {
 	Engine string `json:"engine,omitempty"`
 	// LatencyProxy starts every instance behind a lab-owned delay proxy (delay faults, RL-FR-19).
 	LatencyProxy bool `json:"latencyProxy,omitempty"`
+	// ImageVolumes are the image's VOLUME paths recorded with its release pin; ImageVolumesPinned says
+	// they were recorded. The Docker lab reads VOLUMEs from the image itself; the Kubernetes lab, which
+	// cannot read image configuration, uses these (RL-FR-35).
+	ImageVolumes       []releases.PinnedVolume `json:"imageVolumes,omitempty"`
+	ImageVolumesPinned bool                    `json:"imageVolumesPinned,omitempty"`
 }
 
 // Infrastructure engines the lab drives (RL-FR-16, RL-FR-17).
@@ -106,6 +111,11 @@ func (m *Manifest) Validate() error {
 		}
 		if c.LatencyProxy && (c.Port == 0 || c.Role == "migration") {
 			return domain.E(domain.CodeInvalidInput, "%s: latencyProxy needs a long-running container with a declared port", c.Name)
+		}
+		for _, v := range c.ImageVolumes {
+			if !releases.ValidVolumePath(v.Path) {
+				return domain.E(domain.CodeInvalidInput, "%s: image VOLUME %q is not a clean absolute path", c.Name, v.Path)
+			}
 		}
 		for k, v := range c.Env {
 			pw, cred := embeddedCredential(v)
@@ -859,6 +869,33 @@ func (d *DockerRuntime) ReapOwned(ctx context.Context, now time.Time, owner func
 
 // MarshalManifest renders the manifest canonically (stored as evidence).
 func MarshalManifest(m Manifest) ([]byte, error) { return json.MarshalIndent(m, "", "  ") }
+
+// PinImage returns an image's content ID and its VOLUME paths with whether the image ships content
+// under each (release pin, RL-FR-35): the Kubernetes lab cannot read image configuration, so the pin
+// carries it. The list is never nil (empty: the image declares no VOLUME).
+func (d *DockerRuntime) PinImage(ctx context.Context, ref string) (string, []releases.PinnedVolume, error) {
+	ii, err := d.C.ImageInspect(ctx, ref)
+	if err != nil {
+		return "", nil, err
+	}
+	paths := ii.VolumePaths()
+	vols := make([]releases.PinnedVolume, 0, len(paths))
+	if len(paths) == 0 {
+		return ii.ID, vols, nil
+	}
+	shipped, err := d.shippedVolumeContent(ctx, ii.ID, paths)
+	if err != nil {
+		return "", nil, domain.Wrap(domain.CodeInternal, err, "probe image volumes of %s", ref)
+	}
+	ships := map[string]bool{}
+	for _, p := range shipped {
+		ships[p] = true
+	}
+	for _, p := range paths {
+		vols = append(vols, releases.PinnedVolume{Path: p, ShipsContent: ships[p]})
+	}
+	return ii.ID, vols, nil
+}
 
 // shippedVolumeContent reports which VOLUME paths of an image contain files. The lab mounts an
 // empty size-capped tmpfs over every VOLUME path (no unbounded anonymous volume), which hides such

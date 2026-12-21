@@ -457,9 +457,28 @@ func (r *Registry) expand(patterns []string) ([]string, error) {
 // LockFileNm records immutable image pins written by `rolloutlab release pin`.
 const LockFileNm = "rolloutlab.lock.json"
 
-// Lock is the pin file document.
+// Lock is the pin file document: image digests by ref and, per ref, the VOLUME paths of the pinned
+// image (an empty list: inspected, none declared; no entry: not recorded).
 type Lock struct {
-	Images map[string]string `json:"images"`
+	Images  map[string]string         `json:"images"`
+	Volumes map[string][]PinnedVolume `json:"volumes,omitempty"`
+}
+
+// maxPinnedVolumes bounds the VOLUME paths recorded per image.
+const maxPinnedVolumes = 64
+
+// ValidVolumePath accepts a clean absolute path below / that is not under the kernel filesystems
+// (VOLUME paths recorded with a pin, RL-FR-35).
+func ValidVolumePath(p string) bool {
+	if len(p) < 2 || len(p) > 255 || p[0] != '/' || path.Clean(p) != p || strings.ContainsAny(p, "\x00\n\r\t\\") {
+		return false
+	}
+	for _, k := range []string{"/proc", "/sys", "/dev"} {
+		if p == k || strings.HasPrefix(p, k+"/") {
+			return false
+		}
+	}
+	return true
 }
 
 // WriteLock writes pins to dir/rolloutlab.lock.json deterministically.
@@ -521,6 +540,25 @@ func LoadDir(dir string) (*Registry, error) {
 				return nil, domain.E(domain.CodeConflict, "%s: pin for %s differs from rolloutlab.yaml", LockFileNm, ref)
 			}
 			im.Digest = d
+			r.Images[ref] = im
+		}
+		for ref, vols := range lock.Volumes {
+			im, ok := r.Images[ref]
+			if !ok || lock.Images[ref] == "" {
+				return nil, domain.E(domain.CodeInvalidInput, "%s: volumes for %s, which has no pin in this file", LockFileNm, ref)
+			}
+			if len(vols) > maxPinnedVolumes {
+				return nil, domain.E(domain.CodeResourceLimit, "%s: %s records more than %d volumes", LockFileNm, ref, maxPinnedVolumes)
+			}
+			seen := map[string]bool{}
+			for _, v := range vols {
+				if !ValidVolumePath(v.Path) || seen[v.Path] {
+					return nil, domain.E(domain.CodeInvalidInput, "%s: volume %q of %s is not a clean absolute path (or repeats)", LockFileNm, v.Path, ref)
+				}
+				seen[v.Path] = true
+			}
+			im.Volumes = append([]PinnedVolume{}, vols...)
+			im.VolumesPinned = true
 			r.Images[ref] = im
 		}
 	}

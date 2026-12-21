@@ -132,6 +132,28 @@ func (d *DockerRuntime) proxyImage(ctx context.Context) (string, error) {
 	return ii.ID, nil
 }
 
+// ProxyStaller is implemented by runtimes that inject stall faults by holding traffic in the delay
+// proxy in front of the target instead of pausing it (the kube lab, RL-FR-35).
+type ProxyStaller interface {
+	StallsThroughProxy() bool
+}
+
+// StallsThroughProxy reports whether rt (or the runtime it wraps, through Unwrap() Runtime) stalls
+// targets in their delay proxy; such runtimes need a proxy in front of every stall target.
+func StallsThroughProxy(rt Runtime) bool {
+	for rt != nil {
+		if p, ok := rt.(ProxyStaller); ok {
+			return p.StallsThroughProxy()
+		}
+		u, ok := rt.(interface{ Unwrap() Runtime })
+		if !ok {
+			return false
+		}
+		rt = u.Unwrap()
+	}
+	return false
+}
+
 // needsProxy reports whether a manifest declares a latency proxy.
 func needsProxy(m Manifest) bool {
 	for _, c := range m.Containers {
@@ -222,7 +244,7 @@ func proxyAbsence(l *Lab, in *Instance) string {
 	case l.ProxyUnavailable != "":
 		return fmt.Sprintf("delay proxy for %s unavailable: %s", in.Name, l.ProxyUnavailable)
 	}
-	return fmt.Sprintf("%s has no delay proxy (not declared as a delay target)", in.Name)
+	return fmt.Sprintf("%s has no delay proxy (not declared as a delay or proxied stall target)", in.Name)
 }
 
 // SetLatency sets the latency the proxy in front of in adds per direction (0, 0 removes it). An

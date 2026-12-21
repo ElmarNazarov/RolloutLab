@@ -148,13 +148,13 @@ func TestFrontDelayTargets(t *testing.T) {
 		{Name: "billing-old", Image: digest, Role: "service", Service: "billing", Version: "old", Port: 8000},
 		{Name: "consumer-old", Image: digest, Role: "worker", Service: "consumer", Version: "old"},
 	}
-	notes := frontDelayTargets(&m, []releases.FaultSpec{
+	notes := frontProxyTargets(&m, []releases.FaultSpec{
 		{ID: "d1", Kind: "delay", Target: "api", LatencyMs: 10},
 		{ID: "d2", Kind: "delay", Target: "postgres", LatencyMs: 10},
 		{ID: "d3", Kind: "delay", Target: "consumer", LatencyMs: 10},
 		{ID: "s1", Kind: "stall", Target: "redis"},
 		{ID: "t1", Kind: "timeout", Target: "billing"},
-	})
+	}, false)
 	want := map[string]bool{"postgres": true, "api-old": true, "api-new": true}
 	for _, c := range m.Containers {
 		if c.LatencyProxy != want[c.Name] {
@@ -192,6 +192,110 @@ func TestFrontDelayTargets(t *testing.T) {
 		if c.LatencyProxy != (c.Service == "api") {
 			t.Fatalf("warehouse %s: latencyProxy %v", c.Name, c.LatencyProxy)
 		}
+	}
+}
+
+// RL-FR-19, RL-FR-35: on a runtime that stalls targets in their delay proxy (the kube lab), stall
+// targets are declared with a delay proxy too (a port-less one is noted and left unproxied, so its
+// stall is UNSUPPORTED at run time); timeout targets never are. NewEnv asks the runtime, also behind
+// a wrapping runtime.
+func TestFrontStallTargetsOnProxyStallRuntime(t *testing.T) {
+	m := lab.Manifest{APIVersion: lab.ManifestVersion, LabID: "x", Project: "p", LeaseSeconds: 60}
+	m.Network.Internal = true
+	digest := "sha256:" + strings.Repeat("a", 64)
+	m.Containers = []lab.ContainerDecl{
+		{Name: "redis", Image: digest, Role: "cache", Port: 6379},
+		{Name: "api-old", Image: digest, Role: "service", Service: "api", Version: "old", Port: 8000},
+		{Name: "billing-old", Image: digest, Role: "service", Service: "billing", Version: "old", Port: 8000},
+		{Name: "consumer-old", Image: digest, Role: "worker", Service: "consumer", Version: "old"},
+	}
+	faults := []releases.FaultSpec{
+		{ID: "s1", Kind: "stall", Target: "redis"},
+		{ID: "s2", Kind: "stall", Target: "consumer"},
+		{ID: "t1", Kind: "timeout", Target: "billing"},
+	}
+	plain := m
+	plain.Containers = append([]lab.ContainerDecl(nil), m.Containers...)
+	if notes := frontProxyTargets(&plain, faults, false); len(notes) != 0 {
+		t.Fatalf("pausing runtime: notes %v", notes)
+	}
+	for _, c := range plain.Containers {
+		if c.LatencyProxy {
+			t.Fatalf("a pausing runtime needs no proxy for %s", c.Name)
+		}
+	}
+	notes := frontProxyTargets(&m, faults, true)
+	want := map[string]bool{"redis": true}
+	for _, c := range m.Containers {
+		if c.LatencyProxy != want[c.Name] {
+			t.Fatalf("%s: latencyProxy %v", c.Name, c.LatencyProxy)
+		}
+	}
+	if len(notes) != 1 || !strings.Contains(notes[0], "stall fault s2") || !strings.Contains(notes[0], "consumer-old declares no port") {
+		t.Fatalf("notes %v", notes)
+	}
+
+	reg, err := releases.LoadDir("../../examples/warehouse")
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec := reg.Releases["release.yaml"]
+	w := reg.Workloads[spec.WorkloadRef]
+	w.Faults = []releases.FaultSpec{{ID: "stall-api", Kind: "stall", Target: "api", AtStep: 2, DurationMs: 1500}}
+	reg.Workloads[spec.WorkloadRef] = w
+	inv, err := inventory.Build(reg, spec, inventory.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	imgs := map[string]string{}
+	for _, im := range reg.Project.Images {
+		imgs[im.Image] = im.Image + "@sha256:" + strings.Repeat("a", 64)
+	}
+	for rt, proxied := range map[lab.Runtime]bool{&lab.KubeRuntime{}: true, unwrapRuntime{&lab.KubeRuntime{}}: true, &lab.DockerRuntime{}: false} {
+		env, _, _, err := NewEnv(EnvInput{Registry: reg, Spec: spec, Inventory: inv, Runtime: rt, Images: imgs, LeaseSeconds: 600})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, c := range env.Manifest.Containers {
+			if c.LatencyProxy != (proxied && c.Service == "api") {
+				t.Fatalf("%s warehouse %s: latencyProxy %v", rt.Name(), c.Name, c.LatencyProxy)
+			}
+		}
+	}
+}
+
+// unwrapRuntime wraps a runtime the way the campaign's note collector does.
+type unwrapRuntime struct{ lab.Runtime }
+
+func (u unwrapRuntime) Unwrap() lab.Runtime { return u.Runtime }
+
+// proxyStallRuntime is a fault runtime that stalls in the delay proxy, like the kube lab.
+type proxyStallRuntime struct{ *faultRuntime }
+
+func (proxyStallRuntime) StallsThroughProxy() bool { return true }
+
+// RL-FR-19, RL-FR-35: on a runtime that stalls in the delay proxy the stall is recorded as mode
+// proxy-stall (traffic held in the proxy), not as a pause; a refused stall is UNSUPPORTED.
+func TestStallFaultThroughProxyMode(t *testing.T) {
+	frt := &faultRuntime{}
+	s := proxiedSession(proxyStallRuntime{frt}, releases.FaultSpec{ID: "stall-api", Kind: "stall", Target: "api", AtStep: 1, DurationMs: 20})
+	if err := s.netFaults(context.Background(), 1)(); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(frt.calls, ","); got != "freeze rl-x-api-old-0,thaw rl-x-api-old-0" {
+		t.Fatalf("calls %s", got)
+	}
+	inj := eventsOf(s.trace, "fault.injected")
+	if len(inj) != 1 || !strings.Contains(inj[0].Detail, "mode proxy-stall: held all traffic forwarded through the delay proxy to rl-x-api-old-0") {
+		t.Fatalf("events %+v", s.trace.Events)
+	}
+	if strings.Contains(inj[0].Detail, "pause") {
+		t.Fatalf("a proxy stall must not be reported as a pause: %s", inj[0].Detail)
+	}
+	frt2 := &faultRuntime{failFor: "freeze"}
+	s2 := proxiedSession(proxyStallRuntime{frt2}, releases.FaultSpec{ID: "stall-api", Kind: "stall", Target: "api", AtStep: 1, DurationMs: 1})
+	if err := s2.netFaults(context.Background(), 1)(); err != nil || len(s2.trace.Unsupported) != 1 || len(s2.uninjectedFaults()) != 1 {
+		t.Fatalf("refused stall: %v %v %v", err, s2.trace.Unsupported, s2.uninjectedFaults())
 	}
 }
 

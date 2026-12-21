@@ -80,6 +80,9 @@ type projectLabs struct {
 	limit    int
 }
 
+// Unwrap returns the wrapped runtime (lab.StallsThroughProxy).
+func (p *projectLabs) Unwrap() lab.Runtime { return p.Runtime }
+
 func (e *Engine) projectLabs(rt lab.Runtime, c *Campaign, limit int) lab.Runtime {
 	if limit <= 0 {
 		return rt
@@ -173,6 +176,9 @@ type notedLabs struct {
 	lab.Runtime
 	notes *labNotes
 }
+
+// Unwrap returns the wrapped runtime (lab.StallsThroughProxy).
+func (n *notedLabs) Unwrap() lab.Runtime { return n.Runtime }
 
 func (n *notedLabs) Up(ctx context.Context, m lab.Manifest) (*lab.Lab, error) {
 	l, err := n.Runtime.Up(ctx, m)

@@ -1,8 +1,10 @@
 // Package proxy is the lab delay proxy (RL-FR-19): a TCP forwarder the lab puts in front of a fault
 // target so peers reach the target through it. Outside a fault window it forwards unchanged; during
-// the window every chunk is delayed per direction by the declared latency plus optional jitter. It
-// needs no capability: latency is added in user space, not by tc/netem (ADR 0007). The latency is
-// read from a state file the lab writes by exec'ing this binary; there is no control port.
+// a delay window every chunk is delayed per direction by the declared latency plus optional jitter;
+// in mode stall it holds every forwarded chunk until the mode returns to forward (the stall fault of
+// labs that cannot pause a container, RL-FR-35). It needs no capability: latency and stalls are
+// applied in user space, not by tc/netem (ADR 0007). Latency and mode are read from state files the
+// lab writes by exec'ing this binary; there is no control port.
 package proxy
 
 import (
@@ -25,6 +27,54 @@ const MaxMs = 60000
 
 // StatePath is where the proxy container keeps its current latency (a tmpfs).
 const StatePath = "/run/labproxy/latency"
+
+// ModePath is where the proxy container keeps its forwarding mode (same tmpfs).
+const ModePath = "/run/labproxy/mode"
+
+// Forwarding modes: forward passes traffic (with the latency in force); stall holds every chunk of
+// every connection, in both directions, until the mode returns to forward.
+const (
+	ModeForward = "forward"
+	ModeStall   = "stall"
+)
+
+// FormatMode renders a mode as state file content.
+func FormatMode(m string) []byte { return []byte(m + "\n") }
+
+// ParseMode parses mode state content: "forward" or "stall", optionally followed by a numeric
+// generation the serving proxy acknowledges (SetModeAndWait).
+func ParseMode(b []byte) (string, error) {
+	f := strings.Fields(string(b))
+	if len(f) == 2 {
+		if g, err := strconv.ParseUint(f[1], 10, 64); err != nil || strconv.FormatUint(g, 10) != f[1] {
+			return "", fmt.Errorf("mode: generation %q is not a number", f[1])
+		}
+		f = f[:1]
+	}
+	if len(f) != 1 || (f[0] != ModeForward && f[0] != ModeStall) {
+		return "", fmt.Errorf("mode: want \"forward|stall [generation]\"")
+	}
+	return f[0], nil
+}
+
+// WriteMode replaces the mode state file atomically.
+func WriteMode(path, mode string) error {
+	if _, err := ParseMode(FormatMode(mode)); err != nil {
+		return err
+	}
+	return writeAtomic(path, FormatMode(mode))
+}
+
+// SetModeAndWait writes a mode with a fresh generation and returns once the serving proxy applied it
+// (WatchMode acknowledges the exact content). A proxy that does not acknowledge it within timeout is
+// an error: a stall is never reported as in force when it is not (RL-FR-19).
+func SetModeAndWait(path, mode string, timeout time.Duration) error {
+	if _, err := ParseMode(FormatMode(mode)); err != nil {
+		return err
+	}
+	content := []byte(fmt.Sprintf("%s %d\n", mode, time.Now().UnixNano()))
+	return writeAndWait(path, content, timeout, "mode "+mode)
+}
 
 // Latency is the delay added per direction: Ms plus a uniform random value in [0, JitterMs].
 type Latency struct {
@@ -82,6 +132,11 @@ func AppliedPath(state string) string { return state + ".applied" }
 // when it is not).
 func SetAndWait(path string, l Latency, timeout time.Duration) error {
 	content := []byte(fmt.Sprintf("%d %d %d\n", l.Ms, l.JitterMs, time.Now().UnixNano()))
+	return writeAndWait(path, content, timeout, fmt.Sprintf("latency %d ms / jitter %d ms", l.Ms, l.JitterMs))
+}
+
+// writeAndWait writes content and waits until the serving proxy acknowledged exactly it.
+func writeAndWait(path string, content []byte, timeout time.Duration, what string) error {
 	if err := writeAtomic(path, content); err != nil {
 		return err
 	}
@@ -91,7 +146,7 @@ func SetAndWait(path string, l Latency, timeout time.Duration) error {
 			return nil
 		}
 		if time.Now().After(deadline) {
-			return fmt.Errorf("latency %d ms / jitter %d ms not applied by the proxy within %s", l.Ms, l.JitterMs, timeout)
+			return fmt.Errorf("%s not applied by the proxy within %s", what, timeout)
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
@@ -129,6 +184,9 @@ type Proxy struct {
 	lat atomic.Pointer[Latency]
 	mu  sync.Mutex
 	rnd *rand.Rand
+	// gate is non-nil while the proxy stalls; it is closed when forwarding resumes.
+	gmu  sync.Mutex
+	gate chan struct{}
 	// DialTimeout bounds the connection to the upstream.
 	DialTimeout time.Duration
 }
@@ -146,6 +204,42 @@ func (p *Proxy) Set(l Latency) { p.lat.Store(&l) }
 // Current returns the latency in force.
 func (p *Proxy) Current() Latency { return *p.lat.Load() }
 
+// SetMode switches between forward and stall; any other value changes nothing. A stall holds the
+// next chunk of every connection; forward releases every held chunk in order.
+func (p *Proxy) SetMode(m string) {
+	p.gmu.Lock()
+	defer p.gmu.Unlock()
+	switch {
+	case m == ModeStall && p.gate == nil:
+		p.gate = make(chan struct{})
+	case m == ModeForward && p.gate != nil:
+		close(p.gate)
+		p.gate = nil
+	}
+}
+
+// Mode returns the mode in force.
+func (p *Proxy) Mode() string {
+	if p.held() != nil {
+		return ModeStall
+	}
+	return ModeForward
+}
+
+// held returns the gate of a stall in force, or nil while forwarding.
+func (p *Proxy) held() chan struct{} {
+	p.gmu.Lock()
+	defer p.gmu.Unlock()
+	return p.gate
+}
+
+// waitForward blocks while the proxy stalls.
+func (p *Proxy) waitForward() {
+	for g := p.held(); g != nil; g = p.held() {
+		<-g
+	}
+}
+
 // delay draws the delay of one chunk.
 func (p *Proxy) delay() time.Duration {
 	l := p.Current()
@@ -162,18 +256,40 @@ func (p *Proxy) delay() time.Duration {
 // applied content in AppliedPath; invalid content keeps the last valid latency and is not
 // acknowledged.
 func (p *Proxy) Watch(ctx context.Context, path string, every time.Duration) {
+	watchState(ctx, path, every, func(b []byte) bool {
+		l, err := ParseState(b)
+		if err != nil {
+			return false
+		}
+		if l != p.Current() {
+			p.Set(l)
+		}
+		return true
+	})
+}
+
+// WatchMode polls the mode state file like Watch and applies every valid mode it finds.
+func (p *Proxy) WatchMode(ctx context.Context, path string, every time.Duration) {
+	watchState(ctx, path, every, func(b []byte) bool {
+		m, err := ParseMode(b)
+		if err != nil {
+			return false
+		}
+		p.SetMode(m)
+		return true
+	})
+}
+
+// watchState polls path, hands its content to apply and acknowledges content apply accepted in
+// AppliedPath; refused content is not acknowledged.
+func watchState(ctx context.Context, path string, every time.Duration, apply func([]byte) bool) {
 	t := time.NewTicker(every)
 	defer t.Stop()
 	var acked string
 	for {
-		if b, err := os.ReadFile(path); err == nil {
-			if l, err := ParseState(b); err == nil {
-				if l != p.Current() {
-					p.Set(l)
-				}
-				if string(b) != acked && writeAtomic(AppliedPath(path), b) == nil {
-					acked = string(b)
-				}
+		if b, err := os.ReadFile(path); err == nil && apply(b) {
+			if string(b) != acked && writeAtomic(AppliedPath(path), b) == nil {
+				acked = string(b)
 			}
 		}
 		select {
@@ -228,8 +344,9 @@ type chunk struct {
 	due time.Time
 }
 
-// pipe copies src to dst, holding every chunk until its due time; due times never decrease, so a
-// stream is never reordered. EOF on src half-closes dst once every chunk was written.
+// pipe copies src to dst, holding every chunk until its due time and while the proxy stalls; due
+// times never decrease, so a stream is never reordered. EOF on src half-closes dst once every chunk
+// was written.
 func (p *Proxy) pipe(dst, src net.Conn) {
 	q := make(chan chunk, 64)
 	go func() {
@@ -255,6 +372,7 @@ func (p *Proxy) pipe(dst, src net.Conn) {
 		if w := time.Until(c.due); w > 0 {
 			time.Sleep(w)
 		}
+		p.waitForward()
 		if _, err := dst.Write(c.b); err != nil {
 			src.Close() // unblocks the reader
 			for range q {

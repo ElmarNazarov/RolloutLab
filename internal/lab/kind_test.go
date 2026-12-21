@@ -3,6 +3,7 @@ package lab
 import (
 	"context"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -10,13 +11,30 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
+	"github.com/rolloutlab/rolloutlab/internal/releases"
 )
+
+// kindImage returns the image ID in env, failing the test unless it names content by digest.
+func kindImage(t *testing.T, env string) string {
+	t.Helper()
+	img := os.Getenv(env)
+	if !digestImage(img) {
+		t.Fatalf("%s %q is not an image ID", env, img)
+	}
+	return img
+}
 
 // Kind lab tests run only from scripts/dev/kind-e2e.sh against a disposable kind cluster
 // (context kind-rolloutlab-*, loopback API server; ValidateKubeContext). They need:
 //
 //	ROLLOUTLAB_TEST_KIND=1, KUBECONFIG, ROLLOUTLAB_KIND_CONTEXT, ROLLOUTLAB_KIND_POSTGRES_IMAGE and
-//	ROLLOUTLAB_KIND_FLYWAY_IMAGE (the postgres and flyway image IDs on the kind nodes, sha256:...).
+//	ROLLOUTLAB_KIND_FLYWAY_IMAGE (the postgres and flyway image IDs on the kind nodes, sha256:...);
+//	TestKindLabFaultsKafkaMemcached also ROLLOUTLAB_KIND_KAFKA_IMAGE, ROLLOUTLAB_KIND_MEMCACHED_IMAGE
+//	(image IDs on the nodes) and ROLLOUTLAB_KIND_PROXY_IMAGE (the RolloutLab image holding the delay
+//	proxy); TestKindPinnedImageVolumes ROLLOUTLAB_KIND_VOLUME_IMAGE (an image ID with VOLUMEs and a
+//	numeric non-root USER) and ROLLOUTLAB_KIND_VOLUME_PATHS (its VOLUME paths as read from the node's
+//	image metadata, comma-separated).
 func kindRuntime(t *testing.T) *KubeRuntime {
 	t.Helper()
 	if os.Getenv("ROLLOUTLAB_TEST_KIND") != "1" {
@@ -156,5 +174,190 @@ func TestKindMigrationRunner(t *testing.T) {
 	pols, _ := k.Client.NetworkingV1().NetworkPolicies(l.Network).List(ctx, metav1.ListOptions{LabelSelector: LabelRole + "=migration"})
 	if len(pods.Items) != 0 || len(pols.Items) != 0 {
 		t.Fatalf("runner leftovers: %d pods, %d policies", len(pods.Items), len(pols.Items))
+	}
+}
+
+// memcachedVersion sends "version" and "quit" to the memcached service from inside the memcached pod
+// (busybox nc, fixed argv, the commands on stdin), so the request crosses the lab network and the
+// delay proxy pod that holds the service's selector labels. The service is addressed by its
+// namespace-qualified name: the bare name "memcached" is the pod's own hostname, which the kubelet
+// maps to the pod's IP in /etc/hosts, so it would bypass the proxy. It returns the reply and how
+// long the exec took.
+func memcachedVersion(ctx context.Context, k *KubeRuntime, l *Lab, in *Instance, extra ...string) (string, time.Duration, error) {
+	argv := append(append([]string{"nc"}, extra...), "memcached."+l.Network+".svc", strconv.Itoa(MemcachedPort))
+	start := time.Now()
+	r, err := k.Exec(ctx, l, in, argv, []byte("version\r\nquit\r\n"))
+	took := time.Since(start)
+	if err != nil {
+		return "", took, err
+	}
+	return string(r.Stdout), took, nil
+}
+
+// RL-FR-35, RL-FR-16, RL-FR-17, RL-FR-19: on a real cluster the kube lab runs an apache/kafka
+// broker and Memcached as restricted lab infrastructure (the broker answers its readiness probe and
+// stores and serves a record), puts Memcached behind a delay proxy pod, adds latency to every chunk
+// crossing it, stalls all traffic through it (mode stall) and releases it, partitions it (the
+// cluster enforces the lab network policies) and heals it, then tears down.
+func TestKindLabFaultsKafkaMemcached(t *testing.T) {
+	k := kindRuntime(t)
+	kafkaImg, mcImg := kindImage(t, "ROLLOUTLAB_KIND_KAFKA_IMAGE"), kindImage(t, "ROLLOUTLAB_KIND_MEMCACHED_IMAGE")
+	k.Opts.ProxyImage = os.Getenv("ROLLOUTLAB_KIND_PROXY_IMAGE")
+	if k.Opts.ProxyImage == "" {
+		t.Fatal("ROLLOUTLAB_KIND_PROXY_IMAGE is required")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	defer cancel()
+	m := Manifest{APIVersion: ManifestVersion, LabID: "kind-faults-" + time.Now().Format("150405"), Project: "kind", LeaseSeconds: 1200}
+	m.Network.Internal = true
+	m.Containers = []ContainerDecl{
+		{Name: "kafka", Image: kafkaImg, ImageRef: "apache/kafka:3.9.0", Role: "broker", Engine: EngineKafka, Port: KafkaPort,
+			MemoryMB: 1536, CPUs: 1, Env: kafkaEnv("kafka"), Tmpfs: append(append([]string{}, kafkaWritable...), kafkaNativeDir)},
+		{Name: "memcached", Image: mcImg, ImageRef: "memcached:1.6-alpine", Role: "cache", Engine: EngineMemcached, Port: MemcachedPort,
+			MemoryMB: 128, CPUs: 0.5, LatencyProxy: true},
+	}
+	l, err := k.Up(ctx, m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = k.Down(context.Background(), l) }()
+
+	// Kafka: the readiness probe answered during Up; the broker runs as its own non-root user and
+	// stores and serves a record (fixed argv; the record on stdin).
+	kafka := l.ByAlias("kafka")
+	if kafka == nil {
+		t.Fatal("no kafka instance")
+	}
+	if id, err := k.Exec(ctx, l, kafka, []string{"id", "-u"}, nil); err != nil || strings.TrimSpace(string(id.Stdout)) != strconv.FormatInt(kafkaIDs.UID, 10) {
+		t.Fatalf("kafka runs as %q (%v)", id.Stdout, err)
+	}
+	heap := append([]string{"env"}, engineExecEnv(EngineKafka)...)
+	bootstrap := "localhost:" + strconv.Itoa(KafkaPort)
+	kexec := func(stdin string, argv ...string) string {
+		t.Helper()
+		r, err := k.Exec(ctx, l, kafka, append(append([]string{}, heap...), argv...), []byte(stdin))
+		if err != nil || r.ExitCode != 0 {
+			t.Fatalf("%v: %v %s %s", argv, err, r.Stdout, r.Stderr)
+		}
+		return string(r.Stdout)
+	}
+	kexec("", "/opt/kafka/bin/kafka-topics.sh", "--bootstrap-server", bootstrap, "--create", "--topic", "kind-lab", "--partitions", "1", "--replication-factor", "1")
+	kexec("kind-lab-record\n", "/opt/kafka/bin/kafka-console-producer.sh", "--bootstrap-server", bootstrap, "--topic", "kind-lab")
+	if out := kexec("", "/opt/kafka/bin/kafka-console-consumer.sh", "--bootstrap-server", bootstrap, "--topic", "kind-lab", "--from-beginning",
+		"--max-messages", "1", "--timeout-ms", "60000"); !strings.Contains(out, "kind-lab-record") {
+		t.Fatalf("consumed %q", out)
+	}
+
+	// Memcached behind its delay proxy pod: the proxy holds the in-lab name.
+	mc := l.ByAlias("memcached")
+	if mc == nil || mc.Proxy == nil || mc.ProxyError != "" {
+		t.Fatalf("memcached not proxied: %+v", mc)
+	}
+	var base time.Duration
+	deadline := time.Now().Add(time.Minute)
+	for {
+		out, took, err := memcachedVersion(ctx, k, l, mc)
+		if err == nil && strings.Contains(out, "VERSION") {
+			base = took
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("memcached never answered through its proxy: %q %v", out, err)
+		}
+		time.Sleep(time.Second)
+	}
+	// Delay: 1500 ms per direction, so one request/response adds at least 3 s; 2 s is asserted to
+	// leave room for exec timing noise.
+	if err := k.SetLatency(ctx, l, mc, 1500, 0); err != nil {
+		t.Fatal(err)
+	}
+	out, took, err := memcachedVersion(ctx, k, l, mc)
+	if err != nil || !strings.Contains(out, "VERSION") || took < base+2*time.Second {
+		t.Fatalf("with 1500 ms latency: %q in %s (baseline %s), %v", out, took, base, err)
+	}
+	if err := k.SetLatency(ctx, l, mc, 0, 0); err != nil {
+		t.Fatal(err)
+	}
+	// Stall: nothing comes back while the proxy holds the traffic (nc gives up after 3 s idle);
+	// after the release the name answers again.
+	if err := k.Freeze(ctx, l, mc); err != nil {
+		t.Fatal(err)
+	}
+	out, took, err = memcachedVersion(ctx, k, l, mc, "-w", "3")
+	if strings.Contains(out, "VERSION") || took < 3*time.Second {
+		t.Fatalf("during the stall: %q in %s (%v)", out, took, err)
+	}
+	if err := k.Thaw(ctx, l, mc); err != nil {
+		t.Fatal(err)
+	}
+	if out, _, err := memcachedVersion(ctx, k, l, mc); err != nil || !strings.Contains(out, "VERSION") {
+		t.Fatalf("after the release: %q %v", out, err)
+	}
+	// Partition: the cluster's network policy enforcement cuts the pod and its proxy from the lab
+	// network (default deny, no DNS); healing reconnects them. Policies apply asynchronously, so
+	// each state is awaited for a bounded time.
+	if err := k.Partition(ctx, l, mc); err != nil {
+		t.Fatal(err)
+	}
+	awaitReply := func(want bool, what string) {
+		t.Helper()
+		deadline := time.Now().Add(45 * time.Second)
+		for {
+			out, _, _ := memcachedVersion(ctx, k, l, mc, "-w", "3")
+			if strings.Contains(out, "VERSION") == want {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("%s: reply %q", what, out)
+			}
+			time.Sleep(time.Second)
+		}
+	}
+	awaitReply(false, "partitioned memcached still answers: network policies are not enforced")
+	if err := k.Heal(ctx, l, mc); err != nil {
+		t.Fatal(err)
+	}
+	awaitReply(true, "healed memcached does not answer")
+	if err := k.Down(ctx, l); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// RL-FR-35, RL-FR-11: VOLUME paths read from the node's image metadata and recorded with the pin are
+// writable size-capped directories in the kube lab, while the root filesystem stays read-only.
+func TestKindPinnedImageVolumes(t *testing.T) {
+	k := kindRuntime(t)
+	img := kindImage(t, "ROLLOUTLAB_KIND_VOLUME_IMAGE")
+	var vols []releases.PinnedVolume
+	for _, p := range strings.Split(os.Getenv("ROLLOUTLAB_KIND_VOLUME_PATHS"), ",") {
+		if p = strings.TrimSpace(p); p != "" {
+			vols = append(vols, releases.PinnedVolume{Path: p})
+		}
+	}
+	if len(vols) == 0 {
+		t.Fatal("ROLLOUTLAB_KIND_VOLUME_PATHS is empty: the volume image declares no VOLUME")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	m := Manifest{APIVersion: ManifestVersion, LabID: "kind-vol-" + time.Now().Format("150405"), Project: "kind", LeaseSeconds: 900}
+	m.Network.Internal = true
+	m.Containers = []ContainerDecl{{Name: "volapp", Image: img, ImageRef: "rolloutlab-kind/volume-app:e2e", Role: "service", Service: "volapp",
+		Version: FixedVersion, MemoryMB: 128, CPUs: 0.5, Command: []string{"sleep", "3600"}, ImageVolumes: vols, ImageVolumesPinned: true}}
+	l, err := k.Up(ctx, m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = k.Down(context.Background(), l) }()
+	in := l.ByAlias("volapp")
+	if in == nil {
+		t.Fatal("no volapp instance")
+	}
+	for _, v := range vols {
+		if r, err := k.Exec(ctx, l, in, []string{"touch", v.Path + "/rolloutlab-probe"}, nil); err != nil || r.ExitCode != 0 {
+			t.Fatalf("VOLUME %s not writable: %v %+v", v.Path, err, r)
+		}
+	}
+	if r, err := k.Exec(ctx, l, in, []string{"touch", "/etc/rolloutlab-probe"}, nil); err != nil || r.ExitCode == 0 {
+		t.Fatalf("root filesystem is writable: %v %+v", err, r)
 	}
 }

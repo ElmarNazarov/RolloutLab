@@ -95,6 +95,18 @@ type ImageDecl struct {
 	Image  string      `json:"image"`
 	Digest string      `json:"digest,omitempty"`
 	Build  *ImageBuild `json:"build,omitempty"`
+	// Volumes are the image's VOLUME paths recorded with its pin (rolloutlab.lock.json); only
+	// VolumesPinned says they were recorded (an empty list then means none). The Kubernetes lab
+	// cannot read image configuration, so it takes them from here (RL-FR-35).
+	Volumes       []PinnedVolume `json:"volumes,omitempty"`
+	VolumesPinned bool           `json:"volumesPinned,omitempty"`
+}
+
+// PinnedVolume is one VOLUME of a pinned image and whether the image ships content under it (the
+// lab mounts an empty size-capped directory there, which hides that content; RL-FR-11, RL-FR-35).
+type PinnedVolume struct {
+	Path         string `json:"path"`
+	ShipsContent bool   `json:"shipsContent,omitempty"`
 }
 
 type OldNew struct {

@@ -20,14 +20,15 @@
   `sha256:` image ID locally only, so the pinned content is what starts; the kind script pins from the
   lab node's image store. `IfNotPresent` is the only other accepted policy.
 - D7: one definition of writable paths (`writablePaths`) for both runtimes: declared paths, image
-  VOLUMEs (Docker reads them from the image; kube uses the known infrastructure data directories),
+  VOLUMEs (Docker reads them from the image; kube uses the known infrastructure data directories and,
+  since D18, the VOLUME paths recorded with the pin),
   role runtime dirs and the scratch dirs `/tmp`, `/var/tmp`, `/run`, `/var/cache`; all memory-backed and
   size-capped (kube: `emptyDir` medium Memory with `sizeLimit`).
 - D8: per-image users are server-side configuration keyed by repository, reference or digest. The lab
   manifest carries the declared image name (`imageRef`) only to select that configuration; the digest
   is what runs.
-- D9: Kubernetes has no pause: stall faults are `UNSUPPORTED` on the kube lab (RL-FR-19), never a no-op.
-  Delay faults reuse the lab delay proxy (ADR 0007): a proxy pod running `rolloutlab-labproxy` from the
+- D9: Kubernetes has no pause: stall faults were first `UNSUPPORTED` on the kube lab (RL-FR-19); D17
+  replaces that with a stall in the proxy pod. Delay faults reuse the lab delay proxy (ADR 0007): a proxy pod running `rolloutlab-labproxy` from the
   RolloutLab image (no image build in the cluster), restricted, user 65534, only `/run` writable, holding
   the target's name labels; the target pod carries none of them and the proxy forwards to its pod IP.
   Latency is set by a fixed-argv exec of the proxy binary. The worker drives a proxied replica through
@@ -59,3 +60,31 @@
   data path and is ready once running, as in the Docker lab. gRPC-only services need nothing
   runtime-specific: their grpc.health.v1 readiness is probed by the worker on the instance address,
   which is the pod IP on the kube lab.
+- D17: stall on the kube lab goes through the delay proxy pod (ADR 0007): runtimes declare
+  `StallsThroughProxy`; on such a runtime stall targets get a proxy pod like delay targets, and
+  Freeze/Thaw exec `rolloutlab-labproxy mode stall|forward` (fixed argv; the proxy acknowledges the
+  exact state before the exec returns). In mode stall the proxy holds every chunk of every connection,
+  both directions, including connections opened during the stall, and releases them in order. This
+  is not a pause: the target's processes and outbound traffic keep running, so traces record mode
+  `proxy-stall` and the Docker lab keeps pausing (mode `pause`). Campaign runtime wrappers expose the
+  wrapped runtime (`Unwrap`) so the rehearsal sees the mode.
+- D18: image VOLUMEs come from the pin. `rolloutlab release pin` records, per image, the VOLUME paths of
+  the image configuration and whether the image ships content under each (probe container created,
+  never started, no network), as `volumes` in `rolloutlab.lock.json`; the lock is part of the release
+  snapshot. The rehearsal attaches them to containers running exactly the pinned digest. The kind
+  script reads the paths from the node's containerd image metadata (`crictl inspecti`) and probes
+  shipped content by mounting the node's own image read-only (`ctr images mount`); a first version
+  compared the local Docker image ID with the node's, which differ under Docker's containerd image
+  store (manifest digest versus config digest), and failed. Paths must be clean,
+  absolute, not `/` and not under `/proc`, `/sys`, `/dev` (at most 64 per image). An application
+  image without recorded volumes is noted `UNKNOWN` on the kube lab.
+- D19: `noexec` is not enforceable on Kubernetes lab volumes: `emptyDir` takes no mount options, and
+  neither Pod Security nor a ValidatingAdmissionPolicy can set mount flags. Compensating controls:
+  read-only root filesystem, non-root user, all capabilities dropped, no privilege escalation,
+  RuntimeDefault seccomp, restricted Pod Security enforced, no service account token. The gap is kept
+  in traceability.
+- D20: a dedicated (non-kind) cluster stays a gap. The kind job proves admission (restricted Pod
+  Security, the lab-scope admission policy), lab RBAC, pod exec, network policy enforcement of
+  partitions (TestKindLabFaultsKafkaMemcached), proxy pods and the full rehearsal path on a real API
+  server, kubelet and containerd; it does not prove other CNIs, multi-node placement on real nodes,
+  registry pulls (IfNotPresent) or node loss.
