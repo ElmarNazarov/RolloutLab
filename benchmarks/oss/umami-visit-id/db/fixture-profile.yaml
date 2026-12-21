@@ -1,0 +1,13 @@
+apiVersion: rolloutlab.io/v1
+kind: FixtureProfile
+id: umami-website-events
+description: Synthetic page views written before the release (website_event rows without visit_id). No upstream data.
+tables:
+  - name: website_event
+    rows: 80
+    columns:
+      event_id: {gen: uuid}
+      website_id: {gen: pick, values: [3a6e4c34-9b1f-4b8e-a1c2-5d7f0e9b2a41, c0de1a2b-77f4-4c1e-9a3d-2b6f8e0d4c55]}
+      session_id: {gen: pick, values: [6b1f0c9e-2d4a-4f7b-8e3c-1a5d9f2b7c60, 8e2d4f6a-1c3b-4a5d-9e7f-0b2c4d6e8f71, 1f3e5d7c-9b2a-4c6e-8d0f-3a5b7c9d1e82, a4c6e8f0-3b5d-4e7a-9c1b-6d8f0a2c4e93]}
+      url_path: {gen: pick, values: [/, /pricing, /docs, /blog]}
+      event_type: {gen: int, min: 1, max: 1}

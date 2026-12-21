@@ -1,0 +1,26 @@
+apiVersion: rolloutlab.io/v1
+kind: ReleaseSpec
+project: oss-umami-visit-id
+old: {commit: "a2245efa2defba71990fac3ece78e048e79729a0", imageDigestRef: api-old}
+new: {commit: "88da20ea7f9e34a3d09cf8503ae09bff63b254bc", imageDigestRef: api-new}
+topologyRef: umami-001
+runtime: compose-pg
+services: [api]
+migrations:
+  - {id: add_visit_id, phase: expand, approvedRecipeRef: umami-05a}
+  - {id: backfill_visit_id, phase: backfill, approvedRecipeRef: umami-05b}
+  - {id: visit_id_not_null, phase: contract, approvedRecipeRef: umami-05c}
+contracts: [website-events-api-v1, website-events-api-v2]
+workloadRef: umami-send-v1
+invariants: [acknowledged-writes-preserved-v1, no-server-errors-v1, read-after-write-v1, visit-id-complete-v1]
+policyRef: test-only-v1
+budget: {maxPlans: 20, maxStates: 10000, maxWallSeconds: 1800, parallelLabs: 2, maxCandidateRuns: 2}
+seed: 10482
+candidates:
+  # Upstream rollout: the v2.11.0 container runs `prisma migrate deploy` (scripts/check-db.js via
+  # `yarn start-docker`) before it serves, while v2.10.2 replicas keep serving: the whole migration
+  # runs first, then the replicas roll.
+  - id: pr-author
+    actions: [migrate:add_visit_id, migrate:backfill_visit_id, migrate:visit_id_not_null, deploy:api, deploy:api]
+recovery:
+  checkpoints: [2, 4]

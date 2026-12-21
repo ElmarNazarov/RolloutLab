@@ -1,0 +1,7 @@
+# Pinned upstream of this scenario (read by ../fetch.sh; plain key=value, never executed).
+repo=https://github.com/miniflux/v2
+license=Apache-2.0
+old_commit=329307189a02fcdf33f33bead0a406a857f425a7
+old_ref=(untagged)
+new_commit=6f9bb6d362c7ae6a6c4875cb3c70c9685062cbbd
+new_ref=(untagged)

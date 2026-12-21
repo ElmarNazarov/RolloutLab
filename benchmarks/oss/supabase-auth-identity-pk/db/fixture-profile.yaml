@@ -1,0 +1,16 @@
+apiVersion: rolloutlab.io/v1
+kind: FixtureProfile
+id: supabase-identities
+description: Synthetic user with OAuth identities linked before the release. No upstream data.
+tables:
+  - name: users
+    rows: 1
+    columns:
+      id: {gen: const, value: 5f0c2a4e-8b1d-4c3f-9a6e-2d7b0c4e1f38}
+  - name: identities
+    rows: 20
+    columns:
+      id: {gen: text, prefix: legacy-sub-}
+      user_id: {gen: const, value: 5f0c2a4e-8b1d-4c3f-9a6e-2d7b0c4e1f38}
+      identity_data: {gen: const, value: "{}"}
+      provider: {gen: pick, values: [github, google]}

@@ -1,0 +1,10 @@
+# Files copied byte for byte from upstream: <old|new revision> <upstream path> <path here> <sha256>.
+# Checked by fetch.sh against the pinned commits and by TestOSSVendoredDigests.
+new LICENSE _upstream/LICENSE d59f69c3a56253a150adfc42b41acd49e9024410ad087c58a23d506623258dfe
+old src/queries/analytics/events/saveEvent.ts _upstream/old/src/queries/analytics/events/saveEvent.ts f40bbe8f0f15f1e63624a2a9c0787b94bdfde870116bee0d32be019b63ee0d7e
+new src/queries/analytics/events/saveEvent.ts _upstream/new/src/queries/analytics/events/saveEvent.ts d6dfa1e429041e2cda05ff81d1372e026438111e0573f523609d4d55d0731917
+old db/postgresql/migrations/01_init/migration.sql _upstream/old/db/postgresql/migrations/01_init/migration.sql 65f0f9ee4a3b432e7fa917795033254887497a849d95acf7d9cb4ff24b45f98f
+new db/postgresql/migrations/05_add_visit_id/migration.sql _upstream/new/db/postgresql/migrations/05_add_visit_id/migration.sql 12e5b277e41da871b0768118937cef221c4d4f9c3206b719fffba86324df7a11
+old scripts/check-db.js _upstream/old/scripts/check-db.js d804c10c2f199755a0a62e62261ebef62e8b801032b1a2c8f2c5e0205e78898b
+old package.json _upstream/old/package.json 52d27d3b1daad23ee1650d89faaef27d18da0828c4a475112955846ff94b8576
+old Dockerfile _upstream/old/Dockerfile 9388b5baf8594c54e531ff75b097af06b309c57696357074b9a7bf3dbb595f7b

@@ -1,0 +1,22 @@
+RolloutBench OSS scenario: umami-visit-id
+
+This directory contains material from umami (privacy-focused web analytics)
+  https://github.com/umami-software/umami
+  License: MIT (full text in _upstream/LICENSE)
+  Copyright (c) 2022 Umami Software, Inc.
+  Old revision: a2245efa2defba71990fac3ece78e048e79729a0 (v2.10.2)
+  New revision: 88da20ea7f9e34a3d09cf8503ae09bff63b254bc (v2.11.0)
+
+Files copied unmodified (byte-identical, listed with SHA-256 in VENDORED):
+  _upstream/LICENSE, _upstream/old/..., _upstream/new/...
+
+Files derived from upstream (each names its upstream source in "-- rolloutlab-source:" lines;
+fetch.sh checks every statement against it) and distributed under the upstream license:
+  db/baseline.sql, migrations/*.sql except files ending in _down.sql
+The upstream migration 05_add_visit_id is split at its statement boundaries into
+migrations/05a, 05b and 05c; the statements themselves are unchanged.
+
+All other files (rolloutlab.yaml, release.yaml, app/*/main.go, contracts, invariants, workloads,
+policies, deploy, fixture profile, *_down.sql) are part of RolloutLab (Apache-2.0). The app/*/main.go
+files embed SQL statements copied from or derived from the upstream revision, as stated in their
+header comments; those statements remain under the upstream license.

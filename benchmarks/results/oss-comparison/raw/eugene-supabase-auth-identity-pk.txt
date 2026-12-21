@@ -1,0 +1,4 @@
+/data/supabase-auth-identity-pk/change.sql:12 E9 Taking dangerous lock without timeout https://kaveland.no/eugene/hints/E9/
+/data/supabase-auth-identity-pk/change.sql:16 E4 Running more statements after taking `AccessExclusiveLock` https://kaveland.no/eugene/hints/E4/
+Error: Some checks failed
+exit 1

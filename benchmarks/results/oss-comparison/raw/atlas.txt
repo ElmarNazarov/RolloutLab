@@ -1,0 +1,30 @@
+### miniflux-api-key-hash
+Abort: Starting with v0.38, 'atlas migrate lint' is available only to Atlas Pro users.
+
+Get started for free by running the following command:
+
+	atlas login
+
+Note, the command and existing code remain open source and available in the Community Edition.
+Learn more: https://atlasgo.io/blog-v038#change-in-v038-atlas-migrate-lint
+### exit 1
+### supabase-auth-identity-pk
+Abort: Starting with v0.38, 'atlas migrate lint' is available only to Atlas Pro users.
+
+Get started for free by running the following command:
+
+	atlas login
+
+Note, the command and existing code remain open source and available in the Community Edition.
+Learn more: https://atlasgo.io/blog-v038#change-in-v038-atlas-migrate-lint
+### exit 1
+### umami-visit-id
+Abort: Starting with v0.38, 'atlas migrate lint' is available only to Atlas Pro users.
+
+Get started for free by running the following command:
+
+	atlas login
+
+Note, the command and existing code remain open source and available in the Community Edition.
+Learn more: https://atlasgo.io/blog-v038#change-in-v038-atlas-migrate-lint
+### exit 1

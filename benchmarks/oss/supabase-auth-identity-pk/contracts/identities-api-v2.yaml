@@ -1,0 +1,13 @@
+apiVersion: rolloutlab.io/v1
+kind: Contract
+id: identities-api-v2
+contractKind: api
+owner: team-oss
+version: "2"
+service: api
+serviceVersion: new
+api:
+  routes:
+    - {method: POST, path: /identities, requiredFields: [user_id, provider], responseFields: [id, identity_id, provider, user_id], expectedRejections: [400]}
+    - {method: GET, path: "/identities/{provider}/{id}", responseFields: [id, identity_id, provider, user_id], expectedRejections: [404]}
+provenance: {kind: declared, reference: benchmarks/oss/supabase-auth-identity-pk/app/new/main.go}

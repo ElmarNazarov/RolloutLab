@@ -1,0 +1,9 @@
+apiVersion: rolloutlab.io/v1
+kind: Invariant
+id: read-after-write-v1
+version: 1
+domain: data
+source: {kind: declared, reference: benchmarks/oss/supabase-auth-identity-pk}
+observation: httpOutcome
+expect:
+  readAfterWrite: {fields: [provider, user_id]}

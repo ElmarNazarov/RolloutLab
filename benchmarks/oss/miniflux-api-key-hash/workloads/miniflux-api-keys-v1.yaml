@@ -1,0 +1,37 @@
+apiVersion: rolloutlab.io/v1
+kind: Workload
+id: miniflux-api-keys-v1
+seed: 10482
+actors:
+  - id: reader
+    target: api
+    perVersion: true
+    actions:
+      - id: create-key
+        kind: http
+        method: POST
+        path: /keys
+        weight: 3
+        body: {user_id: "$pick:1|2|3", description: "$int:1|1000000000"}
+        expectStatus: [201]
+        intentionalReject: [400]
+        ack: {idField: id, table: api_keys, fields: [user_id, description]}
+      - id: read-key
+        kind: http
+        method: GET
+        path: /keys/$ledger.id
+        weight: 2
+        expectStatus: [200]
+        compare: [user_id, description]
+      - id: list-keys
+        kind: http
+        method: GET
+        path: /users/$pick:1|2|3/keys
+        weight: 1
+        expectStatus: [200]
+schedule:
+  perStep: 12
+  warmup: 3
+  concurrency: 2
+  maxRps: 50
+  minActionsPerVersion: 3

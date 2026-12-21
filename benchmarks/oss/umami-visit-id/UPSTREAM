@@ -1,0 +1,7 @@
+# Pinned upstream of this scenario (read by ../fetch.sh; plain key=value, never executed).
+repo=https://github.com/umami-software/umami
+license=MIT
+old_commit=a2245efa2defba71990fac3ece78e048e79729a0
+old_ref=v2.10.2
+new_commit=88da20ea7f9e34a3d09cf8503ae09bff63b254bc
+new_ref=v2.11.0

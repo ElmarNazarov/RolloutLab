@@ -1,0 +1,23 @@
+RolloutBench OSS scenario: miniflux-api-key-hash
+
+This directory contains material from Miniflux (minimalist feed reader)
+  https://github.com/miniflux/v2
+  License: Apache-2.0 (full text in _upstream/LICENSE)
+  Copyright The Miniflux Authors
+  Old revision: 329307189a02fcdf33f33bead0a406a857f425a7
+  New revision: 6f9bb6d362c7ae6a6c4875cb3c70c9685062cbbd
+
+Files copied unmodified (byte-identical, listed with SHA-256 in VENDORED):
+  _upstream/LICENSE, _upstream/old/..., _upstream/new/...
+
+Files derived from upstream (each names its upstream source in "-- rolloutlab-source:" lines;
+fetch.sh checks every statement against it) and distributed under the upstream license:
+  db/baseline.sql, migrations/*.sql except files ending in _down.sql
+The upstream api_keys migration (one Go function in internal/database/migrations.go) is split at
+its statement boundaries into migrations/01-04; the statements themselves are unchanged. Miniflux
+ships no NOTICE file.
+
+All other files (rolloutlab.yaml, release.yaml, app/*/main.go, contracts, invariants, workloads,
+policies, deploy, fixture profile, *_down.sql) are part of RolloutLab (Apache-2.0). The app/*/main.go
+files embed SQL statements copied from or derived from the upstream revision, as stated in their
+header comments; those statements remain under the upstream license.

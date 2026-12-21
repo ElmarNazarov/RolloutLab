@@ -1,0 +1,10 @@
+apiVersion: rolloutlab.io/v1
+kind: Invariant
+id: visit-id-complete-v1
+version: 1
+domain: data
+source: {kind: declared, reference: benchmarks/oss/umami-visit-id}
+observation: sqlReadOnly
+precondition: {phases: [final]}
+expect:
+  notNull: {table: website_event, column: visit_id}

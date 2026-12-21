@@ -1,0 +1,38 @@
+apiVersion: rolloutlab.io/v1
+kind: Workload
+id: auth-identities-v1
+seed: 10482
+actors:
+  - id: oauth-callback
+    target: api
+    perVersion: true
+    actions:
+      - id: link-identity
+        kind: http
+        method: POST
+        path: /identities
+        weight: 3
+        body: {user_id: 5f0c2a4e-8b1d-4c3f-9a6e-2d7b0c4e1f38, provider: github}
+        expectStatus: [201]
+        ack: {idField: id, table: identities, fields: [provider, user_id]}
+      - id: read-identity
+        kind: http
+        method: GET
+        path: /identities/github/$ledger.id
+        weight: 2
+        expectStatus: [200]
+        compare: [provider, user_id]
+      - id: reject-missing-user
+        kind: http
+        method: POST
+        path: /identities
+        weight: 1
+        body: {user_id: "", provider: github}
+        expectStatus: [400]
+        intentionalReject: [400]
+schedule:
+  perStep: 12
+  warmup: 3
+  concurrency: 2
+  maxRps: 50
+  minActionsPerVersion: 3

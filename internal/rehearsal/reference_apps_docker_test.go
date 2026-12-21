@@ -17,6 +17,13 @@ import (
 // `just reference-images`). The release's contracts count as approved, as after review.
 func referenceEnv(t *testing.T, dir string) *Env {
 	t.Helper()
+	return projectEnv(t, "../../examples/"+dir, "reference image missing (just reference-images): ")
+}
+
+// projectEnv prepares a lab rehearsal of the project in dir (release.yaml) with locally built
+// images; missingImage prefixes the skip message when one is absent.
+func projectEnv(t *testing.T, dir, missingImage string) *Env {
+	t.Helper()
 	if os.Getenv("ROLLOUTLAB_TEST_DOCKER") != "1" {
 		t.Skip("set ROLLOUTLAB_TEST_DOCKER=1 with a docker socket to run lab rehearsals")
 	}
@@ -24,7 +31,7 @@ func referenceEnv(t *testing.T, dir string) *Env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	reg, err := releases.LoadDir("../../examples/" + dir)
+	reg, err := releases.LoadDir(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -41,7 +48,7 @@ func referenceEnv(t *testing.T, dir string) *Env {
 	for _, im := range reg.Project.Images {
 		ii, err := rt.C.ImageInspect(context.Background(), im.Image)
 		if err != nil {
-			t.Skip("reference image missing (just reference-images): ", err)
+			t.Skip(missingImage, err)
 		}
 		imgs[im.Image] = ii.ID
 	}
