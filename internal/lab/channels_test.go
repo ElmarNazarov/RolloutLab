@@ -43,7 +43,7 @@ func TestBuildDrivesBrokerAndCacheEngines(t *testing.T) {
 	if err := m.Validate(); err != nil {
 		t.Fatalf("manifest with engines must validate: %v", err)
 	}
-	m, notes = build("bitnami/kafka:3.7", "memcached:1.6")
+	m, notes = build("bitnami/kafka:3.7", "hazelcast/hazelcast:5.5")
 	l = &Lab{Manifest: m}
 	if q, _ := l.Decl("queue"); q.Engine != "" {
 		t.Fatalf("kafka must not be driven as RabbitMQ: %+v", q)

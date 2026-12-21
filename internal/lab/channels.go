@@ -3,6 +3,7 @@ package lab
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -24,7 +25,8 @@ const BrokerAdminPort = 15672
 // Broker drives the lab's RabbitMQ broker (RL-FR-16): it delivers workload events to lab channels
 // through the management API (dialing only the broker container) and reads exact queue depths
 // with rabbitmqctl inside the container (fixed argv, never shell text). A channel is a queue on the
-// default exchange: the routing key is the channel name.
+// default exchange (the routing key is the channel name), or, when its contracts declare one, an
+// exchange (direct, topic or fanout) with the reader queues bound to it.
 type Broker struct {
 	rt   Runtime
 	l    *Lab
@@ -34,7 +36,30 @@ type Broker struct {
 	mu   sync.Mutex
 	// ensured channels already have a queue.
 	ensured map[string]bool
+	routes  map[string]ChannelRoute
 }
+
+// Engine implements EventBroker.
+func (b *Broker) Engine() string { return EngineRabbitMQ }
+
+// SetRoutes implements EventBroker.
+func (b *Broker) SetRoutes(routes map[string]ChannelRoute) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.routes = routes
+}
+
+func (b *Broker) route(channel string) ChannelRoute {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.routes[channel]
+}
+
+// Partitions implements EventBroker (RabbitMQ queues have no partitions).
+func (b *Broker) Partitions() map[string][]int { return nil }
+
+// Close implements EventBroker.
+func (b *Broker) Close() {}
 
 // NewBroker returns the driver of the lab's RabbitMQ broker, or nil when the lab has none.
 func NewBroker(rt Runtime, l *Lab) *Broker {
@@ -42,10 +67,14 @@ func NewBroker(rt Runtime, l *Lab) *Broker {
 	if in == nil {
 		return nil
 	}
-	addr := net.JoinHostPort(in.Host, strconv.Itoa(BrokerAdminPort))
+	return newBrokerAt(rt, l, in, net.JoinHostPort(in.Host, strconv.Itoa(BrokerAdminPort)))
+}
+
+// newBrokerAt drives the management API at addr (the broker container's admin port).
+func newBrokerAt(rt Runtime, l *Lab, in *Instance, addr string) *Broker {
 	hosts := &workload.LabHosts{}
 	hosts.Allow(addr)
-	return &Broker{rt: rt, l: l, in: in, base: "http://" + addr + "/api", c: workload.NewLabClient(10*time.Second, hosts), ensured: map[string]bool{}}
+	return &Broker{rt: rt, l: l, in: in, base: "http://" + addr + "/api", c: workload.NewLabClient(10*time.Second, hosts), ensured: map[string]bool{}, routes: map[string]ChannelRoute{}}
 }
 
 // Cache returns the driver of the lab's Redis-protocol cache, or nil when the lab has none.
@@ -95,11 +124,12 @@ func (b *Broker) api(ctx context.Context, method, path string, body any) (int, [
 	return resp.StatusCode, data, nil
 }
 
-func queuePath(channel string) string { return "/queues/%2F/" + url.PathEscape(channel) }
+func queuePath(queue string) string { return "/queues/%2F/" + url.PathEscape(queue) }
 
-// Ensure makes sure a queue receives the channel, declaring a durable one when no consumer did, so
-// events published before a consumer subscribes stay pending instead of being dropped. created
-// reports that the lab declared it.
+// Ensure makes sure queues receive the channel, declaring a durable one when no consumer did, so
+// events published before a consumer subscribes stay pending instead of being dropped. With an
+// exchange in the contracts the lab declares it and binds every reader queue with its binding key.
+// created reports that the lab declared a queue.
 func (b *Broker) Ensure(ctx context.Context, channel string) (created bool, err error) {
 	b.mu.Lock()
 	done := b.ensured[channel]
@@ -107,23 +137,32 @@ func (b *Broker) Ensure(ctx context.Context, channel string) (created bool, err 
 	if done {
 		return false, nil
 	}
-	st, data, err := b.api(ctx, http.MethodGet, queuePath(channel), nil)
-	if err != nil {
-		return false, err
-	}
-	switch st {
-	case http.StatusOK:
-	case http.StatusNotFound:
-		st, data, err = b.api(ctx, http.MethodPut, queuePath(channel), map[string]any{"durable": true, "auto_delete": false})
+	r := b.route(channel)
+	if r.Exchange != "" {
+		st, data, err := b.api(ctx, http.MethodPut, "/exchanges/%2F/"+url.PathEscape(r.Exchange), map[string]any{"type": r.ExchangeType, "durable": true, "auto_delete": false})
 		if err != nil {
 			return false, err
 		}
 		if st >= 300 {
-			return false, fmt.Errorf("declare queue %s: %d %s", channel, st, truncate(data))
+			return false, fmt.Errorf("declare exchange %s: %d %s", r.Exchange, st, truncate(data))
 		}
-		created = true
-	default:
-		return false, fmt.Errorf("inspect queue %s: %d %s", channel, st, truncate(data))
+	}
+	for _, bd := range r.bindings(channel) {
+		c, err := b.ensureQueue(ctx, bd.Queue)
+		if err != nil {
+			return false, err
+		}
+		created = created || c
+		if r.Exchange == "" {
+			continue
+		}
+		st, data, err := b.api(ctx, http.MethodPost, "/bindings/%2F/e/"+url.PathEscape(r.Exchange)+"/q/"+url.PathEscape(bd.Queue), map[string]any{"routing_key": bd.Key})
+		if err != nil {
+			return false, err
+		}
+		if st >= 300 {
+			return false, fmt.Errorf("bind queue %s to %s: %d %s", bd.Queue, r.Exchange, st, truncate(data))
+		}
 	}
 	b.mu.Lock()
 	b.ensured[channel] = true
@@ -131,17 +170,48 @@ func (b *Broker) Ensure(ctx context.Context, channel string) (created bool, err 
 	return created, nil
 }
 
+func (b *Broker) ensureQueue(ctx context.Context, queue string) (bool, error) {
+	st, data, err := b.api(ctx, http.MethodGet, queuePath(queue), nil)
+	if err != nil {
+		return false, err
+	}
+	switch st {
+	case http.StatusOK:
+		return false, nil
+	case http.StatusNotFound:
+		st, data, err = b.api(ctx, http.MethodPut, queuePath(queue), map[string]any{"durable": true, "auto_delete": false})
+		if err != nil {
+			return false, err
+		}
+		if st >= 300 {
+			return false, fmt.Errorf("declare queue %s: %d %s", queue, st, truncate(data))
+		}
+		return true, nil
+	}
+	return false, fmt.Errorf("inspect queue %s: %d %s", queue, st, truncate(data))
+}
+
 // Publish delivers one event to a channel (workload.Publisher). The event class travels as the
 // message type and the x-rolloutlab-event-class header; the message id is the event id, identical
 // for a duplicate delivery.
 func (b *Broker) Publish(ctx context.Context, channel string, ev workload.Event) (bool, error) {
-	props := map[string]any{"message_id": ev.ID, "delivery_mode": 2, "content_type": "application/json"}
+	props := map[string]any{"message_id": ev.ID, "delivery_mode": 2, "content_type": contentTypeOr(ev.ContentType)}
 	if ev.Class != "" {
 		props["type"] = ev.Class
 		props["headers"] = map[string]any{"x-rolloutlab-event-class": ev.Class}
 	}
-	st, data, err := b.api(ctx, http.MethodPost, "/exchanges/%2F/amq.default/publish", map[string]any{
-		"properties": props, "routing_key": channel, "payload": string(ev.Body), "payload_encoding": "string",
+	r := b.route(channel)
+	exchange, key := "amq.default", channel
+	if r.Exchange != "" {
+		exchange, key = r.Exchange, r.routingKey(channel, ev.Class)
+	}
+	payload, enc := string(ev.Body), "string"
+	if contentTypeOr(ev.ContentType) != workload.ContentJSON {
+		// Binary payloads (Avro) travel base64-encoded through the management API.
+		payload, enc = base64.StdEncoding.EncodeToString(ev.Body), "base64"
+	}
+	st, data, err := b.api(ctx, http.MethodPost, "/exchanges/%2F/"+url.PathEscape(exchange)+"/publish", map[string]any{
+		"properties": props, "routing_key": key, "payload": payload, "payload_encoding": enc,
 	})
 	if err != nil {
 		return false, err
@@ -221,11 +291,12 @@ func (b *Broker) Depths(ctx context.Context, channels []string) map[string]int {
 		seen[strings.Join(f[:len(f)-2], " ")] = ready + unacked
 	}
 	for _, ch := range channels {
-		if n, ok := seen[ch]; ok {
-			out[ch] = n
-		} else {
-			out[ch] = 0
+		// A channel's depth is the sum of the queues receiving it; an absent queue holds 0.
+		total := 0
+		for _, bd := range b.route(ch).bindings(ch) {
+			total += seen[bd.Queue]
 		}
+		out[ch] = total
 	}
 	return out
 }
@@ -235,33 +306,7 @@ func (b *Broker) Depths(ctx context.Context, channels []string) map[string]int {
 // returns the last depths read; drained is false when some channel still holds events or its
 // depth could not be read.
 func (b *Broker) WaitDrained(ctx context.Context, channels []string, timeout time.Duration) (map[string]int, bool) {
-	deadline := time.Now().Add(timeout)
-	zeros := 0
-	var last map[string]int
-	for {
-		last = b.Depths(ctx, channels)
-		empty := true
-		for _, n := range last {
-			if n != 0 {
-				empty = false
-			}
-		}
-		if empty {
-			zeros++
-			if zeros >= 2 {
-				return last, true
-			}
-		} else {
-			zeros = 0
-		}
-		if time.Now().After(deadline) || ctx.Err() != nil {
-			return last, false
-		}
-		select {
-		case <-ctx.Done():
-		case <-time.After(500 * time.Millisecond):
-		}
-	}
+	return waitDrained(ctx, b.Depths, channels, timeout)
 }
 
 // Cache drives the lab's Redis-protocol cache (RL-FR-17) with redis-cli inside the cache container
@@ -313,28 +358,49 @@ func (c *Cache) Get(ctx context.Context, key string) (string, bool, error) {
 	return v, true, nil
 }
 
-// Keys lists the keys of a cache channel: the key equal to the channel name and every key under the
-// "<channel>:" prefix.
+// Engine implements CacheEngine.
+func (c *Cache) Engine() string { return EngineRedis }
+
+// Keys lists the keys of a cache channel with the default convention: every key under the
+// "<channel>:" prefix and the key equal to the channel name.
 func (c *Cache) Keys(ctx context.Context, channel string) ([]string, error) {
-	out, err := c.cli(ctx, "--scan", "--pattern", globEscape(channel)+":*")
-	if err != nil {
-		return nil, err
-	}
+	return c.keys(ctx, KeyMatches(channel, ""))
+}
+
+func (c *Cache) keys(ctx context.Context, matches []KeyMatch) ([]string, error) {
 	var keys []string
-	for _, k := range strings.Split(out, "\n") {
-		if k = strings.TrimRight(k, "\r"); k != "" {
-			keys = append(keys, k)
+	seen := map[string]bool{}
+	for _, m := range matches {
+		if !m.Wildcard {
+			if n, err := c.cli(ctx, "EXISTS", m.Prefix); err == nil && n == "1" && !seen[m.Prefix] {
+				seen[m.Prefix] = true
+				keys = append(keys, m.Prefix)
+			}
+			continue
 		}
-	}
-	if n, err := c.cli(ctx, "EXISTS", channel); err == nil && n == "1" {
-		keys = append(keys, channel)
+		out, err := c.cli(ctx, "--scan", "--pattern", globEscape(m.Prefix)+"*"+globEscape(m.Suffix))
+		if err != nil {
+			return nil, err
+		}
+		for _, k := range strings.Split(out, "\n") {
+			if k = strings.TrimRight(k, "\r"); k != "" && m.Match(k) && !seen[k] {
+				seen[k] = true
+				keys = append(keys, k)
+			}
+		}
 	}
 	return keys, nil
 }
 
-// Invalidate deletes every key of a cache channel (see Keys) and returns how many were deleted.
+// Invalidate deletes every key of a cache channel with the default convention (see Keys) and
+// returns how many were deleted.
 func (c *Cache) Invalidate(ctx context.Context, channel string) (int, error) {
-	keys, err := c.Keys(ctx, channel)
+	return c.InvalidateMatching(ctx, KeyMatches(channel, ""))
+}
+
+// InvalidateMatching implements CacheEngine: keys go to DEL as separate argv elements, in batches.
+func (c *Cache) InvalidateMatching(ctx context.Context, matches []KeyMatch) (int, error) {
+	keys, err := c.keys(ctx, matches)
 	if err != nil {
 		return 0, err
 	}

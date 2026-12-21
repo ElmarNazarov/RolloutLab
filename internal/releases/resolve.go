@@ -234,6 +234,14 @@ func Resolve(spec ReleaseSpec, reg *Registry) (*Resolved, []MissingInput, error)
 			return nil, nil, err
 		}
 		d := f.Digest
+		if c.Event != nil && c.Event.Corpus != "" {
+			// The replayed corpus is part of the contract's meaning: approval binds to it (RL-FR-16).
+			cf, err := reg.ReadFile(c.Event.Corpus)
+			if err != nil {
+				return nil, nil, err
+			}
+			d, _ = domain.Digest([]string{d, cf.Digest})
+		}
 		if im, ok := reg.Imported[id]; ok {
 			// The contract's meaning depends on its source document and the importing plugin.
 			d, _ = domain.Digest([]string{d, im.SourceDigest, im.PluginDigest})

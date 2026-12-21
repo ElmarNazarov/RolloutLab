@@ -47,6 +47,9 @@ type Observations struct {
 	// window settled; nil means the lab has no broker observation. A negative depth marks a channel
 	// whose depth could not be read (RL-FR-16).
 	Pending map[string]int
+	// Partitions are the per-partition pending events per channel for partitioned brokers (Kafka);
+	// nil otherwise (RL-FR-16).
+	Partitions map[string][]int
 }
 
 type Result struct {
@@ -336,13 +339,26 @@ func queueLag(r *Result, args map[string]any, o Observations) {
 	}
 	sort.Strings(chs)
 	r.Observed = map[string]any{"pending": o.Pending}
+	if len(o.Partitions) > 0 {
+		r.Observed["partitions"] = o.Partitions
+	}
 	var over, unknown []string
 	for _, ch := range chs {
 		switch n := o.Pending[ch]; {
 		case n < 0:
 			unknown = append(unknown, ch)
 		case n > max:
-			over = append(over, fmt.Sprintf("%s=%d", ch, n))
+			s := fmt.Sprintf("%s=%d", ch, n)
+			if pp := o.Partitions[ch]; len(pp) > 0 {
+				var lag []string
+				for p, v := range pp {
+					if v > 0 {
+						lag = append(lag, fmt.Sprintf("p%d=%d", p, v))
+					}
+				}
+				s += " [" + strings.Join(lag, " ") + "]"
+			}
+			over = append(over, s)
 		}
 	}
 	switch {

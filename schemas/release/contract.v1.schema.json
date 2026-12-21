@@ -131,8 +131,37 @@
         },
         "outOfOrderAllowed": {
           "type": "boolean"
-        }
-      }
+        },
+        "encoding": {
+          "description": "Payload encoding of the class this contract writes (RL-FR-16). avro uses the Avro single-object encoding with avroSchema; no schema registry.",
+          "enum": ["json", "avro"]
+        },
+        "avroSchema": {
+          "description": "Avro record schema of the class this contract writes (required when encoding is avro).",
+          "type": "object",
+          "required": ["type", "name", "fields"],
+          "properties": {"type": {"const": "record"}}
+        },
+        "exchange": {
+          "description": "RabbitMQ exchange the channel's events are published to; without it the channel is a queue on the default exchange.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["name", "type"],
+          "properties": {
+            "name": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"},
+            "type": {"enum": ["direct", "topic", "fanout"]}
+          }
+        },
+        "routingKey": {"description": "Routing key the writer publishes with (default: the channel name).", "type": "string", "pattern": "^[A-Za-z0-9#*][A-Za-z0-9._#*-]{0,127}$"},
+        "queue": {"description": "Queue the reader consumes from (default: the channel name).", "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"},
+        "bindingKey": {"description": "Binding key of the reader's queue on the exchange (default: the channel name; ignored for fanout).", "type": "string", "pattern": "^[A-Za-z0-9#*][A-Za-z0-9._#*-]{0,127}$"},
+        "consumerGroup": {"description": "Kafka consumer group of the reader.", "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"},
+        "partitions": {"description": "Kafka partition count of the topic (default 1).", "type": "integer", "minimum": 1, "maximum": 64},
+        "keyField": {"description": "Payload field used as the Kafka record key (default: the event id).", "type": "string", "maxLength": 64},
+        "corpus": {"description": "Release file with old-format payloads (JSON lines) of the class this contract writes, replayed against new consumers.", "type": "string", "maxLength": 512}
+      },
+      "if": {"properties": {"encoding": {"const": "avro"}}, "required": ["encoding"]},
+      "then": {"required": ["avroSchema"]}
     },
     "cache": {
       "type": "object",
@@ -155,8 +184,33 @@
             "type": "string",
             "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
           }
+        },
+        "keyPattern": {
+          "description": "Cache key convention with exactly one {placeholder}, e.g. catalog:{id} (RL-FR-17). Default: <channel> and <channel>:{key}.",
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._:/-]{0,100}\\{[a-z][A-Za-z0-9_]{0,31}\\}[A-Za-z0-9._:/-]{0,100}$"
+        },
+        "flags": {
+          "description": "The channel holds feature flags: a flag is stored under keyPattern with the flag name as placeholder, value 1 or 0.",
+          "type": "boolean"
+        },
+        "seed": {
+          "description": "Entries of the shape this contract writes; the lab writes those of old-version contracts before the old revision starts.",
+          "type": "array",
+          "maxItems": 256,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["key", "value"],
+            "properties": {
+              "key": {"type": "string", "pattern": "^[A-Za-z0-9._:/-]{1,128}$"},
+              "value": {"type": ["object", "string"]}
+            }
+          }
         }
-      }
+      },
+      "if": {"properties": {"flags": {"const": true}}, "required": ["flags"]},
+      "then": {"required": ["keyPattern"]}
     },
     "api": {
       "type": "object",
