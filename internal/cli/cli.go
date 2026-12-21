@@ -1742,12 +1742,12 @@ var (
 // reapLabsOnce runs one reaper pass with the campaign store as ownership oracle (RL-NFR-10). The
 // store snapshot is taken after the runtime listed its lab objects, as lab.Reaper requires.
 func reapLabsOnce(ctx context.Context, p *boot.Plane) error {
-	if p == nil || p.Docker == nil {
+	if p == nil || p.LabReaper() == nil {
 		return nil
 	}
 	log := logger()
 	var owner func(string) lab.Ownership
-	_, err := p.Docker.ReapOwned(ctx, domain.Now(), func(id string) lab.Ownership {
+	_, err := p.LabReaper().ReapOwned(ctx, domain.Now(), func(id string) lab.Ownership {
 		if owner == nil {
 			o, err := lab.StoreOwnership(ctx, p.Store, domain.Now())
 			if err != nil {

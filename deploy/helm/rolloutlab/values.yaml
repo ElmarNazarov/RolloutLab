@@ -24,11 +24,29 @@ api:
   # certificate use tls.crt). The certificate must include the DNS name rolloutlab-api.
   tls: {secretName: "", caKey: ca.crt}
 worker:
-  # Cluster workers always run model-only (verdict MODEL_ONLY at best). There is no in-cluster lab
-  # runtime yet: rehearsals run on a Compose/single-binary install with a local Docker engine.
-  # Labs never run on control-plane nodes and never with cluster credentials.
   replicas: 1
-  labMode: model-only   # only model-only is supported; any other value fails the install
+  # model-only: no lab, verdict MODEL_ONLY at best.
+  # kube: the worker rehearses in this cluster (RL-FR-35). Each lab is a namespace of its own
+  # (rl-<hash>) with restricted Pod Security enforced, default-deny network policies, a quota and
+  # memory-backed size-capped writable paths. The worker gets its own service account: cluster-wide
+  # it may only create, list and delete lab namespaces and bind the lab-runner role inside them; a
+  # ValidatingAdmissionPolicy confines all of that to rl-* namespaces with restricted Pod Security.
+  # Use a dedicated lab cluster or dedicated lab nodes (kube.labNodeSelector), never a production cluster.
+  labMode: model-only   # model-only | kube
+  kube:
+    # Worker egress to the Kubernetes API server, required with labMode kube: the API server's
+    # endpoint addresses (kubectl get endpoints kubernetes -o jsonpath='{.subsets[*].addresses[*].ip}'),
+    # e.g. ["172.18.0.2/32"]. No open default; 0.0.0.0/0 and ::/0 are refused.
+    apiServerCIDRs: []
+    apiServerPorts: [443, 6443]
+    # Numeric user per infrastructure image, "image=uid:gid,..." (repository, reference or digest);
+    # infrastructure images without an entry run as 999:999 (official postgres, rabbitmq, redis).
+    imageUsers: ""
+    # Never: lab images must already be on the lab nodes (kind load docker-image). IfNotPresent pulls
+    # missing images from the node's registry configuration.
+    pullPolicy: Never
+    # Lab pods run only on nodes with these labels (deploy/kind labels its worker rolloutlab.io/lab=true).
+    labNodeSelector: {}
   nodeSelector: {}
   tolerations: []
 operator:

@@ -237,7 +237,10 @@ type Result struct {
 	StartedAt          time.Time                     `json:"startedAt"`
 	FinishedAt         time.Time                     `json:"finishedAt"`
 	Engine             map[string]string             `json:"engine"`
-	Replay             *ReplayReport                 `json:"replay,omitempty"`
+	// LabRuntime names the lab runtime implementation that ran the rehearsals ("docker", "kube" or
+	// a runtime-adapter plugin); empty when no lab ran (RL-FR-35, RL-FR-27).
+	LabRuntime string        `json:"labRuntime,omitempty"`
+	Replay     *ReplayReport `json:"replay,omitempty"`
 	// Trial is set on on-demand recovery-trials results; such results never select a candidate
 	// and never gate as pass (RL-FR-29).
 	Trial *TrialSpec `json:"trial,omitempty"`

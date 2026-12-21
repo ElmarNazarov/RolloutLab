@@ -34,7 +34,9 @@ type App struct {
 	// ImageID resolves a local image name to its content digest (release pin / drift checks).
 	ImageID      func(ctx context.Context, name string) (string, bool)
 	LabAvailable func() bool
-	Version      string
+	// LabRuntime names the lab runtime implementation of this plane ("docker" or "kube"; RL-FR-35).
+	LabRuntime string
+	Version    string
 	// Log receives server-side details that are not returned to clients (nil: slog.Default()).
 	Log *slog.Logger
 	// memberMu serialises membership changes in this process (owner-set invariant, RL-FR-35).

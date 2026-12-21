@@ -86,6 +86,10 @@
     },
     "coverage": {
       "type": "object"
+    },
+    "labRuntime": {
+      "description": "Lab runtime implementation that ran the rehearsals (docker, kube or a runtime-adapter plugin); absent when no lab ran.",
+      "type": "string"
     }
   }
 }

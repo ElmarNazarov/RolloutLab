@@ -1,0 +1,139 @@
+{{- if eq .Values.worker.labMode "kube" }}
+{{- if not .Values.worker.kube.apiServerCIDRs }}
+{{- fail "worker.labMode kube: worker.kube.apiServerCIDRs must list the API server endpoint addresses (no open default)" }}
+{{- end }}
+{{- range .Values.worker.kube.apiServerCIDRs }}
+{{- if or (eq (toString .) "0.0.0.0/0") (eq (toString .) "::/0") }}
+{{- fail "worker.kube.apiServerCIDRs must name the API server endpoints, not 0.0.0.0/0 or ::/0" }}
+{{- end }}
+{{- end }}
+{{- if not (has .Values.worker.kube.pullPolicy (list "Never" "IfNotPresent")) }}
+{{- fail "worker.kube.pullPolicy must be Never or IfNotPresent" }}
+{{- end }}
+# Kubernetes lab runner (RL-FR-35). The worker's own identity: cluster-wide it may only manage lab
+# namespaces and bind the lab-runner role inside them; pod, exec and service rights exist only
+# through the RoleBinding the runner creates in each lab namespace. The admission policy below
+# confines namespace and RoleBinding writes of this account to rl-* lab namespaces.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: rolloutlab-worker
+  labels: {{- include "rl.labels" . | nindent 4 }}
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ include "rl.labNamespacesRole" . }}
+  labels: {{- include "rl.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [namespaces]
+    verbs: [get, list, create, delete]
+  - apiGroups: [rbac.authorization.k8s.io]
+    resources: [rolebindings]
+    verbs: [create]
+  - apiGroups: [rbac.authorization.k8s.io]
+    resources: [clusterroles]
+    verbs: [bind]
+    resourceNames: [{{ include "rl.labRunnerRole" . }}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ include "rl.labNamespacesRole" . }}
+  labels: {{- include "rl.labels" . | nindent 4 }}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: {{ include "rl.labNamespacesRole" . }}}
+subjects: [{kind: ServiceAccount, name: rolloutlab-worker, namespace: {{ .Release.Namespace }}}]
+---
+# Bound only inside lab namespaces (RoleBinding lab-runner created by the runner), never cluster-wide.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ include "rl.labRunnerRole" . }}
+  labels: {{- include "rl.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [get, list, create, delete, patch]
+  - apiGroups: [""]
+    resources: [pods/log]
+    verbs: [get]
+  - apiGroups: [""]
+    resources: [pods/exec]
+    verbs: [get, create]
+  - apiGroups: [""]
+    resources: [services, resourcequotas]
+    verbs: [get, create]
+  - apiGroups: [networking.k8s.io]
+    resources: [networkpolicies]
+    verbs: [get, create]
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ .Release.Namespace }}-rolloutlab-lab-scope
+  labels: {{- include "rl.labels" . | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["*"]
+        operations: [CREATE, UPDATE, DELETE]
+        resources: [namespaces]
+      - apiGroups: [rbac.authorization.k8s.io]
+        apiVersions: ["*"]
+        operations: [CREATE, UPDATE, DELETE]
+        resources: [rolebindings]
+  matchConditions:
+    - name: lab-runner
+      expression: request.userInfo.username == "system:serviceaccount:{{ .Release.Namespace }}:rolloutlab-worker"
+  validations:
+    - expression: >-
+        request.resource.resource != 'namespaces' || request.operation != 'CREATE' ||
+        (object.metadata.name.startsWith('rl-') && has(object.metadata.labels) &&
+        'io.rolloutlab.lab' in object.metadata.labels &&
+        object.metadata.labels['pod-security.kubernetes.io/enforce'] == 'restricted')
+      message: the lab runner creates only rl-* lab namespaces with restricted Pod Security enforced
+    - expression: >-
+        request.resource.resource != 'namespaces' || request.operation == 'CREATE' ||
+        (request.name.startsWith('rl-') && oldObject != null && has(oldObject.metadata.labels) &&
+        'io.rolloutlab.lab' in oldObject.metadata.labels)
+      message: the lab runner changes or deletes only rl-* lab namespaces
+    - expression: >-
+        request.resource.resource != 'rolebindings' || (request.operation == 'CREATE' &&
+        request.namespace.startsWith('rl-') && object.roleRef.kind == 'ClusterRole' &&
+        object.roleRef.name == '{{ include "rl.labRunnerRole" . }}' &&
+        object.subjects.all(s, s.kind == 'ServiceAccount' && s.name == 'rolloutlab-worker' && s.namespace == '{{ .Release.Namespace }}'))
+      message: the lab runner binds only the lab-runner role to itself, only inside rl-* lab namespaces
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ .Release.Namespace }}-rolloutlab-lab-scope
+  labels: {{- include "rl.labels" . | nindent 4 }}
+spec:
+  policyName: {{ .Release.Namespace }}-rolloutlab-lab-scope
+  validationActions: [Deny]
+---
+# Worker egress for the kube lab: lab namespaces (traffic, oracle queries) and the API server only.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: rolloutlab-worker-lab-egress
+  labels: {{- include "rl.labels" . | nindent 4 }}
+spec:
+  podSelector: {matchLabels: {app.kubernetes.io/name: rolloutlab-worker}}
+  policyTypes: [Egress]
+  egress:
+    - to: [{namespaceSelector: {matchExpressions: [{key: io.rolloutlab.lab, operator: Exists}]}}]
+    - to:
+        {{- range .Values.worker.kube.apiServerCIDRs }}
+        - ipBlock: {cidr: {{ . | quote }}}
+        {{- end }}
+      ports:
+        {{- range .Values.worker.kube.apiServerPorts }}
+        - {port: {{ . }}, protocol: TCP}
+        {{- end }}
+{{- end }}

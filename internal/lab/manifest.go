@@ -312,7 +312,7 @@ func Build(labID, project string, inv *inventory.Inventory, images map[string]st
 			for _, k := range dropped {
 				notes = append(notes, fmt.Sprintf("%s@%s: env %s dropped (external endpoint or credential)", s.Name, FixedVersion, k))
 			}
-			m.Containers = append(m.Containers, ContainerDecl{Name: s.Name, Image: img, Role: s.Role, Service: s.Name, Version: FixedVersion,
+			m.Containers = append(m.Containers, ContainerDecl{Name: s.Name, Image: img, ImageRef: s.Image, Role: s.Role, Service: s.Name, Version: FixedVersion,
 				Env: env, Port: s.Port, Health: s.Health, Protocol: s.Protocol, MemoryMB: 512, CPUs: 1, Tmpfs: scratch(s.Writable)})
 			continue
 		default:
@@ -324,7 +324,7 @@ func Build(labID, project string, inv *inventory.Inventory, images map[string]st
 		if err != nil {
 			return m, nil, err
 		}
-		c := ContainerDecl{Name: s.Name, Image: img, Role: s.Role, MemoryMB: 1024, CPUs: 2, Tmpfs: scratch(s.Writable)}
+		c := ContainerDecl{Name: s.Name, Image: img, ImageRef: s.Image, Role: s.Role, MemoryMB: 1024, CPUs: 2, Tmpfs: scratch(s.Writable)}
 		switch s.Role {
 		case "database":
 			if hasDB {
@@ -394,7 +394,7 @@ func Build(labID, project string, inv *inventory.Inventory, images map[string]st
 				role = "worker"
 			}
 			m.Containers = append(m.Containers, ContainerDecl{
-				Name: s.Name + "-" + side.label, Image: img, Role: role, Service: s.Name, Version: side.label,
+				Name: s.Name + "-" + side.label, Image: img, ImageRef: side.image, Role: role, Service: s.Name, Version: side.label,
 				Env: env, Port: s.Port, Health: s.Health, Protocol: s.Protocol, MemoryMB: 512, CPUs: 1, Tmpfs: scratch(s.Writable),
 			})
 		}
