@@ -1,6 +1,9 @@
 package releases
 
-import "github.com/rolloutlab/rolloutlab/internal/domain"
+import (
+	"github.com/rolloutlab/rolloutlab/internal/domain"
+	"github.com/rolloutlab/rolloutlab/internal/grpcwire"
+)
 
 // Revision pins one side of a release.
 type Revision struct {
@@ -192,26 +195,30 @@ type ContractSource struct {
 	Format  string `json:"format"`
 	File    string `json:"file"`
 	Channel string `json:"channel,omitempty"`
+	// Root is the import root of a proto source (grpc contracts): imports name files below it.
+	Root string `json:"root,omitempty"`
 }
 
 // Contract v1.
 type Contract struct {
-	APIVersion     string            `json:"apiVersion"`
-	Kind           string            `json:"kind"`
-	ID             string            `json:"id"`
-	ContractKind   string            `json:"contractKind"`
-	Owner          string            `json:"owner,omitempty"`
-	Version        string            `json:"version"`
-	Service        string            `json:"service"`
-	ServiceVersion string            `json:"serviceVersion"`
-	SchemaRef      string            `json:"schemaRef,omitempty"`
-	Source         *ContractSource   `json:"source,omitempty"`
-	DB             *DBContract       `json:"db,omitempty"`
-	Event          *ChannelContract  `json:"event,omitempty"`
-	Cache          *ChannelContract  `json:"cache,omitempty"`
-	API            *APIContract      `json:"api,omitempty"`
-	Provenance     domain.Provenance `json:"provenance"`
-	Approval       *Approval         `json:"approval,omitempty"`
+	APIVersion     string           `json:"apiVersion"`
+	Kind           string           `json:"kind"`
+	ID             string           `json:"id"`
+	ContractKind   string           `json:"contractKind"`
+	Owner          string           `json:"owner,omitempty"`
+	Version        string           `json:"version"`
+	Service        string           `json:"service"`
+	ServiceVersion string           `json:"serviceVersion"`
+	SchemaRef      string           `json:"schemaRef,omitempty"`
+	Source         *ContractSource  `json:"source,omitempty"`
+	DB             *DBContract      `json:"db,omitempty"`
+	Event          *ChannelContract `json:"event,omitempty"`
+	Cache          *ChannelContract `json:"cache,omitempty"`
+	API            *APIContract     `json:"api,omitempty"`
+	// GRPC is the wire model the built-in importer derives from source (RL-FR-15); never inline.
+	GRPC       *grpcwire.Contract `json:"grpc,omitempty"`
+	Provenance domain.Provenance  `json:"provenance"`
+	Approval   *Approval          `json:"approval,omitempty"`
 }
 
 // Invariant v1.

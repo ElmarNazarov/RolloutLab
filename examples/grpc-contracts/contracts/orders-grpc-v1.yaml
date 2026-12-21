@@ -1,0 +1,10 @@
+apiVersion: rolloutlab.io/v1
+kind: Contract
+id: orders-grpc-v1
+contractKind: grpc
+owner: team-orders
+version: "1"
+service: api
+serviceVersion: v1
+source: {format: proto, root: grpc/proto/v1, file: grpc/proto/v1/shop/v1/orders.proto}
+provenance: {kind: declared, reference: grpc/proto/v1/shop/v1/orders.proto}

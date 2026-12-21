@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"os"
 	"path"
 	"sort"
 	"strings"
@@ -52,6 +53,9 @@ func ParseProto(ctx context.Context, root, entry string, read Reader) (*Contract
 		}
 		if strings.HasPrefix(imp, "/") || strings.Contains(imp, "\\") || path.Clean(imp) != imp || strings.HasPrefix(imp, "../") || imp == ".." {
 			return nil, fmt.Errorf("import %q is not a clean relative path", imp)
+		}
+		if strings.HasPrefix(imp, "google/protobuf/") {
+			return nil, os.ErrNotExist // well-known types are built in and cannot be replaced
 		}
 		p := imp
 		if root != "" {

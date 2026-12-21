@@ -8,9 +8,28 @@ import (
 
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protodesc"
 	"google.golang.org/protobuf/reflect/protoreflect"
+	"google.golang.org/protobuf/types/descriptorpb"
 	"google.golang.org/protobuf/types/dynamicpb"
 )
+
+// DescriptorSet returns the resolved descriptors as a binary FileDescriptorSet (all imports
+// included, sorted by path), the form a protoset source holds.
+func (c *Contract) DescriptorSet() ([]byte, error) {
+	if c == nil || c.files == nil {
+		return nil, fmt.Errorf("contract descriptors are not available")
+	}
+	set := &descriptorpb.FileDescriptorSet{}
+	for _, p := range c.Files {
+		f, err := c.files.FindFileByPath(p)
+		if err != nil {
+			return nil, err
+		}
+		set.File = append(set.File, protodesc.ToFileDescriptorProto(f))
+	}
+	return proto.MarshalOptions{Deterministic: true}.Marshal(set)
+}
 
 // unary resolves "pkg.Service/Method" to a unary method of the contract.
 func (c *Contract) unary(rpc string) (protoreflect.MethodDescriptor, error) {

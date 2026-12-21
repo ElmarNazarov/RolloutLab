@@ -2,10 +2,12 @@ package releases
 
 import (
 	"context"
+	"sort"
 	"sync"
 	"time"
 
 	"github.com/rolloutlab/rolloutlab/internal/domain"
+	"github.com/rolloutlab/rolloutlab/internal/grpcwire"
 )
 
 // PluginPin activates an administrator-installed plugin for a project (RL-FR-33). The digest pins
@@ -77,19 +79,47 @@ type ContractResolver interface {
 
 var builtinKinds = map[string]bool{"sql": true, "backfill": true}
 
+// builtinContractFormats are imported by the host itself into grpc contracts (RL-FR-15); a plugin
+// may not claim them.
+var builtinContractFormats = map[string]bool{grpcwire.FormatProto: true, grpcwire.FormatProtoset: true}
+
 // importContracts fills api/event of contracts that name a foreign source document, using the
 // contract adapters of pinned plugins. A contract whose format no pinned plugin handles stays
 // unresolved (reported as missing input), never silently empty.
 func (r *Registry) importContracts() error {
 	need := false
 	for _, c := range r.Contracts {
+		if c.ContractKind == "grpc" {
+			if c.Source == nil || !builtinContractFormats[c.Source.Format] {
+				return domain.E(domain.CodeInvalidInput, "contract %s: grpc contracts are imported from source.format proto or protoset", c.ID)
+			}
+			if c.API != nil || c.Event != nil || c.DB != nil || c.Cache != nil {
+				return domain.E(domain.CodeInvalidInput, "contract %s: a grpc contract carries no inline api/event/db/cache", c.ID)
+			}
+			continue
+		}
 		if c.Source != nil {
 			need = true
 			if c.API != nil || c.Event != nil {
 				return domain.E(domain.CodeInvalidInput, "contract %s: source and inline api/event are exclusive", c.ID)
 			}
 			if c.ContractKind != "api" && c.ContractKind != "event" {
-				return domain.E(domain.CodeInvalidInput, "contract %s: only api and event contracts can be imported from a source", c.ID)
+				return domain.E(domain.CodeInvalidInput, "contract %s: only api, event and grpc contracts can be imported from a source", c.ID)
+			}
+			if builtinContractFormats[c.Source.Format] {
+				return domain.E(domain.CodeInvalidInput, "contract %s: source format %s imports grpc contracts only", c.ID, c.Source.Format)
+			}
+		}
+	}
+	ids := make([]string, 0, len(r.Contracts))
+	for id := range r.Contracts {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	for _, id := range ids {
+		if c := r.Contracts[id]; c.ContractKind == "grpc" {
+			if err := r.importGRPC(id, c); err != nil {
+				return err
 			}
 		}
 	}
@@ -104,6 +134,9 @@ func (r *Registry) importContracts() error {
 				return err
 			}
 			for format, a := range as {
+				if builtinContractFormats[format] {
+					return domain.E(domain.CodePolicyDenied, "plugin %s may not replace the built-in %s contract format", pin.Name, format)
+				}
 				if _, dup := adapters[format]; dup {
 					return domain.E(domain.CodeConflict, "two pinned plugins import contract format %s", format)
 				}
@@ -112,7 +145,7 @@ func (r *Registry) importContracts() error {
 		}
 	}
 	for id, c := range r.Contracts {
-		if c.Source == nil {
+		if c.Source == nil || c.ContractKind == "grpc" {
 			continue
 		}
 		a, ok := adapters[c.Source.Format]
@@ -137,6 +170,54 @@ func (r *Registry) importContracts() error {
 		r.Contracts[id] = c
 		r.Imported[id] = im
 	}
+	return nil
+}
+
+// importGRPC parses a grpc contract's proto source or FileDescriptorSet with the built-in importer
+// (RL-FR-15). The import digest binds every file read, so approval covers imported files too (RL-FR-05).
+func (r *Registry) importGRPC(id string, c Contract) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	read := func(p string) ([]byte, error) {
+		f, err := r.ReadFile(p)
+		if err != nil {
+			return nil, err
+		}
+		return f.Data, nil
+	}
+	var (
+		model *grpcwire.Contract
+		used  []string
+		err   error
+	)
+	switch c.Source.Format {
+	case grpcwire.FormatProto:
+		model, used, err = grpcwire.ParseProto(ctx, c.Source.Root, c.Source.File, read)
+	case grpcwire.FormatProtoset:
+		var data []byte
+		if data, err = read(c.Source.File); err == nil {
+			model, err = grpcwire.ParseDescriptorSet(data)
+			used = []string{c.Source.File}
+		}
+	}
+	if err != nil {
+		return domain.E(domain.CodeInvalidInput, "contract %s: %s source: %v", id, c.Source.Format, err)
+	}
+	parts := make([]string, 0, len(used))
+	for _, p := range used {
+		f, err := r.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		parts = append(parts, f.Path+"@"+f.Digest)
+	}
+	sd, err := domain.Digest(parts)
+	if err != nil {
+		return err
+	}
+	c.GRPC = model
+	r.Contracts[id] = c
+	r.Imported[id] = ImportedContract{Plugin: grpcwire.ImporterID, PluginDigest: domain.SHA256([]byte(grpcwire.ImporterID)), SourceDigest: sd}
 	return nil
 }
 

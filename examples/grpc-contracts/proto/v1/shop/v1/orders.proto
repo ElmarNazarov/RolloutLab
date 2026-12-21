@@ -1,0 +1,35 @@
+syntax = "proto3";
+
+package shop.v1;
+
+import "shop/v1/common.proto";
+import "google/protobuf/timestamp.proto";
+
+enum State {
+  STATE_UNSPECIFIED = 0;
+  OPEN = 1;
+  SHIPPED = 2;
+}
+
+message Order {
+  string id = 1;
+  string sku = 2;
+  int32 qty = 3;
+  State state = 4;
+  Money total = 5;
+  google.protobuf.Timestamp created = 6;
+}
+
+message CreateOrderRequest {
+  string sku = 1;
+  int32 qty = 2;
+}
+
+message GetOrderRequest {
+  string id = 1;
+}
+
+service Orders {
+  rpc CreateOrder(CreateOrderRequest) returns (Order);
+  rpc GetOrder(GetOrderRequest) returns (Order);
+}
