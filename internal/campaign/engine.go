@@ -69,7 +69,9 @@ const MaxAttempts = 3
 // profile are UNSUPPORTED: evidence must never claim a profile that did not run. compose-pg-rabbitmq
 // runs the topology's RabbitMQ broker and delivers workload events to it (RL-FR-16); without a
 // RabbitMQ broker in the topology the lab reports an UNKNOWN coverage gap (rehearsal.NewEnv).
-var LabRuntimes = []string{"compose-pg", "compose-pg-rabbitmq"}
+// compose-mysql runs a MySQL 8 lab database; a topology database of another engine than the
+// profile names is an UNKNOWN coverage gap too (RL-FR-11, RL-FR-13).
+var LabRuntimes = []string{"compose-pg", "compose-pg-rabbitmq", "compose-mysql"}
 
 // ForwardOnlyResource is the approval resource for a forward-only risk exception. The approval is bound
 // to the release spec digest: Approve(project, ForwardOnlyResource, specDigest, ...).

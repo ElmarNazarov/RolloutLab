@@ -212,6 +212,14 @@ func Resolve(spec ReleaseSpec, reg *Registry) (*Resolved, []MissingInput, error)
 			// The recipe's meaning depends on the adapter: approval binds to the plugin digest too.
 			d, _ = domain.Digest([]string{d, ad.PluginDigest})
 		}
+		if rc.Runner != "" {
+			// The runner image is a release input like the service images: pinned, digested and
+			// bound to the recipe approval (RL-FR-02, RL-FR-13).
+			pin(rc.Runner)
+			if im, ok := reg.Images[rc.Runner]; ok {
+				d, _ = domain.Digest([]string{d, im.Digest})
+			}
+		}
 		in.Recipes[rc.ID] = d
 		apv = append(apv, Approvable{Resource: "recipe:" + rc.ID, Class: "recipes", Digest: d})
 	}

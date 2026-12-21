@@ -33,6 +33,9 @@ func (l *Lab) WorkerDSN() string {
 	defer l.mu.Unlock()
 	for _, in := range l.Instances {
 		if in.Role == "database" {
+			if in.Engine == EngineMySQL {
+				return mysqlDSN("mysql", in.Host)
+			}
 			return dsnFor(in.Host)
 		}
 	}
@@ -158,6 +161,11 @@ func hasCredential(v string) bool {
 // Database URLs become the lab DSN; broker URLs get the ephemeral lab identity; cache and
 // service URLs lose any userinfo. Repository credentials never survive.
 func labURL(v string, hosts map[string]string) (string, bool) {
+	return labURLFor(v, hosts, EnginePostgres)
+}
+
+// labURLFor is labURL for a lab whose database runs dbEngine (RL-FR-11).
+func labURLFor(v string, hosts map[string]string, dbEngine string) (string, bool) {
 	u, err := url.Parse(v)
 	if err != nil {
 		return "", false
@@ -169,6 +177,9 @@ func labURL(v string, hosts map[string]string) (string, bool) {
 	u.Scheme = strings.ToLower(u.Scheme)
 	switch role {
 	case "database":
+		if dbEngine == EngineMySQL {
+			return mysqlDSN(u.Scheme, DBHostMySQL), true
+		}
 		return DSN(), true
 	case "broker":
 		// The lab broker only knows the ephemeral identity (no guest account), so every broker
@@ -196,6 +207,11 @@ func labURL(v string, hosts map[string]string) (string, bool) {
 // is dropped or replaced by the ephemeral lab secret (no egress anyway; avoids leaking real
 // endpoints and repository credentials, RL-FR-11, RL-NFR-12).
 func rewriteEnv(env map[string]string, hosts map[string]string) (map[string]string, []string) {
+	return rewriteEnvFor(env, hosts, EnginePostgres)
+}
+
+// rewriteEnvFor is rewriteEnv for a lab whose database runs dbEngine.
+func rewriteEnvFor(env map[string]string, hosts map[string]string, dbEngine string) (map[string]string, []string) {
 	out := map[string]string{}
 	var dropped []string
 	keys := make([]string, 0, len(env))
@@ -207,7 +223,7 @@ func rewriteEnv(env map[string]string, hosts map[string]string) (map[string]stri
 		v := env[k]
 		switch {
 		case urlEnv.MatchString(v):
-			if nv, ok := labURL(v, hosts); ok {
+			if nv, ok := labURLFor(v, hosts, dbEngine); ok {
 				out[k] = nv
 			} else {
 				dropped = append(dropped, k)
@@ -268,6 +284,19 @@ func Build(labID, project string, inv *inventory.Inventory, images map[string]st
 		hosts[s.Name] = "service"
 	}
 	hasDB := false
+	// The database engine decides the lab container, the DSN services get and the probes
+	// (RL-FR-11); an engine without a lab implementation is UNSUPPORTED, never run as another.
+	dbEngine := EnginePostgres
+	for _, s := range inv.Infrastructure {
+		if s.Role == "database" {
+			e, err := databaseEngine(s.Image)
+			if err != nil {
+				return m, nil, domain.Wrap(domain.CodeUnsupported, err, "database %s", s.Name)
+			}
+			dbEngine = e
+			break
+		}
+	}
 	for _, s := range inv.Infrastructure {
 		switch s.Role {
 		case "database", "broker", "cache":
@@ -279,7 +308,7 @@ func Build(labID, project string, inv *inventory.Inventory, images map[string]st
 				delete(hosts, s.Name)
 				continue
 			}
-			env, dropped := rewriteEnv(s.Env, hosts)
+			env, dropped := rewriteEnvFor(s.Env, hosts, dbEngine)
 			for _, k := range dropped {
 				notes = append(notes, fmt.Sprintf("%s@%s: env %s dropped (external endpoint or credential)", s.Name, FixedVersion, k))
 			}
@@ -302,11 +331,7 @@ func Build(labID, project string, inv *inventory.Inventory, images map[string]st
 				return m, nil, domain.E(domain.CodeUnsupported, "more than one database in topology")
 			}
 			hasDB = true
-			c.Name = DBHost
-			c.MemoryMB = 2048 // the data directory lives on a tmpfs charged to this limit
-			c.Env = map[string]string{"POSTGRES_USER": DBUser, "POSTGRES_PASSWORD": LabSecretValue, "POSTGRES_DB": DBName}
-			c.Port = 5432
-			c.Command = []string{"postgres", "-c", "fsync=off", "-c", "full_page_writes=off", "-c", "max_connections=200"}
+			databaseDecl(&c, dbEngine)
 		case "broker":
 			c.Port = 5672
 			// Broker URLs are rewritten to this identity (labURL).
@@ -347,7 +372,7 @@ func Build(labID, project string, inv *inventory.Inventory, images map[string]st
 			if err != nil {
 				return m, nil, err
 			}
-			env, dropped := rewriteEnv(side.env, hosts)
+			env, dropped := rewriteEnvFor(side.env, hosts, dbEngine)
 			for _, k := range dropped {
 				notes = append(notes, fmt.Sprintf("%s@%s: env %s dropped (external endpoint or credential)", s.Name, side.label, k))
 			}

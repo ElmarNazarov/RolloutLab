@@ -247,19 +247,21 @@ func (c *DockerClient) NetworkList(ctx context.Context, labels ...string) ([]Net
 
 // ContainerSpec is the fully-validated container request (built only from a LabManifest).
 type ContainerSpec struct {
-	Name     string
-	Image    string
-	Env      map[string]string
-	Cmd      []string
-	Labels   map[string]string
-	Network  string
-	Aliases  []string
-	MemoryMB int
-	CPUs     float64
-	Tmpfs    map[string]int // mount path -> size cap in MiB
-	CapAdd   []string
-	ReadOnly bool
-	User     string
+	Name  string
+	Image string
+	Env   map[string]string
+	Cmd   []string
+	// Entrypoint overrides the image entrypoint (fixed argv; runner containers only, RL-FR-13).
+	Entrypoint []string
+	Labels     map[string]string
+	Network    string
+	Aliases    []string
+	MemoryMB   int
+	CPUs       float64
+	Tmpfs      map[string]int // mount path -> size cap in MiB
+	CapAdd     []string
+	ReadOnly   bool
+	User       string
 }
 
 // createBody renders the Engine API create request. There are never port bindings, binds or
@@ -308,6 +310,9 @@ func createBody(s ContainerSpec) map[string]any {
 	}
 	if len(s.Cmd) > 0 {
 		body["Cmd"] = s.Cmd
+	}
+	if len(s.Entrypoint) > 0 {
+		body["Entrypoint"] = s.Entrypoint
 	}
 	if s.User != "" {
 		body["User"] = s.User

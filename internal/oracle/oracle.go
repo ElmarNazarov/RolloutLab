@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/rolloutlab/rolloutlab/internal/fixtures"
+	"github.com/rolloutlab/rolloutlab/internal/labdb"
 	"github.com/rolloutlab/rolloutlab/internal/releases"
 	"github.com/rolloutlab/rolloutlab/internal/workload"
 )
@@ -165,7 +166,7 @@ func ackedPresent(ctx context.Context, r *Result, args map[string]any, o Observa
 		r.Sparse = true
 		return
 	}
-	rows, err := o.DB.QueryReadOnly(ctx, fmt.Sprintf("SELECT %s::text FROM %s WHERE %s::text = ANY($1)", q(key), q(table), q(key)), ids)
+	rows, err := ackedRows(ctx, o.DB, table, key, ids)
 	if err != nil {
 		r.Status, r.Detail = Inconclusive, "query failed: "+err.Error()
 		return
@@ -200,6 +201,37 @@ func ackedPresent(ctx context.Context, r *Result, args map[string]any, o Observa
 		return
 	}
 	r.Status, r.Detail = Pass, fmt.Sprintf("%d acknowledged writes present", len(ids))
+}
+
+// Dialecter is implemented by queriers whose SQL dialect is not PostgreSQL (labdb.MySQLDB).
+type Dialecter interface {
+	Dialect() string
+}
+
+// mysqlAckBatch bounds the ids per MySQL query (the values are inline literals).
+const mysqlAckBatch = 500
+
+// ackedRows returns the acknowledged ids present in table. PostgreSQL binds the ids as one array
+// parameter; MySQL gets them as hexadecimal literals compared byte-exactly, in bounded batches, so
+// no id can change the query (RL-FR-20, RL-NFR-12).
+func ackedRows(ctx context.Context, db Querier, table, key string, ids []string) ([][]any, error) {
+	if d, ok := db.(Dialecter); !ok || d.Dialect() != "mysql" {
+		return db.QueryReadOnly(ctx, fmt.Sprintf("SELECT %s::text FROM %s WHERE %s::text = ANY($1)", q(key), q(table), q(key)), ids)
+	}
+	var out [][]any
+	for start := 0; start < len(ids); start += mysqlAckBatch {
+		batch := ids[start:min(start+mysqlAckBatch, len(ids))]
+		lits := make([]string, len(batch))
+		for i, id := range batch {
+			lits[i] = labdb.HexLiteral(id)
+		}
+		rows, err := db.QueryReadOnly(ctx, fmt.Sprintf("SELECT CAST(%s AS CHAR) FROM %s WHERE CAST(%s AS BINARY) IN (%s)", q(key), q(table), q(key), strings.Join(lits, ", ")))
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, rows...)
+	}
+	return out, nil
 }
 
 func phaseOutcomes(o Observations) []workload.Outcome {

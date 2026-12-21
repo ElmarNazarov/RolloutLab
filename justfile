@@ -48,6 +48,19 @@ test-lab: example-images
       -e ROLLOUTLAB_TEST_DOCKER=1 -e CGO_ENABLED=0 -e GOFLAGS=-buildvcs=false \
       golang:1.27.5-bookworm sh -c "go build -trimpath -o bin/linux/rolloutlab-labproxy ./cmd/labproxy && go test -count=1 ./internal/lab/ ./internal/rehearsal/ ./internal/campaign/"
 
+# Database matrix lab tests (RL-NFR-16, RL-FR-13): PostgreSQL 16 and 17, MySQL 8.4 and the Flyway
+# and Alembic runners, inside a container exactly as test-lab.
+test-lab-db:
+    docker pull -q postgres:16.10-bookworm
+    docker pull -q postgres:17.6-bookworm
+    docker pull -q mysql:8.4.6
+    docker pull -q flyway/flyway:11.14.1
+    docker build -q -t rolloutlab/alembic-runner:dev deploy/runners/alembic
+    docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "{{justfile_directory()}}:/src" -w /src \
+      -v rl-gomod:/go/pkg/mod -v rl-gocache:/root/.cache/go-build \
+      -e ROLLOUTLAB_TEST_DOCKER=1 -e CGO_ENABLED=0 -e GOFLAGS=-buildvcs=false \
+      golang:1.27.5-bookworm go test -count=1 -v -run 'TestDocker(PostgresMatrix|MySQLLab|FlywayRunner|AlembicRunner)' ./internal/lab/
+
 # Images the warehouse example declares; `rolloutlab release pin` needs all of them locally.
 example-images:
     docker build -q -t rolloutlab-example/warehouse-api:v1 examples/warehouse/app/v1

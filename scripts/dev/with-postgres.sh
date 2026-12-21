@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
-# Start a throwaway PostgreSQL 17 on a private docker network, run the given command in the Go
-# toolchain container with ROLLOUTLAB_TEST_PG_DSN set, then remove everything.
+# Start a throwaway PostgreSQL on a private docker network, run the given command in the Go
+# toolchain container with ROLLOUTLAB_TEST_PG_DSN set, then remove everything. PG_IMAGE selects the
+# server (default postgres:17.6-bookworm; PG_IMAGE=postgres:16.10-bookworm runs the PostgreSQL 16
+# profile of the matrix, RL-NFR-16).
 set -euo pipefail
 export MSYS_NO_PATHCONV=1
 NET="rl-test-$$"
