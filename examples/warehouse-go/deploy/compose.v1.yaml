@@ -43,3 +43,5 @@ services:
     labels:
       rolloutlab.io/role: worker
       rolloutlab.io/owner: team-orders
+      rolloutlab.io/port: "8081"
+      rolloutlab.io/health: /healthz

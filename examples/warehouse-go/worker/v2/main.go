@@ -10,8 +10,10 @@ import (
 	"encoding/json"
 	"errors"
 	"log"
+	"net/http"
 	"os"
 	"os/signal"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -31,6 +33,10 @@ type orderCreated struct {
 }
 
 var errMalformed = errors.New("malformed event")
+
+// consuming is true while the queue consumer is subscribed; /healthz reports it so the lab knows
+// when the worker is ready (RL-FR-11).
+var consuming atomic.Bool
 
 func handle(ctx context.Context, dsn string, body []byte) error {
 	var ev orderCreated
@@ -79,6 +85,8 @@ func consume(ctx context.Context, url, dsn string) error {
 	if err != nil {
 		return err
 	}
+	consuming.Store(true)
+	defer consuming.Store(false)
 	for {
 		select {
 		case <-ctx.Done():
@@ -106,6 +114,22 @@ func main() {
 	url, dsn := os.Getenv("AMQP_URL"), os.Getenv("DATABASE_URL")
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
+		if !consuming.Load() {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"ok":true,"version":"` + version + `"}`))
+	})
+	health := &http.Server{Addr: ":8081", Handler: mux, ReadHeaderTimeout: 5 * time.Second}
+	go func() {
+		if err := health.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			log.Fatal(err)
+		}
+	}()
+	defer health.Close()
 	for ctx.Err() == nil {
 		if err := consume(ctx, url, dsn); err != nil {
 			log.Printf("consumer: %v (reconnecting)", err)
