@@ -1,0 +1,32 @@
+apiVersion: rolloutlab.io/v1
+kind: Project
+id: demo-order-nestjs
+description: Fictional warehouse orders service (NestJS API) moving orders.status to orders.shipping_status.
+sources:
+  - {id: api, kind: localDir, path: app}
+images:
+  # App images are built locally from app/v1 and app/v2; `rolloutlab release pin` records digests.
+  - {ref: api-v1, image: "rolloutlab-example/warehouse-nestjs-api:v1", build: {context: app/v1}}
+  - {ref: api-v2, image: "rolloutlab-example/warehouse-nestjs-api:v2", build: {context: app/v2}}
+  - {ref: postgres-17, image: "postgres:17.6-bookworm"}
+topology:
+  id: inventory-nestjs-001
+  compose: {old: deploy/compose.v1.yaml, new: deploy/compose.v2.yaml}
+  sourcePaths:
+    api: {old: app/v1/src, new: app/v2/src}
+database:
+  engine: postgres
+  version: "17"
+  baseline: db/baseline.sql
+  fixtureProfile: db/fixture-profile.yaml
+recipes:
+  - {id: migration-01, kind: sql, file: migrations/001_expand.sql, transactional: true}
+  - id: migration-02
+    kind: backfill
+    backfill: {table: orders, set: {shipping_status: status}, nullFallback: {shipping_status: legacy-unknown}, key: id, batchSize: 25}
+  - {id: migration-03, kind: sql, file: migrations/003_contract.sql, transactional: true, reversible: migrations/003_contract_down.sql}
+contracts: [contracts/*.yaml]
+workloads: [workloads/*.yaml]
+invariants: [invariants/*.yaml]
+policies: [policies/*.yaml]
+releases: [release.yaml]

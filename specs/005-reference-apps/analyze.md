@@ -1,0 +1,15 @@
+# Analyze
+
+- IDs used: RL-FR-04, RL-FR-05, RL-FR-07, RL-FR-08, RL-FR-09, RL-FR-10, RL-FR-11, RL-FR-12, RL-FR-16, RL-T-07,
+  RL-T-11, RL-T-12; all exist in requirements.yaml and traceability.yaml.
+- Every test named in tasks.md exists with that exact name and is declared in traceability (RL-FR-04, RL-FR-08,
+  RL-FR-10, RL-FR-12, RL-FR-16).
+- RL-FR-16 stays partial: Kafka is not in the lab, out-of-order delivery is not injected, non-default exchanges
+  are not modelled. The Go worker uses the default exchange only.
+- RL-FR-12 stays implemented (its acceptance is met by the FastAPI rehearsal); the Go and NestJS rehearsals
+  extend the support matrix and are recorded as not yet run in its notes.
+- Conflict check: surface unknowns are coverage gaps, so a project whose framework is not recognised now gets
+  an `api:` gap where it had none; this is intended (no route coverage was ever established).
+- Open assumptions: the reference images build with the pinned tags and lockfiles (TypeScript and Go sources
+  compile with the same toolchains); the lab settles the worker's queue before checkpoints so acknowledged
+  events are present (as in the RabbitMQ channel rehearsal). Both are unverified until the Docker suite runs.
