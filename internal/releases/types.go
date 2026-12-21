@@ -129,14 +129,17 @@ type BackfillDecl struct {
 }
 
 type RecipeDecl struct {
-	ID            string        `json:"id"`
-	Kind          string        `json:"kind"`
-	File          string        `json:"file,omitempty"`
-	Transactional *bool         `json:"transactional,omitempty"`
-	Reversible    string        `json:"reversible,omitempty"`
-	Revision      string        `json:"revision,omitempty"`
-	Backfill      *BackfillDecl `json:"backfill,omitempty"`
-	Approval      *Approval     `json:"approval,omitempty"`
+	ID            string `json:"id"`
+	Kind          string `json:"kind"`
+	File          string `json:"file,omitempty"`
+	Transactional *bool  `json:"transactional,omitempty"`
+	Reversible    string `json:"reversible,omitempty"`
+	Revision      string `json:"revision,omitempty"`
+	// Runner names the image (an images[].ref) that runs an alembic or flyway recipe in the lab
+	// (RL-FR-13). The image is digest-pinned like every other release image.
+	Runner   string        `json:"runner,omitempty"`
+	Backfill *BackfillDecl `json:"backfill,omitempty"`
+	Approval *Approval     `json:"approval,omitempty"`
 }
 
 // ProjectFile is rolloutlab.yaml (schemas/release/project.v1.schema.json).

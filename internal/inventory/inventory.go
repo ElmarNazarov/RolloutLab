@@ -286,6 +286,8 @@ func Build(reg *releases.Registry, spec releases.ReleaseSpec, opt Options) (*Inv
 			notnulls[f] = true
 		}
 	}
+	// MySQL commits DDL implicitly: no migration step is transactional there (RL-FR-13).
+	mysql := inv.DatabaseEngine() == "mysql" || (reg.Project.Database != nil && reg.Project.Database.Engine == "mysql")
 	for _, m := range spec.Migrations {
 		rc, ok := reg.Recipes[m.ApprovedRecipeRef]
 		if !ok {
@@ -303,6 +305,48 @@ func Build(reg *releases.Registry, spec releases.ReleaseSpec, opt Options) (*Inv
 			me.Transactional = me.Transactional && eff.Transactional
 			for _, u := range eff.Unparsed {
 				unknown("migration:"+m.ID, "unparsed statement: "+u)
+			}
+			for _, a := range eff.Adds {
+				if strings.HasPrefix(a, "notnull:") {
+					notnulls[a] = true
+				}
+			}
+		case "flyway":
+			// Flyway versioned SQL migration run by the lab's Flyway runner (RL-FR-13).
+			if _, ok := FlywayVersion(rc.File); !ok {
+				unknown("migration:"+m.ID, "flyway file "+rc.File+" is not a versioned migration (V<version>__<description>.sql)")
+			}
+			eff := ApplyDDL(schema, string(reg.Files[rc.File].Data))
+			me.Adds, me.Removes, me.Unparsed, me.Source = eff.Adds, eff.Removes, eff.Unparsed, rc.File+" via flyway"
+			me.Transactional = me.Transactional && eff.Transactional
+			for _, u := range eff.Unparsed {
+				unknown("migration:"+m.ID, "unparsed statement: "+u)
+			}
+			for _, a := range eff.Adds {
+				if strings.HasPrefix(a, "notnull:") {
+					notnulls[a] = true
+				}
+			}
+		case "alembic":
+			// Alembic revision script run by the lab's Alembic runner; op.* calls are interpreted
+			// statically, anything else is UNKNOWN (RL-FR-04, RL-FR-13).
+			a := ParseAlembic(string(reg.Files[rc.File].Data))
+			for _, p := range a.Problems {
+				unknown("migration:"+m.ID, "alembic script "+rc.File+": "+p)
+			}
+			if a.Revision != "" && rc.Revision != a.Revision {
+				unknown("migration:"+m.ID, "alembic recipe revision "+rc.Revision+" does not match script revision "+a.Revision)
+			}
+			eff := ApplyDDL(schema, a.UpSQL)
+			me.Adds, me.Removes, me.Source = eff.Adds, eff.Removes, rc.File+" via alembic"
+			me.Unparsed = append(append([]string(nil), a.UpUnparsed...), eff.Unparsed...)
+			me.Transactional = me.Transactional && eff.Transactional
+			me.Reversible = me.Reversible || a.Reversible()
+			for _, u := range me.Unparsed {
+				unknown("migration:"+m.ID, "unparsed statement: "+u)
+			}
+			for _, u := range a.DownUnparsed {
+				unknown("migration:"+m.ID, "downgrade not interpreted: "+u)
 			}
 			for _, a := range eff.Adds {
 				if strings.HasPrefix(a, "notnull:") {
@@ -340,9 +384,12 @@ func Build(reg *releases.Registry, spec releases.ReleaseSpec, opt Options) (*Inv
 				}
 				break
 			}
-			// Command adapters (alembic/flyway/liquibase) have no static DDL view.
+			// Other command adapters (liquibase without its plugin) have no static DDL view.
 			unknown("migration:"+m.ID, rc.Kind+" adapter: structural effect not statically known; activate a plugin adapter or supply an approved db contract")
 			me.Source = "recipe:" + rc.ID
+		}
+		if mysql && rc.Kind != "backfill" {
+			me.Transactional = false
 		}
 		for tn, t := range schema.Tables {
 			ut := union.Tables[tn]

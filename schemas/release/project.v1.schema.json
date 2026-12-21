@@ -264,7 +264,7 @@
           "kind": {
             "type": "string",
             "pattern": "^[a-z][a-z0-9-]{1,31}$",
-            "description": "sql and backfill are built in; any other kind is statically unknown unless an activated plugin adapter handles it (RL-FR-33)."
+            "description": "sql, backfill, alembic and flyway are built in (alembic and flyway run in the lab from the runner image with fixed argv, RL-FR-13); any other kind is statically unknown unless an activated plugin adapter handles it (RL-FR-33)."
           },
           "file": {
             "$ref": "#/$defs/relpath"
@@ -278,6 +278,10 @@
           "revision": {
             "type": "string",
             "pattern": "^[A-Za-z0-9._-]{1,64}$"
+          },
+          "runner": {
+            "description": "images[].ref of the pinned runner image for alembic and flyway recipes (RL-FR-13).",
+            "$ref": "#/$defs/id"
           },
           "backfill": {
             "type": "object",
