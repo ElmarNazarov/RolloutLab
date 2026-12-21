@@ -153,7 +153,7 @@ func classes(outs []workload.Outcome) map[string]map[string]int {
 }
 
 // RL-FR-15, RL-FR-12, RL-T-14: unary gRPC calls of old and new callers against real old and new
-// replicas in the lab. The breaking v2 renumbers Order.qty: an old caller reading from a new
+// replicas in the lab (a mixed window, then a window with new replicas only). The breaking v2 renumbers Order.qty: an old caller reading from a new
 // replica (and a new caller reading from an old one) sees a different value than it wrote, which
 // the lab observes as read mismatches; CancelOrder of a new caller is UNIMPLEMENTED on old replicas.
 // Replicas become ready only through grpc.health.v1.
@@ -161,7 +161,7 @@ func TestDockerGRPCBreakingChange(t *testing.T) {
 	env := grpcEnv(t, "v2", grpcActions(true))
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Minute)
 	defer cancel()
-	tr := env.Run(ctx, []string{"deploy:orders-grpc"}, RunOptions{LabID: labID("t-grpc-b-")})
+	tr := env.Run(ctx, []string{"deploy:orders-grpc", "deploy:orders-grpc"}, RunOptions{LabID: labID("t-grpc-b-")})
 	if tr.InfraError != "" {
 		t.Fatalf("infra: %s", tr.InfraError)
 	}
@@ -193,7 +193,7 @@ func TestDockerGRPCCompatibleChange(t *testing.T) {
 	env := grpcEnv(t, "v2-compatible", grpcActions(false))
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Minute)
 	defer cancel()
-	tr := env.Run(ctx, []string{"deploy:orders-grpc"}, RunOptions{LabID: labID("t-grpc-c-")})
+	tr := env.Run(ctx, []string{"deploy:orders-grpc", "deploy:orders-grpc"}, RunOptions{LabID: labID("t-grpc-c-")})
 	if tr.InfraError != "" {
 		t.Fatalf("infra: %s", tr.InfraError)
 	}

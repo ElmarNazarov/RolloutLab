@@ -171,6 +171,33 @@ func TestRunnerGRPCServerErrorAndTransport(t *testing.T) {
 	}
 }
 
+// RL-FR-15, RL-FR-20: a planned grpc read takes its acknowledged id from the body ($ledger.id), so it
+// carries the ledger reference and is compared: an old caller reading an order from a replica that
+// renumbered Order.qty sees a different value than it wrote (read mismatch), never OK.
+func TestPlannedGRPCReadComparesAgainstLedger(t *testing.T) {
+	srv := fakeOrders(t) // v2 layout: Order.qty is field 7
+	callers := grpcwire.Callers{Old: exampleContract(t, "v1"), New: exampleContract(t, "v2")}
+	w := &releases.Workload{Seed: 3, Schedule: releases.WorkloadSchedule{PerStep: 1}, Actors: []releases.WorkloadActor{{
+		ID: "client", Target: "api", Actions: []releases.WorkloadAction{
+			{ID: "get-old", Kind: "grpc", RPC: "shop.v1.Orders/GetOrder", Body: map[string]string{"id": "$ledger.id"}, Compare: []string{"qty"}},
+		},
+	}}}
+	led := &Ledger{}
+	led.Add(Ack{ID: "o-1", Fields: map[string]any{"qty": 3}, Version: "old", Step: 0, Seq: 0})
+	reqs := Plan(w, 3, 1, PhaseMixed, nil, led.Snapshot(), 0)
+	if len(reqs) != 1 || reqs[0].LedgerRef != "o-1" || reqs[0].Body["id"] != "o-1" {
+		t.Fatalf("planned grpc read must reference the acknowledged id: %+v", reqs)
+	}
+	r := NewRunner(w, func(svc, ver string) []Target {
+		return []Target{{Service: svc, Version: "new", Replica: "api-new-1", BaseURL: srv.URL}}
+	}, led)
+	r.GRPC = func(string) GRPCCodec { return callers }
+	o := r.Run(context.Background(), reqs)[0]
+	if o.Class != Mismatch || !strings.Contains(o.Detail, "field qty") || o.AckStep != 0 {
+		t.Fatalf("old caller on a renumbering replica: %+v", o)
+	}
+}
+
 func TestPlanGRPCAction(t *testing.T) {
 	w := &releases.Workload{Seed: 1, Schedule: releases.WorkloadSchedule{PerStep: 2}, Actors: []releases.WorkloadActor{{
 		ID: "client", Target: "api", Actions: []releases.WorkloadAction{{ID: "get", Kind: "grpc", RPC: "shop.v1.Orders/GetOrder", Body: map[string]string{"id": "$pick:a|b"}}},

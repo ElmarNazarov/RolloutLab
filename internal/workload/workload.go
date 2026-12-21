@@ -406,9 +406,14 @@ func Plan(w *releases.Workload, seed int64, step int, phase string, versions map
 					}
 					sort.Strings(keys)
 					for _, k := range keys {
-						v, _, good := generate(fields[k], r, ledger)
+						v, ref, good := generate(fields[k], r, ledger)
 						if !good {
 							ok = false
+						}
+						if ref != "" && act.Kind == "grpc" && req.LedgerRef == "" {
+							// A gRPC call has no path: an acknowledged id it reads comes from the
+							// body, so the read is compared against that ledger entry (RL-FR-15).
+							req.LedgerRef = ref
 						}
 						req.Body[k] = v
 					}
