@@ -90,3 +90,7 @@ exists, but cannot interpret PL/pgSQL (reported as a gap, not a pass).
 - Atlas `migrate lint` was not compared (requires an account).
 - Stage 0 also asks for 5–10 interviews with platform/backend engineers. None were done; there is no
   interview data in this repository.
+
+## Lab results
+
+`TestDockerOSSUmamiGoNoGo` passes: the upstream umami order is `OBSERVED_UNSAFE` (old replicas fail once `visit_id` is NOT NULL) and the planned order is `TESTED_PASS` with rollback tested at steps 2 and 4. `TestDockerOSSMinifluxRehearsal` and `TestDockerOSSSupabaseAuthRehearsal` show that both migrate-first and roll-first orders fail, so no order passes without a code change.
