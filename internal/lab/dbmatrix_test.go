@@ -181,28 +181,72 @@ func TestToolInvocations(t *testing.T) {
 	if pg := FlywaySteps(EnginePostgres, "h", "2")[0]; !slices.Contains(pg, "-url=jdbc:postgresql://h:5432/app") {
 		t.Fatalf("pg url: %v", pg)
 	}
-	files := AlembicFiles(EnginePostgres, "rl-l-postgres", "c3_contract.py", []byte("revision = 'c3'"), "b2")
+	if rep := FlywaySteps(EnginePostgres, "h", "")[0]; slices.ContainsFunc(rep, func(a string) bool { return strings.HasPrefix(a, "-target") }) || rep[len(rep)-1] != "migrate" {
+		t.Fatalf("repeatable flyway steps must not target a version: %v", rep)
+	}
+	// Without versioned files in the job every applied version is "future" to Flyway; only the
+	// repeatable step tolerates it, versioned steps keep validating future versions.
+	if rep := FlywaySteps(EnginePostgres, "h", "")[0]; !slices.Contains(rep, "-ignoreMigrationPatterns=*:missing,*:future") {
+		t.Fatalf("repeatable flyway steps must tolerate applied versions absent locally: %v", rep)
+	}
+	if v := FlywaySteps(EnginePostgres, "h", "2")[0]; !slices.Contains(v, "-ignoreMigrationPatterns=*:missing") || strings.Contains(strings.Join(v, " "), "future") {
+		t.Fatalf("versioned flyway steps: %v", v)
+	}
+	files := AlembicFiles(EnginePostgres, "rl-l-postgres", "c3_contract.py", []byte("revision = 'c3'"), []string{"b2"})
 	if !strings.Contains(string(files["alembic.ini"]), "sqlalchemy.url = postgresql://app:rolloutlab-ephemeral@rl-l-postgres:5432/app") ||
 		string(files["versions/c3_contract.py"]) != "revision = 'c3'" || !strings.Contains(string(files["versions/rl_base_b2.py"]), "revision = \"b2\"") ||
 		string(files["env.py"]) != alembicEnvPy {
 		t.Fatalf("alembic files %v", files)
 	}
-	if _, ok := AlembicFiles(EngineMySQL, "h", "a.py", nil, "")["versions/rl_base_.py"]; ok {
-		t.Fatal("base revision must not get a placeholder")
+	if f := AlembicFiles(EngineMySQL, "h", "a.py", nil, nil); len(f) != 3 {
+		t.Fatalf("base revision must not get a placeholder: %v", f)
+	}
+	merge := AlembicFiles(EnginePostgres, "h", "m1.py", nil, []string{"a1", "b1", "d1"})
+	for _, r := range []string{"a1", "b1", "d1"} {
+		if !strings.Contains(string(merge["versions/rl_base_"+r+".py"]), "down_revision = None") {
+			t.Fatalf("merge placeholder %s missing: %v", r, merge)
+		}
+	}
+	if up := AlembicUpgradeSteps([]string{"a1", "b1", "d1"}, "m1"); !slices.Equal(up[0][3:], []string{"stamp", "--purge", "a1", "b1", "d1"}) || !slices.Equal(up[1][3:], []string{"upgrade", "m1"}) {
+		t.Fatalf("merge upgrade steps %v", up)
+	}
+	if d := AlembicDowngradeSteps([]string{"a1", "b1"}); !slices.Equal(d[0][3:], []string{"downgrade", "a1"}) {
+		t.Fatalf("merge downgrade %v", d)
+	}
+	if up := AlembicUpgradeSteps(nil, "f1"); !slices.Equal(up[0][3:], []string{"stamp", "--purge", "base"}) {
+		t.Fatalf("base upgrade %v", up)
 	}
 	if !strings.HasPrefix(AlembicURL(EngineMySQL, "h"), "mysql+pymysql://") {
 		t.Fatal("mysql alembic url")
 	}
-	up := AlembicUpgradeSteps("b2", "c3")
+	up := AlembicUpgradeSteps([]string{"b2"}, "c3")
 	if !slices.Equal(up[0], []string{"alembic", "-c", "/work/alembic.ini", "stamp", "--purge", "b2"}) || !slices.Equal(up[1][3:], []string{"upgrade", "c3"}) {
 		t.Fatalf("upgrade steps %v", up)
 	}
-	if d := AlembicDowngradeSteps(""); d[0][len(d[0])-1] != "base" {
+	if d := AlembicDowngradeSteps(nil); d[0][len(d[0])-1] != "base" {
 		t.Fatalf("downgrade %v", d)
 	}
 	j := ToolJob{Tool: ToolAlembic, Image: fakeDigest, Files: files, Steps: up, Env: AlembicEnv()}
 	if err := j.Validate(); err != nil {
 		t.Fatalf("alembic job: %v", err)
+	}
+}
+
+// RL-FR-13: undoing a Flyway step removes its script from the schema history (only if the
+// history exists), so the version is pending again; names that are not Flyway files are refused.
+func TestFlywayForgetSQL(t *testing.T) {
+	pg, err := FlywayForgetSQL(EnginePostgres, "db/V3__contract.sql")
+	if err != nil || !strings.Contains(pg, "to_regclass('flyway_schema_history') IS NOT NULL") || !strings.Contains(pg, "DELETE FROM flyway_schema_history WHERE script = 'V3__contract.sql'") {
+		t.Fatalf("postgres: %q %v", pg, err)
+	}
+	my, err := FlywayForgetSQL(EngineMySQL, "R__orders_view.sql")
+	if err != nil || !strings.Contains(my, "table_name = 'flyway_schema_history'") || !strings.Contains(my, "script = ''R__orders_view.sql''") || !strings.Contains(my, "EXECUTE rl_fw") {
+		t.Fatalf("mysql: %q %v", my, err)
+	}
+	for _, bad := range []string{"V3__x'; DROP TABLE t; --.sql", "contract.sql", "U3__undo.sql"} {
+		if _, err := FlywayForgetSQL(EnginePostgres, bad); err == nil {
+			t.Errorf("%q accepted", bad)
+		}
 	}
 }
 

@@ -92,6 +92,12 @@ func (d *MySQLDB) Exec(ctx context.Context, sql string) error {
 	return err
 }
 
+// Script runs a script as the lab user and returns the rows its statements selected (the
+// batched backfill reads its checkpoint this way).
+func (d *MySQLDB) Script(ctx context.Context, sql string) ([][]any, error) {
+	return d.query(ctx, d.argv(false, d.database), sql)
+}
+
 // ExecANSI runs generated SQL that quotes identifiers with double quotes (fixtures, flags).
 func (d *MySQLDB) ExecANSI(ctx context.Context, sql string) error {
 	return d.Exec(ctx, ansiPrelude+sql)
@@ -272,12 +278,4 @@ func DumpArgv(rootClientArgv []string) []string {
 		argv = append(argv, a)
 	}
 	return append(argv, "--single-transaction", "--routines", "--triggers", "--no-tablespaces", "--hex-blob", rootClientArgv[len(rootClientArgv)-1])
-}
-
-// RestoreScript drops and recreates the lab database, then loads a dump into it (as root), so
-// tables created after the snapshot do not survive the restore.
-func RestoreScript(database string, dump []byte) []byte {
-	q := quoteMySQLIdent(database)
-	head := fmt.Sprintf("DROP DATABASE IF EXISTS %s;\nCREATE DATABASE %s;\nUSE %s;\n", q, q, q)
-	return append([]byte(head), dump...)
 }

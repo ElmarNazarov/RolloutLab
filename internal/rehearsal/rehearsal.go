@@ -162,6 +162,8 @@ type session struct {
 	produced map[string]bool
 	// injected are the ids of the workload faults injected so far.
 	injected map[string]bool
+	// manifests are the MySQL snapshot manifests by dump digest (atomic restore, RL-FR-13).
+	manifests map[string]labdb.MySQLManifest
 }
 
 func (e *Env) emit(t *Trace, ev Event) {
@@ -487,9 +489,15 @@ func (s *session) migrate(ctx context.Context, id string, failAfter int) error {
 		if r.Backfill == nil {
 			return domain.E(domain.CodeInvalidInput, "recipe %s has no backfill", r.ID)
 		}
-		pg, ok := s.db.(*labdb.DB)
-		if !ok {
-			// The batched, resumable backfill runner is PostgreSQL-only (RL-FR-14).
+		// The batched, resumable runner exists for PostgreSQL (pgx) and MySQL (the database's own
+		// client); any other connection is UNSUPPORTED (RL-FR-13, RL-FR-14).
+		var run func(backfill.Options) (*backfill.Report, error)
+		switch db := s.db.(type) {
+		case *labdb.DB:
+			run = func(o backfill.Options) (*backfill.Report, error) { return backfill.Run(ctx, db.Pool, *r.Backfill, o) }
+		case backfill.MySQLScripter:
+			run = func(o backfill.Options) (*backfill.Report, error) { return backfill.RunMySQL(ctx, db, *r.Backfill, o) }
+		default:
 			msg := fmt.Sprintf("migrate:%s: backfill recipes are not run on a %s lab database", id, s.db.Dialect())
 			s.trace.Unsupported = append(s.trace.Unsupported, msg)
 			return domain.E(domain.CodeUnsupported, "%s", msg)
@@ -500,11 +508,11 @@ func (s *session) migrate(ctx context.Context, id string, failAfter int) error {
 				s.markInjected(f.ID)
 			}
 		}
-		rep, err := backfill.Run(ctx, pg.Pool, *r.Backfill, backfill.Options{RunID: id, FailAfterBatches: failAfter})
+		rep, err := run(backfill.Options{RunID: id, FailAfterBatches: failAfter})
 		if errors.Is(err, backfill.ErrInjected) {
 			s.trace.Backfills = append(s.trace.Backfills, *rep)
 			s.env.emit(s.trace, Event{Kind: "fault.injected", Action: "migrate:" + id, Detail: fmt.Sprintf("backfill interrupted after %d batches; resuming", rep.Batches)})
-			rep, err = backfill.Run(ctx, pg.Pool, *r.Backfill, backfill.Options{RunID: id})
+			rep, err = run(backfill.Options{RunID: id})
 		}
 		if rep != nil {
 			s.trace.Backfills = append(s.trace.Backfills, *rep)
@@ -547,6 +555,15 @@ func (s *session) reverse(ctx context.Context, id string) (bool, error) {
 		return true, s.runTool(ctx, id, r, true)
 	default:
 		return false, nil
+	}
+	if r.Kind == lab.ToolFlyway {
+		// A Flyway undo (U) or reverse script: the undone script also leaves the schema history,
+		// in the same transaction on PostgreSQL, so a later forward step runs it again (RL-FR-13).
+		forget, err := lab.FlywayForgetSQL(s.dbEngine(), r.File)
+		if err != nil {
+			return false, err
+		}
+		down = strings.TrimRight(down, "\n") + "\n" + forget
 	}
 	if err := s.execStep(ctx, down, true); err != nil {
 		return true, &stepFailure{fmt.Sprintf("reverse %s failed: %v", id, err)}
@@ -662,6 +679,11 @@ func (s *session) snapshot(ctx context.Context, afterSteps int) error {
 	if r.ExitCode != 0 {
 		return domain.E(domain.CodeInternal, "%s failed: %s", argv[0], tailStr(string(r.Stderr), 300))
 	}
+	if s.dbEngine() == lab.EngineMySQL {
+		if err := s.recordMySQLManifest(ctx, r.Stdout); err != nil {
+			return err
+		}
+	}
 	s.trace.Snapshots[afterSteps] = r.Stdout
 	s.trace.SnapshotAt[afterSteps] = domain.Now()
 	s.env.emit(s.trace, Event{Kind: "snapshot", Step: afterSteps, Detail: fmt.Sprintf("%d bytes", len(r.Stdout))})
@@ -673,6 +695,12 @@ func (s *session) restore(ctx context.Context, dump []byte) error {
 	// Terminate application sessions first so the restore is atomic from the apps' point of view.
 	if pg, ok := s.db.(*labdb.DB); ok {
 		_, _ = pg.ExecParams(ctx, "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = $1 AND pid <> pg_backend_pid() AND application_name <> 'rolloutlab-worker'", lab.DBName)
+	}
+	if s.dbEngine() == lab.EngineMySQL {
+		if err := s.restoreMySQL(ctx, dump); err != nil {
+			return domain.Wrap(domain.CodeOf(err), err, "mysql restore")
+		}
+		return nil
 	}
 	argv, stdin := s.restoreInput(dump)
 	r, err := s.env.Runtime.Exec(ctx, s.l, db, argv, stdin)

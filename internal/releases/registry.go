@@ -543,6 +543,12 @@ func LoadDir(dir string) (*Registry, error) {
 				return nil, domain.E(domain.CodeInvalidInput, "recipe %s: alembic recipe requires revision", rc.ID)
 			}
 		}
+		// A Flyway undo script reverses exactly the version of its recipe's versioned file.
+		if u, ok := ParseFlywayFile(rc.Reversible); ok && rc.Kind == "flyway" && u.Kind == FlywayUndo {
+			if v, ok := ParseFlywayFile(rc.File); !ok || v.Kind != FlywayVersioned || v.Version != u.Version {
+				return nil, domain.E(domain.CodeInvalidInput, "recipe %s: undo script %s does not undo the version of %s", rc.ID, rc.Reversible, rc.File)
+			}
+		}
 		if rc.Runner != "" {
 			if _, ok := r.Images[rc.Runner]; !ok {
 				return nil, domain.E(domain.CodeInvalidInput, "recipe %s: runner %s is not a declared image ref", rc.ID, rc.Runner)

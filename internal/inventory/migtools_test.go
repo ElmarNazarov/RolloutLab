@@ -102,15 +102,44 @@ func TestParseAlembicOps(t *testing.T) {
 	}
 }
 
+// RL-FR-13: merge revisions (several down revisions), branch labels and depends_on are literal
+// revision graphs the lab runs: every revision the step starts from is listed once.
+func TestParseAlembicGraphs(t *testing.T) {
+	merge := "revision: str = 'm1'\ndown_revision: Union[str, Sequence[str], None] = ('a1', \"b1\")\n" +
+		"branch_labels: Union[str, Sequence[str], None] = ('feature',)\ndepends_on: Union[str, Sequence[str], None] = 'd1'\n\n" +
+		"def upgrade():\n    op.drop_column('orders', 'status')\n\ndef downgrade():\n    op.add_column('orders', sa.Column('status', sa.Text()))\n"
+	a := ParseAlembic(merge)
+	if len(a.Problems) != 0 || a.Revision != "m1" || !slices.Equal(a.DownRevisions, []string{"a1", "b1"}) ||
+		!slices.Equal(a.BranchLabels, []string{"feature"}) || !slices.Equal(a.DependsOn, []string{"d1"}) || a.DownRevision != "" {
+		t.Fatalf("merge: %+v", a)
+	}
+	if got := a.StartRevisions(); !slices.Equal(got, []string{"a1", "b1", "d1"}) {
+		t.Fatalf("start revisions %v", got)
+	}
+	branch := "revision = 'f1'\ndown_revision = None\nbranch_labels = 'feature'\ndepends_on = ['a1', 'c2', 'a1']\n\ndef upgrade():\n    op.drop_table('x')\n"
+	b := ParseAlembic(branch)
+	if len(b.Problems) != 0 || len(b.DownRevisions) != 0 || !slices.Equal(b.BranchLabels, []string{"feature"}) || !slices.Equal(b.StartRevisions(), []string{"a1", "c2"}) {
+		t.Fatalf("branch: %+v", b)
+	}
+	single := ParseAlembic("revision = 'c3'\ndown_revision = 'b2'\n\ndef upgrade():\n    op.drop_table('x')\n")
+	if single.DownRevision != "b2" || !slices.Equal(single.DownRevisions, []string{"b2"}) || !slices.Equal(single.StartRevisions(), []string{"b2"}) {
+		t.Fatalf("single: %+v", single)
+	}
+}
+
 // RL-T-03, SD-05: shapes the lab cannot interpret statically or run are UNKNOWN, never harmless.
 func TestParseAlembicUnknownShapes(t *testing.T) {
-	merge := "revision = 'm1'\ndown_revision = ('a', 'b')\n\ndef upgrade():\n    pass\n"
-	if a := ParseAlembic(merge); len(a.Problems) == 0 {
-		t.Fatal("merge revision accepted")
-	}
-	labels := "revision = 'b1'\ndown_revision = None\nbranch_labels = ('feature',)\n\ndef upgrade():\n    op.drop_table('x')\n"
-	if a := ParseAlembic(labels); len(a.Problems) == 0 {
-		t.Fatal("branch labels accepted")
+	for _, src := range []string{
+		"revision = 'm1'\ndown_revision = previous()\n\ndef upgrade():\n    op.drop_table('x')\n",
+		"revision = ('m1', 'm2')\ndown_revision = 'a'\n\ndef upgrade():\n    op.drop_table('x')\n",
+		"revision = 'm1'\ndown_revision = 'a'\ndepends_on = DEPS\n\ndef upgrade():\n    op.drop_table('x')\n",
+		"revision = 'm1'\ndown_revision = ('a', 'a b')\n\ndef upgrade():\n    op.drop_table('x')\n",
+		"revision = 'm1'\ndown_revision = 'a'\nbranch_labels = ('a',)\n\ndef upgrade():\n    op.drop_table('x')\n",
+		"revision = 'm1'\ndown_revision = ('m1',)\n\ndef upgrade():\n    op.drop_table('x')\n",
+	} {
+		if a := ParseAlembic(src); len(a.Problems) == 0 {
+			t.Fatalf("accepted %q: %+v", src, a)
+		}
 	}
 	if a := ParseAlembic("down_revision = None\n\ndef upgrade():\n    op.drop_table('x')\n"); len(a.Problems) == 0 {
 		t.Fatal("missing revision accepted")
@@ -210,8 +239,25 @@ func TestInventoryMigrationTools(t *testing.T) {
 	reg.Files["migrations/contract.sql"] = releases.File{Path: "migrations/contract.sql", Data: data}
 	rc.Kind, rc.File = "flyway", "migrations/contract.sql"
 	reg.Recipes["migration-03"] = rc
-	if inv, _ = Build(reg, spec, Options{}); !unknownFor(inv, "migration:remove_old_status", "not a versioned migration") {
+	if inv, _ = Build(reg, spec, Options{}); !unknownFor(inv, "migration:remove_old_status", "not a versioned or repeatable migration") {
 		t.Fatalf("bad flyway name not reported: %+v", inv.Unknowns)
+	}
+	// Repeatable migrations are analysed like versioned ones; an undo script is not a forward step.
+	for file, unknownWant := range map[string]bool{"migrations/R__contract.sql": false, "migrations/U3__contract.sql": true} {
+		reg, spec = load()
+		rc = reg.Recipes["migration-03"]
+		reg.Files[file] = releases.File{Path: file, Data: data}
+		rc.Kind, rc.File = "flyway", file
+		reg.Recipes["migration-03"] = rc
+		if inv, err = Build(reg, spec, Options{}); err != nil {
+			t.Fatal(err)
+		}
+		if m = effect(inv, "remove_old_status"); !slices.Contains(m.Removes, "col:orders.status") {
+			t.Fatalf("%s effect: %+v", file, m)
+		}
+		if got := unknownFor(inv, "migration:remove_old_status", "flyway file"); got != unknownWant {
+			t.Fatalf("%s: unknown reported %v: %+v", file, got, inv.Unknowns)
+		}
 	}
 
 	// Alembic: drop_column with a downgrade that restores it.

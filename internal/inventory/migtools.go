@@ -1,33 +1,39 @@
 package inventory
 
 import (
-	"path"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
+
+	"github.com/rolloutlab/rolloutlab/internal/releases"
 )
 
 // Static views of Flyway and Alembic migrations (RL-FR-04, RL-FR-13). The lab runs both tools with
 // fixed argv; these parsers give the planner the same structural effects the sql kind gets, and
 // report anything they cannot interpret as unparsed (UNKNOWN), never as harmless.
 
-var reFlywayName = regexp.MustCompile(`^V([0-9]+(?:[._][0-9]+)*)__[A-Za-z0-9][A-Za-z0-9_.-]*\.sql$`)
-
 // FlywayVersion returns the dotted version of a Flyway versioned migration file name
 // (V2_1__add_status.sql is "2.1"). Repeatable (R__), undo (U) and callback scripts are not
-// versioned migrations and return false.
+// versioned migrations and return false (releases.ParseFlywayFile classifies them).
 func FlywayVersion(file string) (string, bool) {
-	m := reFlywayName.FindStringSubmatch(path.Base(file))
-	if m == nil {
+	f, ok := releases.ParseFlywayFile(file)
+	if !ok || f.Kind != releases.FlywayVersioned {
 		return "", false
 	}
-	return strings.ReplaceAll(m[1], "_", "."), true
+	return f.Version, true
 }
 
 // AlembicScript is the static view of one Alembic revision script.
 type AlembicScript struct {
-	Revision     string
-	DownRevision string // "" for a base revision
+	Revision string
+	// DownRevision is the single down revision ("" for a base or a merge revision); DownRevisions
+	// lists every down revision (two or more for a merge revision).
+	DownRevision  string
+	DownRevisions []string
+	// BranchLabels and DependsOn are the literal branch labels and cross-branch dependencies.
+	BranchLabels []string
+	DependsOn    []string
 	// UpSQL and DownSQL are the upgrade() and downgrade() operations rendered as PostgreSQL DDL
 	// for ApplyDDL and DestructiveEffects; operations without such a rendering are listed in
 	// UpUnparsed and DownUnparsed.
@@ -35,11 +41,25 @@ type AlembicScript struct {
 	DownSQL      string
 	UpUnparsed   []string
 	DownUnparsed []string
-	// Problems are module-level shapes the lab does not run (merge revisions, branch labels,
-	// cross-branch dependencies, missing identifiers).
+	// Problems are module-level shapes the lab does not run (non-literal or malformed revision
+	// identifiers, missing identifiers).
 	Problems []string
 	// DownOps counts the interpreted downgrade() operations.
 	DownOps int
+}
+
+// StartRevisions are the revisions a step starts from: the down revisions, then the depends_on
+// revisions, each once. The lab stamps its schema at them before upgrading.
+func (a AlembicScript) StartRevisions() []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, r := range append(append([]string(nil), a.DownRevisions...), a.DependsOn...) {
+		if !seen[r] {
+			seen[r] = true
+			out = append(out, r)
+		}
+	}
+	return out
 }
 
 // Reversible reports whether downgrade() was fully interpreted and does something.
@@ -91,22 +111,59 @@ func ParseAlembic(src string) AlembicScript {
 		default:
 			continue
 		}
-		lit, isStr := pyString(val)
-		switch {
-		case val == "None":
+		if val == "None" {
 			if key == "revision" {
 				a.Problems = append(a.Problems, "revision is None")
 			}
-		case key == "branch_labels" || key == "depends_on":
-			a.Problems = append(a.Problems, key+" is set ("+firstN(val, 60)+"); branch and dependency graphs are not run in the lab")
-		case !isStr:
-			a.Problems = append(a.Problems, key+" is not a single string literal ("+firstN(val, 60)+"); merge revisions are not run in the lab")
-		case !reAlembicIdent.MatchString(lit):
+			continue
+		}
+		if key == "revision" {
+			lit, isStr := pyString(val)
+			switch {
+			case !isStr:
+				a.Problems = append(a.Problems, "revision is not a single string literal ("+firstN(val, 60)+")")
+			case !reAlembicIdent.MatchString(lit):
+				a.Problems = append(a.Problems, "revision has an unsupported identifier")
+			default:
+				a.Revision = lit
+			}
+			continue
+		}
+		ids, ok := pyStrings(val)
+		if !ok {
+			a.Problems = append(a.Problems, key+" is not a string literal or a tuple or list of string literals ("+firstN(val, 60)+")")
+			continue
+		}
+		bad := false
+		for _, id := range ids {
+			bad = bad || !reAlembicIdent.MatchString(id)
+		}
+		if bad {
 			a.Problems = append(a.Problems, key+" has an unsupported identifier")
-		case key == "revision":
-			a.Revision = lit
+			continue
+		}
+		switch key {
+		case "down_revision":
+			a.DownRevisions = ids
+		case "branch_labels":
+			a.BranchLabels = ids
 		default:
-			a.DownRevision = lit
+			a.DependsOn = ids
+		}
+	}
+	if len(a.DownRevisions) == 1 {
+		a.DownRevision = a.DownRevisions[0]
+	}
+	// A revision that names itself, or a branch label that is also a revision identifier, makes
+	// the graph ambiguous for Alembic; the lab never runs it.
+	for _, r := range a.StartRevisions() {
+		if r == a.Revision {
+			a.Problems = append(a.Problems, "revision "+r+" depends on itself")
+		}
+	}
+	for _, l := range a.BranchLabels {
+		if l == a.Revision || slices.Contains(a.StartRevisions(), l) {
+			a.Problems = append(a.Problems, "branch label "+l+" is also a revision identifier")
 		}
 	}
 	if !seen["revision"] || a.Revision == "" {
@@ -435,6 +492,36 @@ func pyString(s string) (string, bool) {
 		return "", false
 	}
 	return n.val, true
+}
+
+// pyStrings reads a string literal or a tuple or list of string literals, without duplicates.
+func pyStrings(s string) ([]string, bool) {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return nil, false
+	}
+	p := &pyParser{s: s}
+	n := p.expr(0)
+	p.ws()
+	if p.err != "" || p.pos != len(s) {
+		return nil, false
+	}
+	if n.kind == "str" {
+		return []string{n.val}, true
+	}
+	if n.kind != "list" {
+		return nil, false
+	}
+	var out []string
+	for _, e := range n.args {
+		if e.kind != "str" {
+			return nil, false
+		}
+		if !slices.Contains(out, e.val) {
+			out = append(out, e.val)
+		}
+	}
+	return out, true
 }
 
 func parseCall(st string) (pyNode, string) {

@@ -352,8 +352,10 @@ func Build(reg *releases.Registry, spec releases.ReleaseSpec, opt Options) (*Inv
 			}
 		case "flyway":
 			// Flyway versioned SQL migration run by the lab's Flyway runner (RL-FR-13).
-			if _, ok := FlywayVersion(rc.File); !ok {
-				unknown("migration:"+m.ID, "flyway file "+rc.File+" is not a versioned migration (V<version>__<description>.sql)")
+			// Versioned (V) and repeatable (R__) files are forward steps; an undo (U) script only
+			// reverses one (declared as the recipe's reversible script).
+			if f, ok := releases.ParseFlywayFile(rc.File); !ok || f.Kind == releases.FlywayUndo {
+				unknown("migration:"+m.ID, "flyway file "+rc.File+" is not a versioned or repeatable migration (V<version>__<description>.sql or R__<description>.sql)")
 			}
 			eff := ApplyDDL(schema, string(reg.Files[rc.File].Data))
 			me.Adds, me.Removes, me.Unparsed, me.Source = eff.Adds, eff.Removes, eff.Unparsed, rc.File+" via flyway"

@@ -83,8 +83,28 @@ func TestToolJobFromRecipe(t *testing.T) {
 	if d, _ := toolJob(alembicRecipe, []byte(alembicScript), lab.EnginePostgres, "h", testDigest, true); d.Steps[0][3] != "downgrade" || d.Steps[0][4] != "b2" {
 		t.Fatalf("alembic downgrade %v", d.Steps)
 	}
-	if _, err := toolJob(alembicRecipe, []byte("revision = 'x'\ndown_revision = ('a', 'b')\n"), lab.EnginePostgres, "h", testDigest, false); domain.CodeOf(err) != domain.CodeUnsupported {
-		t.Fatalf("merge revision: %v", err)
+	if _, err := toolJob(alembicRecipe, []byte("revision = 'c3'\ndown_revision = compute()\n\ndef upgrade():\n    op.drop_table('x')\n"), lab.EnginePostgres, "h", testDigest, false); domain.CodeOf(err) != domain.CodeUnsupported {
+		t.Fatalf("non-literal down revision: %v", err)
+	}
+	merge := []byte("revision = 'c3'\ndown_revision = ('a1', 'b1')\nbranch_labels = ('feature',)\ndepends_on = 'd1'\n\ndef upgrade():\n    op.drop_table('x')\n\n" +
+		"def downgrade():\n    op.create_table('x', sa.Column('id', sa.Integer()))\n")
+	j, err = toolJob(alembicRecipe, merge, lab.EnginePostgres, "h", testDigest, false)
+	if err != nil || !slices.Equal(j.Steps[0][3:], []string{"stamp", "--purge", "a1", "b1", "d1"}) || j.Files["versions/rl_base_d1.py"] == nil || j.Validate() != nil {
+		t.Fatalf("merge job %+v %v", j, err)
+	}
+	if d, _ := toolJob(alembicRecipe, merge, lab.EnginePostgres, "h", testDigest, true); !slices.Equal(d.Steps[0][3:], []string{"downgrade", "a1"}) {
+		t.Fatalf("merge downgrade %v", d.Steps)
+	}
+	rep := flywayRecipe
+	rep.File = "db/R__orders_view.sql"
+	if j, err := toolJob(rep, []byte("x"), lab.EnginePostgres, "h", testDigest, false); err != nil || j.Files["sql/R__orders_view.sql"] == nil ||
+		slices.ContainsFunc(j.Steps[0], func(a string) bool { return strings.HasPrefix(a, "-target") }) {
+		t.Fatalf("repeatable flyway job %+v %v", j, err)
+	}
+	undo := flywayRecipe
+	undo.File = "db/U3__contract.sql"
+	if _, err := toolJob(undo, nil, lab.EnginePostgres, "h", testDigest, false); domain.CodeOf(err) != domain.CodeInvalidInput {
+		t.Fatalf("undo script as forward step: %v", err)
 	}
 	wrong := alembicRecipe
 	wrong.Revision = "zz"
@@ -130,6 +150,67 @@ func TestRunToolOutcomes(t *testing.T) {
 	}
 }
 
+// execRuntime records execs in the database container and answers them with empty output.
+type execRuntime struct {
+	plainRuntime
+	calls  int
+	stdins []string
+}
+
+func (e *execRuntime) Exec(_ context.Context, _ *lab.Lab, _ *lab.Instance, _ []string, stdin []byte) (*lab.ExecResult, error) {
+	e.calls++
+	e.stdins = append(e.stdins, string(stdin))
+	return &lab.ExecResult{}, nil
+}
+
+// recConn records the SQL a session executes.
+type recConn struct {
+	dialect string
+	execs   []string
+}
+
+func (c *recConn) Dialect() string { return c.dialect }
+func (c *recConn) Exec(_ context.Context, sql string) error {
+	c.execs = append(c.execs, sql)
+	return nil
+}
+func (c *recConn) QueryReadOnly(context.Context, string, ...any) ([][]any, error) {
+	return nil, nil
+}
+func (c *recConn) Close() {}
+
+// RL-FR-13, RL-FR-22: a flyway recipe's U-prefixed undo script is its reverse step; the undone
+// script leaves Flyway's schema history in the same transaction (PostgreSQL), so a later forward
+// step runs the version again instead of skipping it.
+func TestFlywayUndoReverse(t *testing.T) {
+	for _, engine := range []string{lab.EnginePostgres, lab.EngineMySQL} {
+		r := flywayRecipe
+		r.Reversible = "db/U3__contract.sql"
+		s := toolSession(&toolRuntime{}, engine, r)
+		s.env.Registry.Files["db/U3__contract.sql"] = releases.File{Path: "db/U3__contract.sql", Data: []byte("ALTER TABLE orders ADD COLUMN status text;")}
+		c := &recConn{dialect: map[string]string{lab.EnginePostgres: labdb.Postgres, lab.EngineMySQL: labdb.MySQL}[engine]}
+		s.db = c
+		ok, err := s.reverse(context.Background(), "m4")
+		if !ok || err != nil || len(c.execs) != 1 {
+			t.Fatalf("%s: undo %v %v %v", engine, ok, err, c.execs)
+		}
+		sql := c.execs[0]
+		forget, _ := lab.FlywayForgetSQL(engine, r.File)
+		if !strings.Contains(sql, "ADD COLUMN status") || !strings.Contains(sql, forget) || strings.Index(sql, "ADD COLUMN") > strings.Index(sql, forget) {
+			t.Fatalf("%s: undo SQL %q", engine, sql)
+		}
+		if engine == lab.EnginePostgres && (!strings.HasPrefix(sql, "BEGIN;") || !strings.HasSuffix(sql, "COMMIT;")) {
+			t.Fatalf("postgres undo is not one transaction: %q", sql)
+		}
+	}
+	// A flyway recipe without a reverse script has no reverse step.
+	s := toolSession(&toolRuntime{}, lab.EnginePostgres, flywayRecipe)
+	s.db = &recConn{dialect: labdb.Postgres}
+	if ok, err := s.reverse(context.Background(), "m4"); ok || err != nil {
+		t.Fatalf("flyway without reverse script: %v %v", ok, err)
+	}
+}
+
 // RL-FR-23: an alembic downgrade is analysed for destructive effects like a reverse script; an
 // uninterpreted downgrade operation counts as destructive.
 func TestDownViewAlembic(t *testing.T) {
@@ -152,20 +233,56 @@ func TestDownViewAlembic(t *testing.T) {
 }
 
 // RL-FR-13, RL-FR-14: MySQL labs snapshot with mysqldump and restore into a recreated database;
-// the PostgreSQL-only backfill runner is UNSUPPORTED there, never silently skipped.
+// backfill recipes run through the MySQL batched runner (an interrupted backfill resumes); a
+// connection without a backfill runner is UNSUPPORTED, never silently skipped.
 func TestMySQLSessionPaths(t *testing.T) {
 	bf := releases.RecipeDecl{ID: "m2", Kind: "backfill", Backfill: &releases.BackfillDecl{Table: "orders", Key: "id", Set: map[string]string{"a": "b"}}}
 	s := toolSession(plainRuntime{}, lab.EngineMySQL, bf)
 	if s.snapshotArgv()[0] != "mysqldump" {
 		t.Fatalf("snapshot %v", s.snapshotArgv())
 	}
-	argv, stdin := s.restoreInput([]byte("dump"))
-	if argv[0] != "mysql" || !slices.Contains(argv, "-uroot") || !strings.HasPrefix(string(stdin), "DROP DATABASE IF EXISTS") {
-		t.Fatalf("restore %v %q", argv, stdin)
+	// A MySQL restore needs the manifest its snapshot recorded; without one nothing is executed.
+	er := &execRuntime{}
+	ms := toolSession(er, lab.EngineMySQL)
+	if err := ms.restore(context.Background(), []byte("dump")); domain.CodeOf(err) != domain.CodeInternal || er.calls != 0 {
+		t.Fatalf("restore without manifest: %v (%d execs)", err, er.calls)
 	}
-	s.db = labdb.NewMySQL(func(context.Context, []string, []byte) ([]byte, []byte, int, error) { return nil, nil, 0, nil }, lab.MySQLClientArgv, lab.DBName)
-	if err := s.migrate(context.Background(), "m2", 0); domain.CodeOf(err) != domain.CodeUnsupported || len(s.trace.Unsupported) != 1 {
+	ms.manifests = map[string]labdb.MySQLManifest{dumpKey([]byte("dump")): {Tables: map[string]string{}}}
+	if err := ms.restore(context.Background(), []byte("dump")); err != nil || er.calls == 0 || !strings.HasPrefix(er.stdins[0], "DROP DATABASE IF EXISTS `"+labdb.RestoreScratch+"`") {
+		t.Fatalf("restore with manifest: %v %v", err, er.stdins)
+	}
+	batches := 0
+	var scripts []string
+	s.db = labdb.NewMySQL(func(_ context.Context, _ []string, stdin []byte) ([]byte, []byte, int, error) {
+		sql := string(stdin)
+		scripts = append(scripts, sql)
+		switch {
+		case strings.Contains(sql, "information_schema.columns"):
+			return []byte("bigint\tbigint\tNULL\tNULL\n"), nil, 0, nil
+		case strings.Contains(sql, "SELECT last_key IS NULL") && batches > 0:
+			return []byte("0\t34\t1\t2\t0\n"), nil, 0, nil
+		case strings.Contains(sql, "START TRANSACTION"):
+			batches++
+			if batches == 1 {
+				return []byte("2\t" + "34" + "\n"), nil, 0, nil
+			}
+			return []byte("0\t\n"), nil, 0, nil
+		case strings.Contains(sql, "SELECT COUNT(*)"):
+			return []byte("0\n"), nil, 0, nil
+		}
+		return nil, nil, 0, nil
+	}, lab.MySQLClientArgv, lab.DBName)
+	s.env.Workload = &releases.Workload{Faults: []releases.FaultSpec{{ID: "f1", Kind: "partialBackfill", Target: "m2", AfterBatches: 1}}}
+	if err := s.migrate(context.Background(), "m2", 0); err != nil || len(s.trace.Unsupported) != 0 {
 		t.Fatalf("mysql backfill: %v %v", err, s.trace.Unsupported)
+	}
+	if len(s.trace.Backfills) != 2 || !s.trace.Backfills[0].Interrupted || !s.trace.Backfills[1].Done || !s.trace.Backfills[1].Resumed || s.trace.Backfills[1].Rows != 2 ||
+		!strings.Contains(scripts[len(scripts)-2], "SET @rl_last = CONVERT(X'34' USING utf8mb4)") {
+		t.Fatalf("mysql backfill reports %+v", s.trace.Backfills)
+	}
+	s.db = &recConn{dialect: "other"}
+	if err := s.migrate(context.Background(), "m2", 0); domain.CodeOf(err) != domain.CodeUnsupported || len(s.trace.Unsupported) != 1 {
+		t.Fatalf("backfill without a runner: %v %v", err, s.trace.Unsupported)
 	}
 	if pg := toolSession(plainRuntime{}, lab.EnginePostgres); pg.snapshotArgv()[0] != "pg_dump" {
 		t.Fatal("postgres snapshot")

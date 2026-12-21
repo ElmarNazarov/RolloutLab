@@ -25,3 +25,26 @@
 - D9: Docker lab tests use `flyway/flyway:11.14.1`, `mysql:8.4.6`, `postgres:16.10-bookworm`,
   `postgres:17.6-bookworm` and the reference runner `deploy/runners/alembic`; the tests pin each by
   its local image id. Requirement statuses stay `partial` until those tests are green.
+- D10: MySQL backfill runs through the database's own client like every MySQL step (D2): one script
+  per batch holding one transaction, `SELECT ... FOR UPDATE` in a derived table to lock the next
+  keys and a multi-table `UPDATE` joined to a materialised derived table, so every assignment reads
+  the row's old values (MySQL evaluates single-table assignments left to right). The checkpoint
+  key is text; only key types with an exact text round trip are supported.
+- D11: Flyway undo. The pinned OSS runner refuses `undo` ("Redgate Edition Required"), so the
+  declared `U<version>` script runs as the reverse step through the lab connection, and the undone
+  script's rows are deleted from `flyway_schema_history` (the Redgate undo marks the version
+  pending; deleting the rows has the same effect on later forward steps). The script name is the
+  only inlined text and is a validated Flyway file name.
+- D12: Alembic graphs are run with generated base placeholders for every start revision; the lab
+  stands the old release's schema in for those revisions (as D6), so only the approved script runs.
+- D13: kube runner pods are isolated by NetworkPolicy instead of a private network (D7): the pod
+  carries no lab-network label, the namespace default-deny applies, and two policies open exactly
+  runner-to-database on the database port; the runner addresses the database by pod IP (no DNS).
+  Enforcement depends on the cluster's network plugin (kind's kindnet enforces NetworkPolicy).
+- D14: MySQL restore atomicity comes from one multi-table `RENAME TABLE` after a verified scratch
+  load, not from a transaction. The manifest is taken by loading the snapshot into a scratch
+  database right after the dump (checksums of a live database would race with concurrent
+  writes); identical dumps load to identical `CHECKSUM TABLE` values (checked on MySQL 8.4.6).
+  Foreign keys follow the renamed tables. Views, routines, triggers and events cannot be moved by
+  `RENAME TABLE` across databases, so such databases are `UNSUPPORTED` for restore rather than
+  restored non-atomically.
