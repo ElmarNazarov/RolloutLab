@@ -67,11 +67,12 @@ const MaxAttempts = 3
 
 // LabRuntimes are the runtime profiles the lab actually implements. Full campaigns naming any other
 // profile are UNSUPPORTED: evidence must never claim a profile that did not run. compose-pg-rabbitmq
-// runs the topology's RabbitMQ broker and delivers workload events to it (RL-FR-16); without a
-// RabbitMQ broker in the topology the lab reports an UNKNOWN coverage gap (rehearsal.NewEnv).
-// compose-mysql runs a MySQL 8 lab database; a topology database of another engine than the
-// profile names is an UNKNOWN coverage gap too (RL-FR-11, RL-FR-13).
-var LabRuntimes = []string{"compose-pg", "compose-pg-rabbitmq", "compose-mysql"}
+// runs the topology's RabbitMQ broker and compose-pg-kafka its apache/kafka broker (single-node
+// KRaft) and delivers workload events to it (RL-FR-16); without such a broker in the topology the
+// lab reports an UNKNOWN coverage gap (rehearsal.NewEnv). compose-mysql runs a MySQL 8 lab
+// database; a topology database of another engine than the profile names is an UNKNOWN coverage
+// gap too (RL-FR-11, RL-FR-13).
+var LabRuntimes = []string{"compose-pg", "compose-pg-rabbitmq", "compose-pg-kafka", "compose-mysql"}
 
 // ForwardOnlyResource is the approval resource for a forward-only risk exception. The approval is bound
 // to the release spec digest: Approve(project, ForwardOnlyResource, specDigest, ...).
