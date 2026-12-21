@@ -26,6 +26,11 @@ First complete build against the Master specification 1.0-draft (2026-11-20).
   after 3 steps; bundle replay reproduces the verdict.
 
 ### Changed
+- Source files under a project's `sourcePaths` are analysed and snapshotted up to a server-side hard cap
+  (default 64 MiB, `ROLLOUTLAB_MAX_SOURCE_FILE_BYTES`; tree cap 256 MiB,
+  `ROLLOUTLAB_MAX_SOURCE_TREE_BYTES`) instead of 4 MiB; a larger file is digested and reported as a
+  service unknown. A `windows-latest` CI job runs the Windows signing key DACL tests (RL-FR-27,
+  RL-FR-04, RL-FR-10, RL-T-02).
 - `rolloutlab gate` decides from the gate recorded with the campaign's own policy and adds the
   builtin policy as a floor no registry policy can relax (verdict `TESTED_PASS`; `UNSAFE`/`UNKNOWN`
   recovery never passes; a passing rollback experiment is required unless a forward-only approval
