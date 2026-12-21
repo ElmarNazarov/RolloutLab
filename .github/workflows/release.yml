@@ -1,0 +1,233 @@
+# RolloutLab release (RL-FR-36, SD-11). Runs only when a maintainer pushes a version tag vMAJOR.MINOR.PATCH.
+# Builds the CLI and planner for Linux, macOS and Windows, builds and pushes the multi-arch container
+# image with build provenance, generates SPDX SBOMs, signs everything keyless with Sigstore cosign
+# (GitHub OIDC; no keys or secrets are stored anywhere) and publishes a GitHub Release whose notes are
+# the CHANGELOG section of the version. Verification: docs/guides/verify-release.md.
+# Every action is pinned by full commit SHA (checked by scripts/release/release.py pins in CI).
+name: release
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
+permissions:
+  contents: read
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+env:
+  IMAGE: ghcr.io/elmarnazarov/rolloutlab
+  GO_VERSION: "1.27.5"
+  RUST_VERSION: "1.100.1"
+  COSIGN_VERSION: v3.1.7
+
+jobs:
+  # The tag, every version string and a dated CHANGELOG section agree; the release notes come from it.
+  check:
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - run: python3 -m unittest -q scripts/release/test_release.py
+      - id: v
+        env: {TAG: "${{ github.ref_name }}"}
+        run: |
+          python3 scripts/release/release.py check "$TAG"
+          version="${TAG#v}"
+          python3 scripts/release/release.py notes "$version" release-notes.md
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: {name: release-notes, path: release-notes.md, if-no-files-found: error}
+
+  # The Rust planner, built natively per target (Linux in the pinned toolchain container).
+  planner:
+    needs: check
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - {target: linux_amd64, runner: ubuntu-24.04, triple: x86_64-unknown-linux-gnu, container: "rust:1.100.1-bookworm"}
+          - {target: linux_arm64, runner: ubuntu-24.04-arm, triple: aarch64-unknown-linux-gnu, container: "rust:1.100.1-bookworm"}
+          - {target: darwin_amd64, runner: macos-15, triple: x86_64-apple-darwin, container: ""}
+          - {target: darwin_arm64, runner: macos-15, triple: aarch64-apple-darwin, container: ""}
+          - {target: windows_amd64, runner: windows-2025, triple: x86_64-pc-windows-msvc, container: ""}
+    runs-on: ${{ matrix.runner }}
+    container: ${{ matrix.container }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - name: toolchain
+        if: matrix.container == ''
+        shell: bash
+        env: {TRIPLE: "${{ matrix.triple }}"}
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal --target "$TRIPLE"
+          rustup default "$RUST_VERSION"
+      - name: build
+        shell: bash
+        env: {TRIPLE: "${{ matrix.triple }}", TARGET: "${{ matrix.target }}"}
+        run: |
+          cargo build --release --locked -p rolloutlab-planner --target "$TRIPLE"
+          exe=""; case "$TARGET" in windows_*) exe=".exe" ;; esac
+          mkdir -p "out/$TARGET"
+          cp "target/$TRIPLE/release/rolloutlab-planner$exe" "out/$TARGET/"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: {name: "planner-${{ matrix.target }}", path: out, if-no-files-found: error}
+
+  # Go binaries (static, CGO off) cross-compiled for every target, packaged with the planner.
+  binaries:
+    needs: [check, planner]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: {go-version: "${{ env.GO_VERSION }}", cache: false}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: {pattern: "planner-*", path: dist/planner, merge-multiple: true}
+      - name: build
+        env: {VERSION: "${{ needs.check.outputs.version }}"}
+        run: bash scripts/release/build-go.sh "$VERSION" dist/bin
+      - name: package
+        env: {VERSION: "${{ needs.check.outputs.version }}"}
+        run: |
+          SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)" python3 scripts/release/release.py package "$VERSION" dist
+          mkdir -p release && mv dist/rolloutlab_* dist/SHA256SUMS release/
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: {name: archives, path: release, if-no-files-found: error}
+
+  # Multi-arch image with BuildKit provenance (mode=max) and SBOM attestations, signed by digest.
+  image:
+    needs: check
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    outputs:
+      digest: ${{ steps.build.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ${{ env.IMAGE }}
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+          labels: |
+            org.opencontainers.image.title=RolloutLab
+            org.opencontainers.image.licenses=Apache-2.0
+      - id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: deploy/docker/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          build-args: VERSION=${{ needs.check.outputs.version }}
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          provenance: mode=max
+          sbom: true
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with: {cosign-release: "${{ env.COSIGN_VERSION }}"}
+      - uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with: {syft-version: v1.58.0}
+      - name: SPDX SBOMs, sign and attest
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+          VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          ref="$IMAGE@$DIGEST"
+          mkdir -p image
+          for arch in amd64 arm64; do
+            syft scan "registry:$ref" --platform "linux/$arch" -o "spdx-json=image/rolloutlab_${VERSION}_image_linux_${arch}.spdx.json"
+          done
+          cosign sign --yes --recursive "$ref"
+          for arch in amd64 arm64; do
+            cosign attest --yes --type spdxjson --predicate "image/rolloutlab_${VERSION}_image_linux_${arch}.spdx.json" "$ref"
+          done
+          printf '%s@%s\n' "$IMAGE" "$DIGEST" > "image/rolloutlab_${VERSION}_image.txt"
+      - name: verify the image signature
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+          IDENTITY: ${{ github.server_url }}/${{ github.repository }}/.github/workflows/release.yml@${{ github.ref }}
+        run: |
+          cosign verify "$IMAGE@$DIGEST" \
+            --certificate-identity "$IDENTITY" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com > /dev/null
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: {name: image-sbom, path: image, if-no-files-found: error}
+
+  # SBOMs for the archives, keyless signatures for every file, then the GitHub Release.
+  release:
+    needs: [check, binaries, image]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: {name: archives, path: dist}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: {name: image-sbom, path: dist}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: {name: release-notes, path: .}
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with: {cosign-release: "${{ env.COSIGN_VERSION }}"}
+      - uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with: {syft-version: v1.58.0}
+      # Archive SBOMs list the Go modules compiled into the binaries; the source SBOM lists every locked
+      # dependency (Cargo.lock for the planner, go.sum, npm lockfiles, Python manifests).
+      - name: SPDX SBOMs for the archives and the source tree
+        env: {VERSION: "${{ needs.check.outputs.version }}"}
+        run: |
+          (cd dist && sha256sum --check SHA256SUMS)
+          syft scan dir:. --exclude ./dist -o "spdx-json=dist/rolloutlab_${VERSION}_source.spdx.json"
+          cd dist
+          for a in rolloutlab_*.tar.gz rolloutlab_*.zip; do
+            syft scan "file:$a" -o "spdx-json=$a.spdx.json"
+          done
+          sha256sum -- *.spdx.json "rolloutlab_${VERSION}_image.txt" >> SHA256SUMS
+      - name: sign (keyless, GitHub OIDC)
+        working-directory: dist
+        run: |
+          for f in rolloutlab_* SHA256SUMS; do
+            case "$f" in *.sigstore.json|*.sig|*.pem) continue ;; esac
+            cosign sign-blob --yes --bundle "$f.sigstore.json" "$f" > /dev/null
+            # Detached signature and certificate, extracted from the bundle for tools without bundle support.
+            jq -r '.messageSignature.signature' "$f.sigstore.json" > "$f.sig"
+            { echo "-----BEGIN CERTIFICATE-----"
+              jq -r '.verificationMaterial.certificate.rawBytes' "$f.sigstore.json" | fold -w 64
+              echo "-----END CERTIFICATE-----"; } > "$f.pem"
+          done
+      - name: verify every signature
+        working-directory: dist
+        env:
+          IDENTITY: ${{ github.server_url }}/${{ github.repository }}/.github/workflows/release.yml@${{ github.ref }}
+        run: |
+          for b in *.sigstore.json; do
+            cosign verify-blob "${b%.sigstore.json}" --bundle "$b" \
+              --certificate-identity "$IDENTITY" \
+              --certificate-oidc-issuer https://token.actions.githubusercontent.com
+            openssl x509 -in "${b%.sigstore.json}.pem" -noout > /dev/null
+          done
+      - name: publish the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "RolloutLab $VERSION" --notes-file release-notes.md dist/*
