@@ -52,6 +52,12 @@ Lab-level cases run real containers on the isolated lab network (Go suites, `ROL
 | restore after contract | `RESTORE_TESTED_WITH_DECLARED_LOSS` (lists lost writes) | `internal/rehearsal` |
 | fresh replay from bundle (no model) | identical IR digest, plan and verdict | `internal/campaign` |
 
+## Real open-source scenarios (`oss/`)
+
+Three schema changes from umami (MIT), miniflux (Apache-2.0) and supabase auth (MIT) at pinned
+commits, with a go/no-go case on umami and a comparison with squawk, eugene, Atlas and pgroll on the
+same migrations: see [oss/README.md](oss/README.md) and `results/oss-comparison.json`.
+
 ## Known gaps (honest status)
 
 The specification asks for ≥ 60 curated **lab-level** campaigns across runtimes, brokers and
