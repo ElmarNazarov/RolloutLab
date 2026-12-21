@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -212,9 +213,21 @@ func kubePodName(c ContainerDecl, index int) string {
 	return dnsLabel(c.Name)
 }
 
-// kubeImageVolumes are the data directories of infrastructure images (their image VOLUMEs, which
-// the Kubernetes API cannot discover). The Docker lab reads them from the image (RL-FR-35).
+// kubeImageVolumes are the image VOLUMEs of a container, which the Kubernetes API cannot discover:
+// the VOLUME paths recorded with the image's release pin plus the known data directories of
+// infrastructure images. The Docker lab reads them from the image (RL-FR-35).
 func kubeImageVolumes(c ContainerDecl) []string {
+	out := infraImageVolumes(c)
+	for _, v := range c.ImageVolumes {
+		if !slices.Contains(out, v.Path) {
+			out = append(out, v.Path)
+		}
+	}
+	return out
+}
+
+// infraImageVolumes are the data directories of the infrastructure images the lab drives.
+func infraImageVolumes(c ContainerDecl) []string {
 	switch c.Role {
 	case "database":
 		if c.Engine == EngineMySQL {

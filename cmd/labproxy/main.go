@@ -1,9 +1,12 @@
 // Command rolloutlab-labproxy is the lab delay proxy (RL-FR-19). The lab runs it as a lab-owned
 // container (no capabilities, read-only rootfs, non-root, internal lab network only) in front of a
-// fault target and sets its latency by exec'ing "set"; it never runs inside a guest.
+// fault target, sets its latency by exec'ing "set" and holds or releases all forwarded traffic by
+// exec'ing "mode stall" / "mode forward" (stall faults on the kube lab, RL-FR-35); it never runs
+// inside a guest.
 //
 //	rolloutlab-labproxy serve -route 5432=rl-lab-postgres:5432 [-route ...]
 //	rolloutlab-labproxy set -latency-ms 200 -jitter-ms 20
+//	rolloutlab-labproxy mode stall|forward
 //	rolloutlab-labproxy ready -port 5432 [-port ...]
 package main
 
@@ -29,13 +32,15 @@ func (m *multi) Set(v string) error { *m = append(*m, v); return nil }
 
 func main() {
 	if len(os.Args) < 2 {
-		fail("usage: rolloutlab-labproxy serve|set|ready [flags]")
+		fail("usage: rolloutlab-labproxy serve|set|mode|ready [flags]")
 	}
 	switch os.Args[1] {
 	case "serve":
 		serve(os.Args[2:])
 	case "set":
 		set(os.Args[2:])
+	case "mode":
+		mode(os.Args[2:])
 	case "ready":
 		ready(os.Args[2:])
 	default:
@@ -53,6 +58,7 @@ func serve(args []string) {
 	var routes multi
 	fs.Var(&routes, "route", "<port>=<host>:<port> (repeatable)")
 	state := fs.String("state", proxy.StatePath, "latency state file")
+	modeState := fs.String("mode-state", proxy.ModePath, "forwarding mode state file")
 	_ = fs.Parse(args)
 	if len(routes) == 0 {
 		fail("serve: at least one -route")
@@ -60,10 +66,14 @@ func serve(args []string) {
 	if err := proxy.WriteState(*state, proxy.Latency{}); err != nil {
 		fail("serve: " + err.Error())
 	}
+	if err := proxy.WriteMode(*modeState, proxy.ModeForward); err != nil {
+		fail("serve: " + err.Error())
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	defer stop()
 	p := proxy.New(time.Now().UnixNano())
 	go p.Watch(ctx, *state, 50*time.Millisecond)
+	go p.WatchMode(ctx, *modeState, 50*time.Millisecond)
 	errs := make(chan error, len(routes))
 	for _, s := range routes {
 		r, err := proxy.ParseRoute(s)
@@ -98,6 +108,20 @@ func set(args []string) {
 	// Returns only once the serving proxy applied the latency (RL-FR-19).
 	if err := proxy.SetAndWait(*state, l, 5*time.Second); err != nil {
 		fail("set: " + err.Error())
+	}
+}
+
+// mode holds (stall) or releases (forward) all forwarded traffic; it returns only once the serving
+// proxy applied the mode (RL-FR-19, RL-FR-35).
+func mode(args []string) {
+	fs := flag.NewFlagSet("mode", flag.ExitOnError)
+	state := fs.String("state", proxy.ModePath, "forwarding mode state file")
+	_ = fs.Parse(args)
+	if fs.NArg() != 1 || (fs.Arg(0) != proxy.ModeStall && fs.Arg(0) != proxy.ModeForward) {
+		fail("mode: want stall or forward")
+	}
+	if err := proxy.SetModeAndWait(*state, fs.Arg(0), 5*time.Second); err != nil {
+		fail("mode: " + err.Error())
 	}
 }
 

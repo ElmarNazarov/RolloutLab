@@ -1,6 +1,6 @@
 # Analyze
 
-- IDs used: RL-FR-35, RL-FR-11, RL-FR-12, RL-FR-19, RL-FR-34, RL-T-29, RL-NFR-10, RL-NFR-12, SD-06; all exist in
+- IDs used: RL-FR-35, RL-FR-11, RL-FR-12, RL-FR-16, RL-FR-17, RL-FR-19, RL-FR-34, RL-T-29, RL-NFR-10, RL-NFR-12, SD-06; all exist in
   requirements.yaml. Only RL-FR-35 is changed in traceability.yaml.
 - Every test named in tasks.md exists with that exact name and is declared under RL-FR-35.
 - Conflict check: the Docker lab keeps its behaviour; the writable-path refactor produces the same mounts
@@ -10,5 +10,13 @@
 - Open assumptions (unverified until `kind-e2e` runs): containerd resolves `sha256:` image IDs with pull policy
   Never; kind's network policy implementation enforces the lab policies; the operator becomes ready with the
   TLS CA and a project token; the warehouse rehearsal reaches TESTED_PASS within the job timeout.
-- Known limits: stall faults UNSUPPORTED on kube (delay faults use the proxy pod; not yet run on a cluster); application image VOLUMEs are not writable unless declared
-  (writes fail the rehearsal, never a pass); dedicated clusters are not certified.
+- Known limits: stall on kube holds traffic in the proxy pod instead of pausing the target (its processes
+  and outbound traffic keep running; trace mode proxy-stall); application image VOLUMEs are writable only
+  when recorded with the pin (otherwise read-only and noted UNKNOWN); kube lab volumes are not noexec;
+  dedicated clusters are not certified.
+- Fault additions on kind: confirmed in CI that `crictl inspecti` exposes `.info.imageSpec.config.Volumes`,
+  `ctr images mount` probes shipped content on the node (the apache/kafka and postgres VOLUMEs ship none),
+  the memcached image ships busybox `nc`, Kafka stores and serves a record and pinned VOLUMEs are writable.
+  The proxy check must address the memcached service by its namespace-qualified name: the bare name is
+  the pod's own hostname in /etc/hosts and bypassed the proxy (latency not observed). Delay, stall,
+  partition enforcement by kindnet and the fault rehearsal (TESTED_PASS) then passed in CI run 50917809106.

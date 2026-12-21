@@ -19,6 +19,7 @@ import (
 	k8stesting "k8s.io/client-go/testing"
 
 	"github.com/rolloutlab/rolloutlab/internal/domain"
+	"github.com/rolloutlab/rolloutlab/internal/releases"
 )
 
 // fakeExec records execs and answers with a configurable exit code.
@@ -346,12 +347,70 @@ func TestKubeRuntimePartitionHealFreeze(t *testing.T) {
 	if err := k.Heal(ctx, l, in); err != nil || net() != "on" {
 		t.Fatalf("heal: %v %q", err, net())
 	}
+	// Without a delay proxy in front of it, a stall cannot be injected on the kube lab: UNSUPPORTED
+	// with the reason, never skipped.
 	for _, f := range []func(context.Context, *Lab, *Instance) error{k.Freeze, k.Thaw} {
-		if err := f(ctx, l, in); domain.CodeOf(err) != domain.CodeUnsupported {
-			t.Fatalf("freeze/thaw must be UNSUPPORTED, got %v", err)
+		if err := f(ctx, l, in); domain.CodeOf(err) != domain.CodeUnsupported || !strings.Contains(err.Error(), "delay proxy") {
+			t.Fatalf("freeze/thaw of an unproxied pod must be UNSUPPORTED with the reason, got %v", err)
 		}
 	}
 }
+
+// RL-FR-19, RL-FR-35: the kube lab stalls a target by switching its delay proxy pod to mode stall
+// (every forwarded chunk is held) and releases it with mode forward, both by a fixed argv exec; a
+// proxy that refuses the mode is an error (never reported as stalled); the runtime declares that
+// its stalls go through the proxy, also behind wrapping runtimes.
+func TestKubeRuntimeStallThroughProxy(t *testing.T) {
+	k, _, ex := kubeFake(t, nil)
+	k.Opts.ProxyImage = "rolloutlab/rolloutlab:dev"
+	ctx := context.Background()
+	m := warehouseManifest(t)
+	for i := range m.Containers {
+		if m.Containers[i].Name == "api-new" {
+			m.Containers[i].LatencyProxy = true
+		}
+	}
+	l, err := k.Up(ctx, m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in, err := k.StartReplica(ctx, l, "api-new", 0)
+	if err != nil || in.Proxy == nil {
+		t.Fatalf("proxied replica: %v %+v", err, in)
+	}
+	if err := k.Freeze(ctx, l, in); err != nil {
+		t.Fatal(err)
+	}
+	if last := ex.calls[len(ex.calls)-1]; last != l.Network+"/"+in.Proxy.ID+"/main:"+DefaultProxyCommand+" mode stall" {
+		t.Fatalf("stall exec %s", last)
+	}
+	if err := k.Thaw(ctx, l, in); err != nil {
+		t.Fatal(err)
+	}
+	if last := ex.calls[len(ex.calls)-1]; last != l.Network+"/"+in.Proxy.ID+"/main:"+DefaultProxyCommand+" mode forward" {
+		t.Fatalf("release exec %s", last)
+	}
+	ex.code = func(pod string, argv []string) int {
+		if len(argv) > 1 && argv[1] == "mode" {
+			return 2
+		}
+		return 0
+	}
+	if err := k.Freeze(ctx, l, in); err == nil || domain.CodeOf(err) == domain.CodeUnsupported {
+		t.Fatalf("a refused stall must be an error, got %v", err)
+	}
+	if !StallsThroughProxy(k) || StallsThroughProxy(&DockerRuntime{}) || StallsThroughProxy(nil) {
+		t.Fatal("stall mode per runtime")
+	}
+	if !StallsThroughProxy(wrappedRuntime{k}) || StallsThroughProxy(wrappedRuntime{&DockerRuntime{}}) {
+		t.Fatal("a wrapping runtime must report the stall mode of the runtime it wraps")
+	}
+}
+
+// wrappedRuntime wraps a runtime like the campaign's note collector does.
+type wrappedRuntime struct{ Runtime }
+
+func (w wrappedRuntime) Unwrap() Runtime { return w.Runtime }
 
 // RL-FR-11: a pod that cannot start (image not on the node, crash) fails Up with the reason and
 // the lab is torn down; infrastructure that never answers is INCONCLUSIVE, not ready.
@@ -868,5 +927,92 @@ func TestKubeRuntimeMemcached(t *testing.T) {
 	}
 	if l.ByRole("cache").Host == "" {
 		t.Fatal("memcached has no address")
+	}
+}
+
+// RL-FR-35, RL-FR-11: the Kubernetes API cannot read image configuration, so the kube lab takes an
+// application image's VOLUME paths from its release pin: each becomes a size-capped writable
+// directory like on the Docker lab, content the image ships there is reported UNKNOWN (the empty
+// directory hides it), and an image whose volumes were not recorded is reported UNKNOWN (its VOLUME
+// paths stay read-only). Infrastructure keeps its known data directories.
+func TestKubeImageVolumesFromPin(t *testing.T) {
+	k, cs, _ := kubeFake(t, nil)
+	ctx := context.Background()
+	m := warehouseManifest(t)
+	for i := range m.Containers {
+		if m.Containers[i].Name == "api-new" {
+			m.Containers[i].ImageVolumes = []releases.PinnedVolume{{Path: "/srv/data", ShipsContent: true}, {Path: "/var/cache/app"}}
+			m.Containers[i].ImageVolumesPinned = true
+		}
+	}
+	if err := m.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	l, err := k.Up(ctx, m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range NotesOf(l) {
+		if strings.Contains(n, "postgres") {
+			t.Fatalf("infrastructure with known data directories noted: %s", n)
+		}
+	}
+	in, err := k.StartReplica(ctx, l, "api-new", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, _ := cs.CoreV1().Pods(l.Network).Get(ctx, in.ID, metav1.GetOptions{})
+	mounts := map[string]string{}
+	for _, vm := range p.Spec.Containers[0].VolumeMounts {
+		mounts[vm.MountPath] = vm.Name
+	}
+	limits := map[string]string{}
+	for _, v := range p.Spec.Volumes {
+		if v.EmptyDir == nil || v.EmptyDir.Medium != corev1.StorageMediumMemory || v.EmptyDir.SizeLimit == nil {
+			t.Fatalf("volume %s is not a capped memory emptyDir", v.Name)
+		}
+		limits[v.Name] = v.EmptyDir.SizeLimit.String()
+	}
+	c, _ := l.Decl("api-new")
+	want := writablePaths(c, []string{"/srv/data", "/var/cache/app"})
+	for path, mb := range want {
+		if limits[mounts[path]] != fmt.Sprintf("%dMi", mb) {
+			t.Fatalf("%s: mount %q limit %q, want %d Mi (mounts %v)", path, mounts[path], limits[mounts[path]], mb, mounts)
+		}
+	}
+	notes := strings.Join(NotesOf(l), "\n")
+	if !strings.Contains(notes, UnknownNotePrefix+"image of api-new ships content under VOLUME /srv/data") || strings.Contains(notes, "VOLUME /var/cache/app") {
+		t.Fatalf("notes:\n%s", notes)
+	}
+	if strings.Contains(notes, "api-new are not recorded") {
+		t.Fatalf("pinned volumes reported unrecorded:\n%s", notes)
+	}
+	if _, err := k.StartReplica(ctx, l, "api-old", 0); err != nil {
+		t.Fatal(err)
+	}
+	if notes := strings.Join(NotesOf(l), "\n"); !strings.Contains(notes, UnknownNotePrefix+"image VOLUME paths of api-old are not recorded in its release pin") {
+		t.Fatalf("unrecorded volumes not reported:\n%s", notes)
+	}
+	// The rendered objects carry the same writable paths.
+	objs, err := KubeObjects(m, map[string]int{"api-new": 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	y, _ := KubeYAML(objs)
+	for _, path := range []string{"/srv/data", "/var/cache/app"} {
+		if !strings.Contains(string(y), "mountPath: "+path) {
+			t.Fatalf("rendered objects miss %s", path)
+		}
+	}
+	// A manifest with an unclean VOLUME path is refused.
+	bad := m
+	bad.Containers = append([]ContainerDecl(nil), m.Containers...)
+	for i := range bad.Containers {
+		if bad.Containers[i].Name == "api-new" {
+			bad.Containers[i].ImageVolumes = []releases.PinnedVolume{{Path: "/srv/../etc"}}
+		}
+	}
+	if err := bad.Validate(); domain.CodeOf(err) != domain.CodeInvalidInput {
+		t.Fatalf("unclean VOLUME path: %v", err)
 	}
 }

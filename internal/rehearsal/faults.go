@@ -18,7 +18,10 @@ import (
 //   - crash: at a step boundary one replica is killed and replaced by the same version.
 //   - delay: network latency added per direction by the lab-owned delay proxy in front of the target
 //     (mode proxy-latency) for durationMs during the step's traffic window.
-//   - stall: every process of the target is frozen for durationMs (mode pause).
+//   - stall: every process of the target is frozen for durationMs (mode pause). A runtime that cannot
+//     pause (the kube lab) holds every chunk forwarded to the target in its delay proxy instead
+//     (mode proxy-stall): peers hang as with a pause, but the target's own processes and outbound
+//     traffic keep running.
 //   - timeout: the target is cut from the lab network for durationMs (mode partition).
 //   - workerInterrupt: one replica of the target is killed (SIGKILL) while the step's traffic window
 //     runs; a single replica is restarted at once, with several the others serve the rest of the
@@ -43,13 +46,15 @@ func faultKind(k string) string {
 // defaultFaultMs is the duration of a delay/stall/timeout fault without durationMs.
 const defaultFaultMs = 3000
 
-// frontDelayTargets declares a delay proxy for every container a delay fault targets (all versions of
-// a targeted service: the first replica may be either version). A target without a declared port
-// cannot be proxied: it is left as is and noted; its delay fault is then UNSUPPORTED at run time.
-func frontDelayTargets(m *lab.Manifest, faults []releases.FaultSpec) []string {
+// frontProxyTargets declares a delay proxy for every container a delay fault targets (all versions of
+// a targeted service: the first replica may be either version) and, when the runtime stalls in the
+// proxy (stallViaProxy, the kube lab), for every stall target too. A target without a declared port
+// cannot be proxied: it is left as is and noted; its fault is then UNSUPPORTED at run time.
+func frontProxyTargets(m *lab.Manifest, faults []releases.FaultSpec, stallViaProxy bool) []string {
 	var notes []string
 	for _, f := range faults {
-		if faultKind(f.Kind) != "delay" {
+		k := faultKind(f.Kind)
+		if k != "delay" && (k != "stall" || !stallViaProxy) {
 			continue
 		}
 		for i := range m.Containers {
@@ -59,7 +64,7 @@ func frontDelayTargets(m *lab.Manifest, faults []releases.FaultSpec) []string {
 				continue
 			}
 			if c.Port == 0 {
-				notes = append(notes, fmt.Sprintf("delay fault %s: %s declares no port, so no delay proxy can front it (the fault is UNSUPPORTED)", f.ID, c.Name))
+				notes = append(notes, fmt.Sprintf("%s fault %s: %s declares no port, so no delay proxy can front it (the fault is UNSUPPORTED)", k, f.ID, c.Name))
 				continue
 			}
 			c.LatencyProxy = true
@@ -99,6 +104,9 @@ func (s *session) netFaultOf(f releases.FaultSpec) (netFault, string) {
 			mode: "proxy-latency", how: fmt.Sprintf("added %d ms latency (jitter %d ms) per direction to", lat, jit),
 		}, ""
 	case "stall":
+		if lab.StallsThroughProxy(rt) {
+			return netFault{start: rt.Freeze, stop: rt.Thaw, mode: "proxy-stall", how: "held all traffic forwarded through the delay proxy to"}, ""
+		}
 		return netFault{start: rt.Freeze, stop: rt.Thaw, mode: "pause", how: "froze"}, ""
 	case "timeout":
 		return netFault{start: rt.Partition, stop: rt.Heal, mode: "partition", how: "partitioned"}, ""

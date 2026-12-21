@@ -1,6 +1,8 @@
 # Kind end-to-end of the Kubernetes profile (RL-FR-35, RL-T-29): chart with worker.labMode=kube,
-# TLS secret and operator on a disposable kind cluster, restricted-PSA admission of lab objects, and
-# a warehouse rehearsal through the kube lab runner that must end TESTED_PASS. Nothing is published.
+# TLS secret and operator on a disposable kind cluster, restricted-PSA admission of lab objects, kind
+# lab tests (Kafka, Memcached, proxy delay and stall, pinned image VOLUMEs), a warehouse rehearsal
+# and a fault rehearsal (Kafka, Memcached, delay and stall through delay proxy pods) through the kube
+# lab runner that must both end TESTED_PASS. Nothing is published.
 name: kind-e2e
 on:
   pull_request:
@@ -16,7 +18,7 @@ concurrency:
 jobs:
   kind-e2e:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-go@v6

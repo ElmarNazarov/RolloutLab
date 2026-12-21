@@ -28,6 +28,13 @@ proxied target are reachable only by container name. A proxied target has one ex
 whole run. Proxy image, binary or readiness missing: the delay is `UNSUPPORTED` with the reason; a
 latency that cannot be removed is an infrastructure error (`INCONCLUSIVE`).
 
+**Amendment (RL-FR-35).** The Kubernetes API cannot pause a pod, so the kube lab injects `stall`
+through the same proxy: stall targets get a proxy pod and the lab switches it to mode `stall`
+(`rolloutlab-labproxy mode stall`, fixed argv, acknowledged like the latency), which holds every
+forwarded chunk of every connection in both directions until `mode forward` releases them in order.
+Unlike a pause, the target's own processes and outbound traffic keep running; traces record mode
+`proxy-stall`. The Docker lab keeps pausing.
+
 **Alternatives.** `tc`/netem in the guest (needs `NET_ADMIN` on guests; rejected by RL-FR-11);
 a privileged sidecar sharing the guest's network namespace (capability next to guest code, needs
 a tc-capable image; rejected); moving the alias to a proxy only during the window (Docker cannot
