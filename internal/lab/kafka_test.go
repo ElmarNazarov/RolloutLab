@@ -104,6 +104,20 @@ func TestKafkaContainerSpecReadOnlyNonRoot(t *testing.T) {
 	if hc["Privileged"] != false || hc["ReadonlyRootfs"] != true || hc["PortBindings"] != nil || len(hc["Binds"].([]string)) != 0 || fmt.Sprint(hc["CapDrop"]) != "[ALL]" {
 		t.Fatalf("host config %v", hc)
 	}
+	// The broker starts as uid 1000 with no capabilities: its tmpfs mounts must belong to that user,
+	// or the entrypoint cannot render its configuration (RL-FR-16, RL-FR-11).
+	tm, _ := hc["Tmpfs"].(map[string]string)
+	for _, p := range append([]string{"/var/lib/kafka/data", "/tmp"}, kafkaWritable...) {
+		if !strings.Contains(tm[p], "uid=1000,gid=1000") || !strings.Contains(tm[p], "nosuid,nodev") {
+			t.Fatalf("tmpfs %s options %q", p, tm[p])
+		}
+	}
+	other := createBody(containerSpec(l, ContainerDecl{Name: "redis", Image: "r", Role: "cache", Engine: EngineRedis}, 0, []string{"redis"}, nil))
+	for p, o := range other["HostConfig"].(map[string]any)["Tmpfs"].(map[string]string) {
+		if strings.Contains(o, "uid=") {
+			t.Fatalf("only Kafka tmpfs mounts get an owner: %s %q", p, o)
+		}
+	}
 	probe := engineReady(EngineKafka)
 	if len(probe) != 1 || !strings.HasSuffix(probe[0][0], "kafka-broker-api-versions.sh") || probe[0][len(probe[0])-1] != "localhost:9092" {
 		t.Fatalf("readiness %v", probe)

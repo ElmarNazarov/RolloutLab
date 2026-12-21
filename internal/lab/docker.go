@@ -262,6 +262,9 @@ type ContainerSpec struct {
 	CapAdd     []string
 	ReadOnly   bool
 	User       string
+	// TmpfsOwner ("uid:gid") owns every tmpfs mount of a container that starts unprivileged and
+	// has no capability to chown its writable paths (RL-FR-11).
+	TmpfsOwner string
 }
 
 // createBody renders the Engine API create request. There are never port bindings, binds or
@@ -277,7 +280,11 @@ func createBody(s ContainerSpec) map[string]any {
 		if mb <= 0 {
 			mb = DefaultTmpfsMB
 		}
-		tmpfs[p] = fmt.Sprintf("rw,nosuid,nodev,size=%dm", mb)
+		opts := fmt.Sprintf("rw,nosuid,nodev,size=%dm", mb)
+		if uid, gid, ok := strings.Cut(s.TmpfsOwner, ":"); ok && numeric(uid) && numeric(gid) {
+			opts += ",uid=" + uid + ",gid=" + gid
+		}
+		tmpfs[p] = opts
 	}
 	mem := int64(s.MemoryMB) << 20
 	if mem == 0 {
@@ -636,4 +643,17 @@ func (c *DockerClient) Logs(ctx context.Context, id string, tail int) (string, e
 		}
 	}
 	return b.String(), nil
+}
+
+// numeric reports a non-empty decimal id (tmpfs uid/gid options take nothing else).
+func numeric(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
 }

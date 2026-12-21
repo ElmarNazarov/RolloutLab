@@ -427,6 +427,7 @@ func containerSpec(l *Lab, c ContainerDecl, index int, aliases []string, imageVo
 		// The Kafka image needs no privilege drop: it runs as its own non-root user from the start
 		// and writes only its tmpfs configuration, log and data directories (RL-FR-16, RL-FR-11).
 		spec.User = KafkaUser
+		spec.TmpfsOwner = KafkaUser
 	case c.Role == "database" || c.Role == "broker" || c.Role == "cache":
 		spec.CapAdd = dbCaps
 		for _, p := range infraRuntimeDirs[c.Role] {

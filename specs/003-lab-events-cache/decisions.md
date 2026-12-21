@@ -2,7 +2,9 @@
 
 - D1: Kafka runs only from the `apache/kafka` images: their entrypoint renders configuration from
   `KAFKA_*` variables into `/opt/kafka/config`, which becomes a tmpfs, so the root filesystem stays
-  read-only. Other Kafka-compatible images need different hardening and stay UNKNOWN.
+  read-only. The broker starts as uid 1000 without capabilities, so its tmpfs mounts are created owned
+  by 1000:1000 (tmpfs `uid`/`gid` options); the entrypoint copies its default configuration from
+  `/etc/kafka/docker` into the empty config tmpfs. Other Kafka-compatible images need different hardening and stay UNKNOWN.
 - D2: the worker talks to Kafka with franz-go (pure Go) instead of the CLI tools inside the broker: exact
   offsets per partition without a JVM per probe, binary-safe values and headers. The dialer maps every
   advertised address to the broker container's unique name (aliases are ambiguous across parallel labs).
