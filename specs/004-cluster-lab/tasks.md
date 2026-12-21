@@ -1,0 +1,19 @@
+# Tasks
+
+| # | Task | Tests |
+|---|------|-------|
+| T1 | Isolated lab namespace, policies, quota, infra readiness, teardown | internal/lab/kuberuntime_test.go::TestKubeRuntimeUpIsolatedNamespace |
+| T2 | Restricted pods, writable paths, image users | internal/lab/kuberuntime_test.go::TestKubeRuntimePodsRestricted, internal/lab/kuberuntime_test.go::TestKubeImageUsersConfigurable |
+| T3 | One writable-path definition for Docker and kube | internal/lab/kuberuntime_test.go::TestWritablePathsAlignedAcrossRuntimes |
+| T4 | Replicas, in-lab names, stop | internal/lab/kuberuntime_test.go::TestKubeRuntimeReplicasAndAliases |
+| T5 | Partition/heal, freeze UNSUPPORTED | internal/lab/kuberuntime_test.go::TestKubeRuntimePartitionHealFreeze |
+| T6 | Start failures and readiness timeout | internal/lab/kuberuntime_test.go::TestKubeRuntimeStartFailures |
+| T7 | Stale, live and foreign namespaces | internal/lab/kuberuntime_test.go::TestKubeRuntimeStaleLab |
+| T8 | Reaper | internal/lab/kuberuntime_test.go::TestKubeRuntimeReapOwned |
+| T9 | Exec and logs confined to lab namespaces | internal/lab/kuberuntime_test.go::TestKubeRuntimeExecAndLogs |
+| T10 | Runner RoleBinding, Forbidden retry, lab nodes | internal/lab/kuberuntime_test.go::TestKubeRuntimeRunnerRoleBinding |
+| T11 | Boot lab mode | internal/boot/labmode_test.go::TestLabModeKube |
+| T12 | Real API server admission and lab lifecycle (kind) | internal/lab/kind_test.go::TestKindAdmitsRestrictedLabObjects, internal/lab/kind_test.go::TestKindLabLifecycle |
+| T13 | Helm kube profile | ci.yml job `deploy-config` (helm template, refusal without API CIDRs) |
+| T14 | Kind end-to-end, TESTED_PASS | scripts/dev/kind-e2e.sh, workflow `kind-e2e` |
+| T15 | Docs and traceability | scripts/spec/check.py |

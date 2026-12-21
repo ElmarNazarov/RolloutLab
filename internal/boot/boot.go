@@ -283,6 +283,9 @@ func Open(ctx context.Context, cfg Config) (*Plane, error) {
 		Version: Version, LabAvailable: func() bool { _, err := p.labRuntime(); return err == nil },
 		// Non-nil so ValidateRelease and registry errors are logged; planes (cli/serve) may override it.
 		Log: slog.Default()}
+	if p.Kube != nil {
+		p.App.LabRuntime = p.Kube.Name()
+	}
 	p.App.ImageID = func(ctx context.Context, name string) (string, bool) {
 		if p.Docker == nil {
 			return "", false

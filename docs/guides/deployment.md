@@ -52,11 +52,23 @@ helm upgrade --install rolloutlab deploy/helm/rolloutlab -n rolloutlab --create-
 
 * API (with PDB and default-deny NetworkPolicy), workers, web, optional RehearsalRun operator with a
   namespaced Role (RehearsalRuns read, status patch only).
-* Workers run **model-only** in the cluster (verdict `MODEL_ONLY` at best, so the strict gate never
-  passes on cluster-only evidence). There is no in-cluster lab runtime yet; `worker.labMode` accepts
-  only `model-only` (`dedicated-runner` was removed) and any other value fails the install. Run rehearsals on a Compose or
-  single-binary install with a local Docker engine. Labs never run on control-plane nodes or with
-  cluster credentials.
+* `worker.labMode` is `model-only` (default: no lab, verdict `MODEL_ONLY` at best) or `kube`
+  (RL-FR-35); any other value fails the install. With `kube` the workers rehearse in their own
+  cluster: every lab is a namespace `rl-<hash>` with restricted Pod Security enforced, a
+  default-deny NetworkPolicy plus a lab-network policy that connects only the lab's pods and the
+  worker pods, a ResourceQuota, read-only root filesystems and memory-backed size-capped writable
+  paths (the same paths as the Docker lab), no service account token and no egress beyond cluster
+  DNS. Lab pods run images by content ID with `imagePullPolicy: Never` (`worker.kube.pullPolicy`),
+  so images must already be on the lab nodes. The worker uses its own service account
+  `rolloutlab-worker`: cluster-wide it may only get, list, create and delete namespaces and bind the
+  lab-runner ClusterRole; it receives pod, exec, log, service, quota and NetworkPolicy rights only
+  through the RoleBinding it creates in each lab namespace. A ValidatingAdmissionPolicy denies this
+  account any namespace that is not `rl-*` with restricted Pod Security and any other RoleBinding.
+  `worker.kube.apiServerCIDRs` (required) opens worker egress to the API server endpoints only;
+  `worker.kube.labNodeSelector` keeps lab pods on dedicated lab nodes; `worker.kube.imageUsers`
+  sets the numeric user per infrastructure image (default 999:999). Use a dedicated lab cluster or
+  lab nodes, never a production cluster. Delay faults (freeze) are `UNSUPPORTED` on the kube lab
+  (the Kubernetes API cannot pause a pod); timeouts (partition) and kills are supported.
 * TLS: `api.tls.secretName` names a `kubernetes.io/tls` Secret; the API then serves HTTPS itself
   (`--tls-cert/--tls-key`, HTTPS probes). The in-cluster web UI and operator then use
   `https://rolloutlab-api:8480` and trust the CA in key `api.tls.caKey` of that Secret (default
@@ -79,6 +91,13 @@ when `ROLLOUTLAB_OPERATOR_TOKEN` is set (the script stores it in the `rolloutlab
 Secret): run the script once, create a project and a token (`POST /v1/projects/{p}/tokens`), then
 run it again with the token. Only contexts named `kind-rolloutlab*` are accepted as lab contexts.
 
+`scripts/dev/kind-e2e.sh` (CI job `kind-e2e`) is the end-to-end check of this profile: it creates a
+disposable cluster `kind-rolloutlab-e2e`, loads the images, runs the kind admission and lab tests
+(`internal/lab/kind_test.go`), installs the chart with `worker.labMode: kube`, a TLS secret and the
+operator, server-side admits the OIDC egress policy, rehearses the warehouse example through the
+worker's kube lab and fails unless the verdict is `TESTED_PASS`; the cluster is deleted afterwards
+(`ROLLOUTLAB_KIND_KEEP=1` keeps it).
+
 ## Configuration
 
 | Variable | Meaning |
@@ -92,6 +111,11 @@ run it again with the token. Only contexts named `kind-rolloutlab*` are accepted
 | `ROLLOUTLAB_MAX_SOURCE_RELEASE_BYTES` | total analysed source bytes of one release, all services and versions, distinct files counted once (default 134217728 = 128 MiB, at least the file cap, at most 4 GiB); more is refused with `RESOURCE_LIMIT`. Signed bundles hold at most 64 MiB per entry and 512 MiB uncompressed; a bundle above those limits is refused at export with `RESOURCE_LIMIT` |
 | `ROLLOUTLAB_TRUSTED_KEYS` | additional bundle signers: full fingerprints `ed25519:<64 hex>` (the `keyId` shown by `inspect`, `export`, the API and MCP) or base64 ed25519 public keys; legacy 16-hex short ids are refused at startup |
 | `ROLLOUTLAB_NO_LAB` | `1` = model-only |
+| `ROLLOUTLAB_LAB_MODE` | `docker` (default) or `kube` (in-cluster lab of the worker pod; a kube lab that cannot be built fails start-up) |
+| `ROLLOUTLAB_KUBE_WORKER_NAMESPACE`, `ROLLOUTLAB_KUBE_WORKER_LABELS` | worker pods admitted into lab namespaces (default: own namespace, `app.kubernetes.io/name=rolloutlab-worker`) |
+| `ROLLOUTLAB_KUBE_RUNNER_ROLE`, `ROLLOUTLAB_KUBE_RUNNER_SERVICE_ACCOUNT` | ClusterRole bound to `namespace/name` in every lab namespace |
+| `ROLLOUTLAB_KUBE_IMAGE_USERS` | `image=uid:gid,...` numeric user per image (repository, reference or digest); infrastructure default 999:999 |
+| `ROLLOUTLAB_KUBE_PULL_POLICY`, `ROLLOUTLAB_KUBE_NODE_SELECTOR` | `Never` (default) or `IfNotPresent`; `k=v,...` labels of lab nodes |
 | `ROLLOUTLAB_OIDC_ISSUER`, `ROLLOUTLAB_OIDC_CLIENT_ID` | OIDC sign-in |
 | `ROLLOUTLAB_SERVER`, `ROLLOUTLAB_TOKEN` | remote CLI (`--server`, `--token`) |
 | `ROLLOUTLAB_SERVER`, `ROLLOUTLAB_TOKEN_FILE` | operator (token read from a mounted secret file; the CLI does not read `_FILE`) |

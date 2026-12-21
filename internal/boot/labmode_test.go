@@ -36,7 +36,11 @@ func TestLabModeKube(t *testing.T) {
 	rt, lerr := p.labRuntime()
 	ok, detail := p.LabStatus()
 	reaper := p.LabReaper()
+	appRuntime := p.App.LabRuntime
 	_ = p.Close()
+	if appRuntime != "kube" {
+		t.Fatalf("worker pools report runtime %q", appRuntime)
+	}
 	if lerr != nil || rt.Name() != "kube" || !ok || !strings.Contains(detail, "rolloutlab") {
 		t.Fatalf("kube lab not active: %v %v %s", lerr, ok, detail)
 	}

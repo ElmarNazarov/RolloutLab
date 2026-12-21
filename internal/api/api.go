@@ -250,7 +250,11 @@ func page(w http.ResponseWriter, items any, next string) {
 
 func (s *Server) workerPools(w http.ResponseWriter, r *http.Request) {
 	lab := s.App.LabAvailable != nil && s.App.LabAvailable()
-	writeJSON(w, 200, map[string]any{"items": []map[string]any{{"id": "local", "runtime": "docker", "available": lab}}})
+	runtime := s.App.LabRuntime
+	if runtime == "" {
+		runtime = "docker"
+	}
+	writeJSON(w, 200, map[string]any{"items": []map[string]any{{"id": "local", "runtime": runtime, "available": lab}}})
 }
 
 func (s *Server) listProjects(w http.ResponseWriter, r *http.Request) {
