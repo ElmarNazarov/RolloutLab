@@ -150,6 +150,19 @@ func TestRunToolOutcomes(t *testing.T) {
 	}
 }
 
+// execRuntime records execs in the database container and answers them with empty output.
+type execRuntime struct {
+	plainRuntime
+	calls  int
+	stdins []string
+}
+
+func (e *execRuntime) Exec(_ context.Context, _ *lab.Lab, _ *lab.Instance, _ []string, stdin []byte) (*lab.ExecResult, error) {
+	e.calls++
+	e.stdins = append(e.stdins, string(stdin))
+	return &lab.ExecResult{}, nil
+}
+
 // recConn records the SQL a session executes.
 type recConn struct {
 	dialect string
@@ -228,9 +241,15 @@ func TestMySQLSessionPaths(t *testing.T) {
 	if s.snapshotArgv()[0] != "mysqldump" {
 		t.Fatalf("snapshot %v", s.snapshotArgv())
 	}
-	argv, stdin := s.restoreInput([]byte("dump"))
-	if argv[0] != "mysql" || !slices.Contains(argv, "-uroot") || !strings.HasPrefix(string(stdin), "DROP DATABASE IF EXISTS") {
-		t.Fatalf("restore %v %q", argv, stdin)
+	// A MySQL restore needs the manifest its snapshot recorded; without one nothing is executed.
+	er := &execRuntime{}
+	ms := toolSession(er, lab.EngineMySQL)
+	if err := ms.restore(context.Background(), []byte("dump")); domain.CodeOf(err) != domain.CodeInternal || er.calls != 0 {
+		t.Fatalf("restore without manifest: %v (%d execs)", err, er.calls)
+	}
+	ms.manifests = map[string]labdb.MySQLManifest{dumpKey([]byte("dump")): {Tables: map[string]string{}}}
+	if err := ms.restore(context.Background(), []byte("dump")); err != nil || er.calls == 0 || !strings.HasPrefix(er.stdins[0], "DROP DATABASE IF EXISTS `"+labdb.RestoreScratch+"`") {
+		t.Fatalf("restore with manifest: %v %v", err, er.stdins)
 	}
 	batches := 0
 	var scripts []string

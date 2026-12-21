@@ -279,11 +279,3 @@ func DumpArgv(rootClientArgv []string) []string {
 	}
 	return append(argv, "--single-transaction", "--routines", "--triggers", "--no-tablespaces", "--hex-blob", rootClientArgv[len(rootClientArgv)-1])
 }
-
-// RestoreScript drops and recreates the lab database, then loads a dump into it (as root), so
-// tables created after the snapshot do not survive the restore.
-func RestoreScript(database string, dump []byte) []byte {
-	q := quoteMySQLIdent(database)
-	head := fmt.Sprintf("DROP DATABASE IF EXISTS %s;\nCREATE DATABASE %s;\nUSE %s;\n", q, q, q)
-	return append([]byte(head), dump...)
-}

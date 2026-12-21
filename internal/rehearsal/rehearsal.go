@@ -162,6 +162,8 @@ type session struct {
 	produced map[string]bool
 	// injected are the ids of the workload faults injected so far.
 	injected map[string]bool
+	// manifests are the MySQL snapshot manifests by dump digest (atomic restore, RL-FR-13).
+	manifests map[string]labdb.MySQLManifest
 }
 
 func (e *Env) emit(t *Trace, ev Event) {
@@ -677,6 +679,11 @@ func (s *session) snapshot(ctx context.Context, afterSteps int) error {
 	if r.ExitCode != 0 {
 		return domain.E(domain.CodeInternal, "%s failed: %s", argv[0], tailStr(string(r.Stderr), 300))
 	}
+	if s.dbEngine() == lab.EngineMySQL {
+		if err := s.recordMySQLManifest(ctx, r.Stdout); err != nil {
+			return err
+		}
+	}
 	s.trace.Snapshots[afterSteps] = r.Stdout
 	s.trace.SnapshotAt[afterSteps] = domain.Now()
 	s.env.emit(s.trace, Event{Kind: "snapshot", Step: afterSteps, Detail: fmt.Sprintf("%d bytes", len(r.Stdout))})
@@ -688,6 +695,12 @@ func (s *session) restore(ctx context.Context, dump []byte) error {
 	// Terminate application sessions first so the restore is atomic from the apps' point of view.
 	if pg, ok := s.db.(*labdb.DB); ok {
 		_, _ = pg.ExecParams(ctx, "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = $1 AND pid <> pg_backend_pid() AND application_name <> 'rolloutlab-worker'", lab.DBName)
+	}
+	if s.dbEngine() == lab.EngineMySQL {
+		if err := s.restoreMySQL(ctx, dump); err != nil {
+			return domain.Wrap(domain.CodeOf(err), err, "mysql restore")
+		}
+		return nil
 	}
 	argv, stdin := s.restoreInput(dump)
 	r, err := s.env.Runtime.Exec(ctx, s.l, db, argv, stdin)

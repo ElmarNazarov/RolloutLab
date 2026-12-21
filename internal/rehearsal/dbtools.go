@@ -2,6 +2,8 @@ package rehearsal
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"path"
 	"strings"
@@ -190,6 +192,48 @@ func downView(reg *releases.Registry, r releases.RecipeDecl) (down string, extra
 	return "", nil, false, nil
 }
 
+// dumpKey identifies a snapshot dump.
+func dumpKey(dump []byte) string {
+	h := sha256.Sum256(dump)
+	return hex.EncodeToString(h[:])
+}
+
+// dbExec runs a fixed argv in the lab database container.
+func (s *session) dbExec() labdb.ExecFunc {
+	db := s.l.ByRole("database")
+	return func(ctx context.Context, argv []string, stdin []byte) ([]byte, []byte, int, error) {
+		r, err := s.env.Runtime.Exec(ctx, s.l, db, argv, stdin)
+		if err != nil {
+			return nil, nil, 0, err
+		}
+		return r.Stdout, r.Stderr, r.ExitCode, nil
+	}
+}
+
+// recordMySQLManifest loads a fresh MySQL snapshot into a verification scratch database and keeps
+// its manifest for the atomic restore (RL-FR-13).
+func (s *session) recordMySQLManifest(ctx context.Context, dump []byte) error {
+	m, err := labdb.MySQLManifestOf(ctx, s.dbExec(), lab.MySQLClientArgv, dump)
+	if err != nil {
+		return domain.Wrap(domain.CodeOf(err), err, "snapshot manifest")
+	}
+	if s.manifests == nil {
+		s.manifests = map[string]labdb.MySQLManifest{}
+	}
+	s.manifests[dumpKey(dump)] = m
+	return nil
+}
+
+// restoreMySQL restores a MySQL snapshot atomically: scratch load, verification against the
+// snapshot manifest, one RENAME TABLE swap. Any failure leaves the lab database as it was.
+func (s *session) restoreMySQL(ctx context.Context, dump []byte) error {
+	m, ok := s.manifests[dumpKey(dump)]
+	if !ok {
+		return domain.E(domain.CodeInternal, "mysql restore: snapshot has no manifest")
+	}
+	return labdb.RestoreMySQL(ctx, s.dbExec(), lab.MySQLClientArgv, lab.DBName, dump, m)
+}
+
 // snapshotArgv and restore input per engine (logical dumps, fixed argv).
 func (s *session) snapshotArgv() []string {
 	if s.dbEngine() == lab.EngineMySQL {
@@ -198,10 +242,9 @@ func (s *session) snapshotArgv() []string {
 	return []string{"pg_dump", "-U", lab.DBUser, "-d", lab.DBName, "-Fc", "--no-owner"}
 }
 
+// restoreInput is the PostgreSQL restore (one transaction); MySQL restores go through
+// restoreMySQL.
 func (s *session) restoreInput(dump []byte) ([]string, []byte) {
-	if s.dbEngine() == lab.EngineMySQL {
-		return lab.MySQLClientArgv(true, ""), labdb.RestoreScript(lab.DBName, dump)
-	}
 	return []string{"pg_restore", "-U", lab.DBUser, "-d", lab.DBName, "--clean", "--if-exists", "--no-owner", "--single-transaction"}, dump
 }
 

@@ -93,15 +93,16 @@ func TestSingleStatement(t *testing.T) {
 	}
 }
 
-// RL-FR-13, RL-FR-23: snapshots use mysqldump with fixed options; restores recreate the database.
+// RL-FR-13, RL-FR-23: snapshots use mysqldump with fixed options; restores stage the dump in a
+// scratch database.
 func TestMySQLSnapshotArgv(t *testing.T) {
 	d := DumpArgv(clientArgv(true, "app"))
 	if d[0] != "mysqldump" || d[len(d)-1] != "app" || !slices.Contains(d, "--single-transaction") || slices.Contains(d, "--batch") || !slices.Contains(d, "-uroot") {
 		t.Fatalf("dump argv %v", d)
 	}
-	s := string(RestoreScript("app", []byte("CREATE TABLE t (id int);")))
-	if !strings.HasPrefix(s, "DROP DATABASE IF EXISTS `app`;\nCREATE DATABASE `app`;\nUSE `app`;\n") || !strings.HasSuffix(s, "CREATE TABLE t (id int);") {
-		t.Fatalf("restore script %q", s)
+	s := string(StageScript(RestoreScratch, []byte("CREATE TABLE t (id int);")))
+	if !strings.HasPrefix(s, "DROP DATABASE IF EXISTS `rl_restore`;\nCREATE DATABASE `rl_restore`;\nUSE `rl_restore`;\n") || !strings.HasSuffix(s, "CREATE TABLE t (id int);") {
+		t.Fatalf("stage script %q", s)
 	}
 	if HexLiteral("") != "''" || HexLiteral("1'") != "X'3127'" {
 		t.Fatal("hex literal")

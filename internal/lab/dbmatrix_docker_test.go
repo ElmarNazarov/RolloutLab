@@ -85,6 +85,18 @@ func databaseLab(ctx context.Context, t *testing.T, rt *lab.DockerRuntime, image
 	return l
 }
 
+// mysqlRun execs a fixed argv in the lab's MySQL container.
+func mysqlRun(rt *lab.DockerRuntime, l *lab.Lab) labdb.ExecFunc {
+	db := l.ByRole("database")
+	return func(ctx context.Context, argv []string, stdin []byte) ([]byte, []byte, int, error) {
+		r, err := rt.Exec(ctx, l, db, argv, stdin)
+		if err != nil {
+			return nil, nil, 0, err
+		}
+		return r.Stdout, r.Stderr, r.ExitCode, nil
+	}
+}
+
 func mysqlConn(ctx context.Context, t *testing.T, rt *lab.DockerRuntime, l *lab.Lab) *labdb.MySQLDB {
 	t.Helper()
 	db := l.ByRole("database")
@@ -234,9 +246,12 @@ func TestDockerMySQLLab(t *testing.T) {
 	if err := c.Exec(ctx, "CREATE TABLE after_snapshot (id int); DELETE FROM orders WHERE id = 1;"); err != nil {
 		t.Fatal(err)
 	}
-	r, err := rt.Exec(ctx, l, dbi, lab.MySQLClientArgv(true, ""), labdb.RestoreScript(lab.DBName, dump.Stdout))
-	if err != nil || r.ExitCode != 0 {
-		t.Fatalf("restore: %v %s", err, r.Stderr)
+	m, err := labdb.MySQLManifestOf(ctx, mysqlRun(rt, l), lab.MySQLClientArgv, dump.Stdout)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := labdb.RestoreMySQL(ctx, mysqlRun(rt, l), lab.MySQLClientArgv, lab.DBName, dump.Stdout, m); err != nil {
+		t.Fatalf("restore: %v", err)
 	}
 	if rows, err := c.QueryReadOnly(ctx, "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'app' AND table_name = 'after_snapshot'"); err != nil || rows[0][0] != "0" {
 		t.Fatalf("restore kept a table created after the snapshot: %v %v", rows, err)
@@ -549,5 +564,82 @@ func TestDockerMySQLBackfill(t *testing.T) {
 	}
 	if rows, err := c.QueryReadOnly(ctx, "SELECT COUNT(*) FROM orders_bf WHERE shipping_status = 'legacy-unknown'"); err != nil || rows[0][0] != "5" {
 		t.Fatalf("fallback rows: %v %v", rows, err)
+	}
+}
+
+// RL-FR-13: a MySQL restore is atomic from the lab's point of view. A snapshot load that breaks
+// midway (truncated dump, failing statement) or does not match the snapshot manifest leaves the
+// lab database exactly as it was and is an error; a good restore swaps every table at once
+// (tables created after the snapshot disappear, deleted rows return) and leaves no scratch
+// database behind.
+func TestDockerMySQLRestoreAtomic(t *testing.T) {
+	rt := dockerRuntime(t, false)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	l := databaseLab(ctx, t, rt, env("ROLLOUTLAB_TEST_MYSQL_IMAGE", "mysql:8.4.6"))
+	c := mysqlConn(ctx, t, rt, l)
+	if err := c.Exec(ctx, ordersDDL+"CREATE TABLE items (id int PRIMARY KEY, order_id bigint, FOREIGN KEY (order_id) REFERENCES orders(id));\n"+
+		"INSERT INTO items VALUES (1, 1), (2, 3);\n"); err != nil {
+		t.Fatal(err)
+	}
+	run := mysqlRun(rt, l)
+	dbi := l.ByRole("database")
+	dump, err := rt.Exec(ctx, l, dbi, labdb.DumpArgv(lab.MySQLClientArgv(true, lab.DBName)), nil)
+	if err != nil || dump.ExitCode != 0 {
+		t.Fatalf("mysqldump: %v", err)
+	}
+	m, err := labdb.MySQLManifestOf(ctx, run, lab.MySQLClientArgv, dump.Stdout)
+	if err != nil || len(m.Tables) != 2 {
+		t.Fatalf("manifest %+v %v", m, err)
+	}
+	if err := c.Exec(ctx, "CREATE TABLE after_snapshot (id int); DELETE FROM items WHERE id = 2; DELETE FROM orders WHERE id = 3;"); err != nil {
+		t.Fatal(err)
+	}
+	count := func(sql string) string {
+		rows, err := c.QueryReadOnly(ctx, sql)
+		if err != nil || len(rows) != 1 {
+			t.Fatalf("%s: %v %v", sql, rows, err)
+		}
+		return fmt.Sprint(rows[0][0])
+	}
+	state := func() string {
+		return count("SELECT COUNT(*) FROM orders") + "/" + count("SELECT COUNT(*) FROM items") + "/" +
+			count("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'app' AND table_name = 'after_snapshot'")
+	}
+	before := state()
+	if before != "2/1/1" {
+		t.Fatalf("state before restores: %s", before)
+	}
+	half := dump.Stdout[:len(dump.Stdout)/2]
+	broken := append(append([]byte(nil), dump.Stdout...), []byte("\nINSERT INTO no_such_table VALUES (1);\n")...)
+	wrong := labdb.MySQLManifest{Tables: map[string]string{}}
+	for k, v := range m.Tables {
+		wrong.Tables[k] = v + "0"
+	}
+	for name, tc := range map[string]struct {
+		dump []byte
+		m    labdb.MySQLManifest
+	}{"truncated dump": {half, m}, "statement fails midway": {broken, m}, "manifest mismatch": {dump.Stdout, wrong}} {
+		if err := labdb.RestoreMySQL(ctx, run, lab.MySQLClientArgv, lab.DBName, tc.dump, tc.m); err == nil {
+			t.Fatalf("%s: restore reported success", name)
+		}
+		if got := state(); got != before {
+			t.Fatalf("%s: lab database changed by a failed restore: %s, want %s", name, got, before)
+		}
+	}
+	if err := labdb.RestoreMySQL(ctx, run, lab.MySQLClientArgv, lab.DBName, dump.Stdout, m); err != nil {
+		t.Fatalf("restore: %v", err)
+	}
+	if got := state(); got != "3/2/0" {
+		t.Fatalf("state after restore: %s", got)
+	}
+	if got := count("SELECT COUNT(*) FROM information_schema.schemata WHERE schema_name LIKE 'rl\\_restore%'"); got != "0" {
+		t.Fatalf("%s scratch databases left", got)
+	}
+	if err := c.Exec(ctx, "INSERT INTO items VALUES (3, 99);"); err == nil {
+		t.Fatal("foreign key lost by the swap")
+	}
+	if err := c.Exec(ctx, "INSERT INTO orders VALUES (4, 'd', 'new');"); err != nil {
+		t.Fatalf("lab user cannot write the restored tables: %v", err)
 	}
 }
