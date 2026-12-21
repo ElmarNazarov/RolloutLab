@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 
 	"go.yaml.in/yaml/v3"
@@ -29,29 +30,306 @@ func ValidateKubeContext(ctx string, server string) error {
 
 type obj = map[string]any
 
-// KubeObjects renders a lab manifest as Kubernetes objects: a dedicated namespace, default-deny
-// egress/ingress except intra-namespace, quotas, one Pod per replica (version-directed addressing)
-// and Services for infrastructure. Replicas are listed explicitly via `replicas`.
-func KubeObjects(m Manifest, replicas map[string]int) ([]obj, error) {
-	if err := m.Validate(); err != nil {
-		return nil, err
+// Labels used only by the Kubernetes lab (RL-FR-35).
+const (
+	// LabelNet is "on" while a pod is connected to the lab network; Partition sets it to "off",
+	// which leaves the pod selected only by the namespace default-deny policy (RL-FR-19).
+	LabelNet = "io.rolloutlab.net"
+	// LabelAlias selects the pod of one replica alias (e.g. api-v1-0).
+	LabelAlias = "io.rolloutlab.alias"
+	// LabelPod selects one pod (the in-lab name of a replica).
+	LabelPod = "io.rolloutlab.pod"
+)
+
+// KubeIDs is the numeric user and group a lab container runs as under restricted Pod Security.
+type KubeIDs struct {
+	UID int64 `json:"uid"`
+	GID int64 `json:"gid"`
+}
+
+// DefaultInfraIDs is the user of the official postgres, rabbitmq, redis, valkey and mysql images;
+// infrastructure images without a configured user run as it (RL-FR-35).
+var DefaultInfraIDs = KubeIDs{UID: 999, GID: 999}
+
+// KubeOptions shape the Kubernetes objects of a lab (RL-FR-35). They come from the worker's
+// server-side configuration, never from a project or an imported bundle.
+type KubeOptions struct {
+	// ImageUsers maps an image (repository without tag or digest, full reference, or digest) to the
+	// numeric user and group its container runs as. Infrastructure images without an entry run as
+	// DefaultInfraIDs; application images without an entry run as their image USER (which must be
+	// numeric and non-root: runAsNonRoot is always set).
+	ImageUsers map[string]KubeIDs
+	// WorkerNamespace and WorkerLabels identify the worker pods allowed to reach lab pods (traffic,
+	// oracle queries). Empty WorkerNamespace: no ingress from outside the lab namespace.
+	WorkerNamespace string
+	WorkerLabels    map[string]string
+	// PullPolicy of lab pods: Never (default; images must be present on the lab nodes) or IfNotPresent.
+	PullPolicy string
+}
+
+// ParseImageUsers parses "image=uid:gid[,image=uid:gid...]" (ROLLOUTLAB_KUBE_IMAGE_USERS). The uid
+// must be non-zero (restricted Pod Security); keys are image repositories, references or digests.
+func ParseImageUsers(s string) (map[string]KubeIDs, error) {
+	out := map[string]KubeIDs{}
+	for _, part := range strings.Split(s, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		k, v, ok := strings.Cut(part, "=")
+		u, g, ok2 := strings.Cut(v, ":")
+		if !ok || !ok2 || strings.TrimSpace(k) == "" {
+			return nil, domain.E(domain.CodeInvalidInput, "image user %q: want image=uid:gid", part)
+		}
+		uid, err1 := strconv.ParseInt(u, 10, 64)
+		gid, err2 := strconv.ParseInt(g, 10, 64)
+		if err1 != nil || err2 != nil || uid <= 0 || gid < 0 || uid > 1<<31-1 || gid > 1<<31-1 {
+			return nil, domain.E(domain.CodeInvalidInput, "image user %q: uid must be 1..2147483647 and gid 0..2147483647", part)
+		}
+		out[strings.TrimSpace(k)] = KubeIDs{UID: uid, GID: gid}
 	}
-	// Lab IDs may hold upper case, '.', '_' and 128 characters: the namespace is derived from a
-	// hash (DNS-1123, case-sensitive IDs never collide) and the raw ID is kept as an annotation.
-	ns := "rl-" + shortHash(m.LabID, 20)
+	return out, nil
+}
+
+// imageRepository strips the digest and tag of a reference ("postgres:17@sha256:..." -> "postgres").
+func imageRepository(ref string) string {
+	if i := strings.Index(ref, "@"); i >= 0 {
+		ref = ref[:i]
+	}
+	if i := strings.LastIndex(ref, ":"); i > strings.LastIndex(ref, "/") {
+		ref = ref[:i]
+	}
+	return ref
+}
+
+// idsFor returns the user a container runs as and whether one is set explicitly.
+func (o KubeOptions) idsFor(c ContainerDecl) (KubeIDs, bool) {
+	for _, k := range []string{c.Image, c.ImageRef, imageRepository(c.ImageRef), imageRepository(c.Image)} {
+		if k == "" {
+			continue
+		}
+		if ids, ok := o.ImageUsers[k]; ok {
+			return ids, true
+		}
+	}
+	if infraRole(c.Role) {
+		return DefaultInfraIDs, true
+	}
+	return KubeIDs{}, false
+}
+
+func (o KubeOptions) pullPolicy() string {
+	if o.PullPolicy == "IfNotPresent" {
+		return o.PullPolicy
+	}
+	return "Never"
+}
+
+func infraRole(role string) bool { return role == "database" || role == "broker" || role == "cache" }
+
+// KubeNamespace is the namespace of a lab. Lab IDs may hold upper case, '.', '_' and 128
+// characters: the namespace is derived from a hash (DNS-1123, case-sensitive IDs never collide)
+// and the raw ID is kept as an annotation.
+func KubeNamespace(labID string) string { return "rl-" + shortHash(labID, 20) }
+
+// kubeLabObjects are the per-lab objects created before any pod: the namespace with restricted
+// Pod Security enforced, a default-deny policy, the lab-network policy, a quota and the headless
+// service that gives pods their hostnames (RL-FR-11, RL-FR-35). leaseUnix 0 omits the lease label.
+func kubeLabObjects(m Manifest, o KubeOptions, leaseUnix int64) []obj {
+	ns := KubeNamespace(m.LabID)
 	labLbl := kubeLabelValue(m.LabID)
 	ann := obj{LabelLab: m.LabID, LabelProject: m.Project}
 	lbl := obj{LabelLab: labLbl, LabelProject: kubeLabelValue(m.Project)}
-	out := []obj{
-		{"apiVersion": "v1", "kind": "Namespace", "metadata": obj{"name": ns, "annotations": ann, "labels": obj{
-			LabelLab: labLbl, "pod-security.kubernetes.io/enforce": "restricted"}}},
-		{"apiVersion": "networking.k8s.io/v1", "kind": "NetworkPolicy", "metadata": obj{"name": "lab-isolation", "namespace": ns, "labels": lbl},
-			"spec": obj{"podSelector": obj{}, "policyTypes": []string{"Ingress", "Egress"},
-				"ingress": []obj{{"from": []obj{{"podSelector": obj{}}}}},
-				"egress":  []obj{{"to": []obj{{"podSelector": obj{}}}}, {"to": []obj{{"namespaceSelector": obj{"matchLabels": obj{"kubernetes.io/metadata.name": "kube-system"}}, "podSelector": obj{"matchLabels": obj{"k8s-app": "kube-dns"}}}}, "ports": []obj{{"protocol": "UDP", "port": 53}}}}}},
-		{"apiVersion": "v1", "kind": "ResourceQuota", "metadata": obj{"name": "lab-quota", "namespace": ns, "labels": lbl},
-			"spec": obj{"hard": obj{"pods": "64", "limits.memory": "16Gi", "limits.cpu": "16"}}},
+	nsLabels := obj{LabelLab: labLbl, LabelProject: kubeLabelValue(m.Project),
+		"pod-security.kubernetes.io/enforce": "restricted", "pod-security.kubernetes.io/enforce-version": "latest",
+		"pod-security.kubernetes.io/warn": "restricted", "pod-security.kubernetes.io/audit": "restricted"}
+	if leaseUnix > 0 {
+		nsLabels[LabelLease] = strconv.FormatInt(leaseUnix, 10)
 	}
+	onNet := obj{"matchLabels": obj{LabelNet: "on"}}
+	dns := obj{"to": []obj{{"namespaceSelector": obj{"matchLabels": obj{"kubernetes.io/metadata.name": "kube-system"}}, "podSelector": obj{"matchLabels": obj{"k8s-app": "kube-dns"}}}},
+		"ports": []obj{{"protocol": "UDP", "port": 53}, {"protocol": "TCP", "port": 53}}}
+	from := []obj{{"podSelector": onNet}}
+	if o.WorkerNamespace != "" {
+		wl := obj{}
+		for k, v := range o.WorkerLabels {
+			wl[k] = v
+		}
+		from = append(from, obj{"namespaceSelector": obj{"matchLabels": obj{"kubernetes.io/metadata.name": o.WorkerNamespace}}, "podSelector": obj{"matchLabels": wl}})
+	}
+	return []obj{
+		{"apiVersion": "v1", "kind": "Namespace", "metadata": obj{"name": ns, "annotations": ann, "labels": nsLabels}},
+		// Every pod is isolated; a pod gets connectivity only while it carries LabelNet=on.
+		{"apiVersion": "networking.k8s.io/v1", "kind": "NetworkPolicy", "metadata": obj{"name": "lab-default-deny", "namespace": ns, "labels": lbl},
+			"spec": obj{"podSelector": obj{}, "policyTypes": []string{"Ingress", "Egress"}}},
+		{"apiVersion": "networking.k8s.io/v1", "kind": "NetworkPolicy", "metadata": obj{"name": "lab-isolation", "namespace": ns, "labels": lbl},
+			"spec": obj{"podSelector": onNet, "policyTypes": []string{"Ingress", "Egress"},
+				"ingress": []obj{{"from": from}},
+				"egress":  []obj{{"to": []obj{{"podSelector": onNet}}}, dns}}},
+		{"apiVersion": "v1", "kind": "ResourceQuota", "metadata": obj{"name": "lab-quota", "namespace": ns, "labels": lbl},
+			"spec": obj{"hard": obj{"pods": "64", "limits.memory": "16Gi", "limits.cpu": "16", "services": "64"}}},
+		{"apiVersion": "v1", "kind": "Service", "metadata": obj{"name": "lab", "namespace": ns, "labels": lbl},
+			"spec": obj{"clusterIP": "None", "publishNotReadyAddresses": true, "selector": obj{LabelLab: labLbl}}},
+	}
+}
+
+// kubePodName is the pod (and hostname) of a container; services and workers get one per replica.
+func kubePodName(c ContainerDecl, index int) string {
+	if c.Role == "service" || c.Role == "worker" {
+		return dnsLabel(fmt.Sprintf("%s-%d", c.Name, index))
+	}
+	return dnsLabel(c.Name)
+}
+
+// kubeImageVolumes are the data directories of infrastructure images (their image VOLUMEs, which
+// the Kubernetes API cannot discover). The Docker lab reads them from the image (RL-FR-35).
+func kubeImageVolumes(c ContainerDecl) []string {
+	switch c.Role {
+	case "database":
+		return []string{kubePGMount}
+	case "broker":
+		return []string{"/var/lib/rabbitmq"}
+	case "cache":
+		return []string{"/data"}
+	}
+	return nil
+}
+
+// kubePod renders one lab pod under restricted Pod Security: non-root, no privilege escalation,
+// all capabilities dropped, RuntimeDefault seccomp, read-only root filesystem, no service account
+// token, and exactly the writable paths of the Docker lab as size-capped memory emptyDirs
+// (writablePaths; RL-FR-11, RL-NFR-12, RL-FR-35).
+func kubePod(m Manifest, c ContainerDecl, index int, alias string, o KubeOptions) obj {
+	ns := KubeNamespace(m.LabID)
+	labLbl := kubeLabelValue(m.LabID)
+	pod := kubePodName(c, index)
+	env := []obj{}
+	keys := make([]string, 0, len(c.Env))
+	for k := range c.Env {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		env = append(env, obj{"name": k, "value": c.Env[k]})
+	}
+	mem := c.MemoryMB
+	if mem == 0 {
+		mem = 512
+	}
+	sc := obj{"allowPrivilegeEscalation": false, "capabilities": obj{"drop": []string{"ALL"}}, "seccompProfile": obj{"type": "RuntimeDefault"},
+		"runAsNonRoot": true, "readOnlyRootFilesystem": true}
+	podSC := obj{"runAsNonRoot": true, "seccompProfile": obj{"type": "RuntimeDefault"}}
+	if ids, ok := o.idsFor(c); ok {
+		sc["runAsUser"], sc["runAsGroup"] = ids.UID, ids.GID
+		podSC["fsGroup"] = ids.GID
+	}
+	if c.Role == "database" {
+		// PGDATA is a subdirectory of the data mount so initdb can own it.
+		env = append(env, obj{"name": "PGDATA", "value": kubePGMount + "/pgdata"})
+	}
+	paths := writablePaths(c, kubeImageVolumes(c))
+	sorted := make([]string, 0, len(paths))
+	for p := range paths {
+		sorted = append(sorted, p)
+	}
+	sort.Strings(sorted)
+	var volumes, mounts []obj
+	for j, p := range sorted {
+		n := fmt.Sprintf("w%d", j)
+		volumes = append(volumes, obj{"name": n, "emptyDir": obj{"medium": "Memory", "sizeLimit": fmt.Sprintf("%dMi", paths[p])}})
+		mounts = append(mounts, obj{"name": n, "mountPath": p})
+	}
+	ctr := obj{"name": "main", "image": c.Image, "imagePullPolicy": o.pullPolicy(), "env": env, "securityContext": sc,
+		"resources": obj{"limits": obj{"memory": fmt.Sprintf("%dMi", mem), "cpu": fmt.Sprint(max(c.CPUs, 0.5))}}}
+	if len(mounts) > 0 {
+		ctr["volumeMounts"] = mounts
+	}
+	if len(c.Command) > 0 {
+		ctr["args"] = c.Command
+	}
+	podLabels := obj{LabelLab: labLbl, LabelRole: c.Role, "app": kubeLabelValue(c.Name), LabelNet: "on", LabelPod: pod}
+	if c.Service != "" {
+		podLabels[LabelService] = kubeLabelValue(c.Service)
+		podLabels[LabelVersion] = kubeLabelValue(c.Version)
+	}
+	if alias != "" {
+		podLabels[LabelAlias] = kubeLabelValue(alias)
+	}
+	spec := obj{"automountServiceAccountToken": false, "enableServiceLinks": false, "restartPolicy": "Never",
+		"hostname": pod, "subdomain": "lab", "securityContext": podSC, "containers": []obj{ctr}}
+	if len(volumes) > 0 {
+		spec["volumes"] = volumes
+	}
+	return obj{"apiVersion": "v1", "kind": "Pod",
+		"metadata": obj{"name": pod, "namespace": ns, "labels": podLabels, "annotations": obj{LabelLab: m.LabID}},
+		"spec":     spec}
+}
+
+// kubeAlias is one in-lab name and the selector of the pods it resolves to.
+type kubeAlias struct {
+	Name     string // declared alias
+	Service  string // Kubernetes service name (equal to Name when Name is a DNS-1035 label)
+	Selector obj
+}
+
+var dns1035 = regexp.MustCompile(`^[a-z]([a-z0-9-]{0,61}[a-z0-9])?$`)
+
+// kubeAliases are the in-lab names of a container, as on the Docker lab network: infrastructure
+// and fixed services by their declared name; replicas by "<svc>-<ver>-<i>", "<svc>-<ver>" and
+// "<svc>" (RL-FR-12, RL-FR-35).
+func kubeAliases(c ContainerDecl, index int) []kubeAlias {
+	if !(c.Role == "service" || c.Role == "worker") || isFixed(c) {
+		return []kubeAlias{{Name: c.Name, Service: kubeServiceName(c.Name), Selector: obj{"app": kubeLabelValue(c.Name)}}}
+	}
+	one := fmt.Sprintf("%s-%s-%d", c.Service, c.Version, index)
+	ver := c.Service + "-" + c.Version
+	return []kubeAlias{
+		{Name: one, Service: kubeServiceName(one), Selector: obj{LabelAlias: kubeLabelValue(one)}},
+		{Name: ver, Service: kubeServiceName(ver), Selector: obj{LabelService: kubeLabelValue(c.Service), LabelVersion: kubeLabelValue(c.Version)}},
+		{Name: c.Service, Service: kubeServiceName(c.Service), Selector: obj{LabelService: kubeLabelValue(c.Service)}},
+	}
+}
+
+// kubeServiceName keeps a DNS-1035 name and otherwise derives one; a derived name means peers
+// addressing the declared name do not resolve it (reported as UNKNOWN by the runtime).
+func kubeServiceName(s string) string {
+	if dns1035.MatchString(s) {
+		return s
+	}
+	n := dnsLabel(s)
+	if n[0] >= '0' && n[0] <= '9' {
+		n = "s" + n
+		if len(n) > 63 {
+			n = n[:63]
+		}
+	}
+	return n
+}
+
+// kubeService renders the headless service of an alias. Headless: DNS answers with pod IPs, so
+// partitions act on pod traffic directly and no port has to be declared.
+func kubeService(m Manifest, a kubeAlias, port int) obj {
+	spec := obj{"clusterIP": "None", "publishNotReadyAddresses": true, "selector": a.Selector}
+	if port > 0 {
+		spec["ports"] = []obj{{"port": port, "targetPort": port}}
+	}
+	return obj{"apiVersion": "v1", "kind": "Service", "metadata": obj{"name": a.Service, "namespace": KubeNamespace(m.LabID),
+		"labels": obj{LabelLab: kubeLabelValue(m.LabID), LabelProject: kubeLabelValue(m.Project)}, "annotations": obj{LabelAlias: a.Name}}, "spec": spec}
+}
+
+// KubeObjects renders a lab manifest as Kubernetes objects: a dedicated namespace, default-deny
+// egress/ingress except the lab network, quotas, one Pod per replica (version-directed addressing)
+// and headless Services for every in-lab name. Replicas are listed explicitly via `replicas`.
+func KubeObjects(m Manifest, replicas map[string]int) ([]obj, error) {
+	return KubeObjectsWith(m, replicas, KubeOptions{})
+}
+
+// KubeObjectsWith is KubeObjects with explicit options (worker identity, image users).
+func KubeObjectsWith(m Manifest, replicas map[string]int, o KubeOptions) ([]obj, error) {
+	if err := m.Validate(); err != nil {
+		return nil, err
+	}
+	out := kubeLabObjects(m, o, 0)
 	names := make([]string, 0, len(m.Containers))
 	byName := map[string]ContainerDecl{}
 	for _, c := range m.Containers {
@@ -59,6 +337,7 @@ func KubeObjects(m Manifest, replicas map[string]int) ([]obj, error) {
 		byName[c.Name] = c
 	}
 	sort.Strings(names)
+	seenSvc := map[string]bool{}
 	for _, n := range names {
 		c := byName[n]
 		count := 1
@@ -66,91 +345,22 @@ func KubeObjects(m Manifest, replicas map[string]int) ([]obj, error) {
 			count = replicas[c.Name]
 		}
 		for i := 0; i < count; i++ {
-			pod := dnsLabel(c.Name)
-			if c.Role == "service" || c.Role == "worker" {
-				pod = dnsLabel(fmt.Sprintf("%s-%d", c.Name, i))
+			aliases := kubeAliases(c, i)
+			alias := ""
+			if (c.Role == "service" || c.Role == "worker") && !isFixed(c) {
+				alias = aliases[0].Name
 			}
-			env := []obj{}
-			keys := make([]string, 0, len(c.Env))
-			for k := range c.Env {
-				keys = append(keys, k)
-			}
-			sort.Strings(keys)
-			for _, k := range keys {
-				env = append(env, obj{"name": k, "value": c.Env[k]})
-			}
-			mem := c.MemoryMB
-			if mem == 0 {
-				mem = 512
-			}
-			// Restricted PSA for every pod: non-root (infra images run as their own uid 999),
-			// no privilege escalation, all capabilities dropped, RuntimeDefault seccomp.
-			sc := obj{"allowPrivilegeEscalation": false, "capabilities": obj{"drop": []string{"ALL"}}, "seccompProfile": obj{"type": "RuntimeDefault"},
-				"runAsNonRoot": true}
-			podSC := obj{"runAsNonRoot": true, "seccompProfile": obj{"type": "RuntimeDefault"}}
-			var volumes, mounts []obj
-			infra := c.Role == "database" || c.Role == "broker" || c.Role == "cache"
-			// Read-only rootfs for every pod, infrastructure included; writable paths are
-			// size-capped emptyDirs (RL-FR-11, RL-NFR-12).
-			sc["readOnlyRootFilesystem"] = true
-			tmpPaths := append([]string{}, c.Tmpfs...)
-			if infra {
-				sc["runAsUser"], sc["runAsGroup"] = infraUID, infraUID
-				podSC["fsGroup"] = infraUID
-				tmpPaths = append(tmpPaths, kubeInfraWritable[c.Role]...)
-				tmpPaths = append(tmpPaths, infraRuntimeDirs[c.Role]...)
-				tmpPaths = append(tmpPaths, "/run")
-			}
-			if c.Role == "database" {
-				// Size-capped data directory; PGDATA is a subdirectory so initdb can own it.
-				volumes = append(volumes, obj{"name": "data", "emptyDir": obj{"sizeLimit": fmt.Sprintf("%dMi", dataTmpfsMB(c))}})
-				mounts = append(mounts, obj{"name": "data", "mountPath": kubePGMount})
-				env = append(env, obj{"name": "PGDATA", "value": kubePGMount + "/pgdata"})
-			}
-			seenPath := map[string]bool{}
-			for j, t := range tmpPaths {
-				if seenPath[t] {
-					continue
+			out = append(out, kubePod(m, c, i, alias, o))
+			for _, a := range aliases {
+				if !seenSvc[a.Service] {
+					seenSvc[a.Service] = true
+					out = append(out, kubeService(m, a, c.Port))
 				}
-				seenPath[t] = true
-				n := fmt.Sprintf("tmp%d", j)
-				volumes = append(volumes, obj{"name": n, "emptyDir": obj{"medium": "Memory", "sizeLimit": fmt.Sprintf("%dMi", DefaultTmpfsMB)}})
-				mounts = append(mounts, obj{"name": n, "mountPath": t})
 			}
-			ctr := obj{"name": "main", "image": c.Image, "env": env, "securityContext": sc,
-				"resources": obj{"limits": obj{"memory": fmt.Sprintf("%dMi", mem), "cpu": fmt.Sprint(max(c.CPUs, 0.5))}}}
-			if len(mounts) > 0 {
-				ctr["volumeMounts"] = mounts
-			}
-			if len(c.Command) > 0 {
-				ctr["args"] = c.Command
-			}
-			podLabels := obj{LabelLab: labLbl, LabelRole: c.Role, "app": kubeLabelValue(c.Name)}
-			if c.Service != "" {
-				podLabels[LabelService] = kubeLabelValue(c.Service)
-				podLabels[LabelVersion] = kubeLabelValue(c.Version)
-			}
-			spec := obj{"automountServiceAccountToken": false, "enableServiceLinks": false, "restartPolicy": "Never",
-				"hostname": pod, "subdomain": "lab", "securityContext": podSC, "containers": []obj{ctr}}
-			if len(volumes) > 0 {
-				spec["volumes"] = volumes
-			}
-			out = append(out, obj{"apiVersion": "v1", "kind": "Pod",
-				"metadata": obj{"name": pod, "namespace": ns, "labels": podLabels, "annotations": obj{LabelLab: m.LabID}},
-				"spec":     spec})
-		}
-		if c.Role == "database" || c.Role == "broker" || c.Role == "cache" || isFixed(c) {
-			out = append(out, obj{"apiVersion": "v1", "kind": "Service", "metadata": obj{"name": dnsLabel(c.Name), "namespace": ns, "labels": lbl},
-				"spec": obj{"selector": obj{"app": kubeLabelValue(c.Name)}, "ports": []obj{{"port": max(c.Port, 1), "targetPort": max(c.Port, 1)}}}})
 		}
 	}
-	out = append(out, obj{"apiVersion": "v1", "kind": "Service", "metadata": obj{"name": "lab", "namespace": ns, "labels": lbl},
-		"spec": obj{"clusterIP": "None", "selector": obj{LabelLab: labLbl}}})
 	return out, nil
 }
-
-// infraUID is the non-root uid of the official postgres, rabbitmq and redis images.
-const infraUID = 999
 
 const kubePGMount = "/var/lib/postgresql/data"
 
@@ -207,11 +417,4 @@ func KubeYAML(objs []obj) ([]byte, error) {
 		b.Write(y)
 	}
 	return []byte(b.String()), nil
-}
-
-// kubeInfraWritable are the data directories of infrastructure images (their image VOLUMEs, which
-// a pod spec cannot discover); the database data dir has its own sized mount.
-var kubeInfraWritable = map[string][]string{
-	"broker": {"/var/lib/rabbitmq"},
-	"cache":  {"/data"},
 }

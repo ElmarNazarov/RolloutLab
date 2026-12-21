@@ -36,15 +36,18 @@ const (
 )
 
 type ContainerDecl struct {
-	Name    string            `json:"name"`
-	Image   string            `json:"image"`
-	Role    string            `json:"role"`
-	Service string            `json:"service,omitempty"`
-	Version string            `json:"version,omitempty"`
-	Env     map[string]string `json:"env,omitempty"`
-	Command []string          `json:"command,omitempty"`
-	Port    int               `json:"port,omitempty"`
-	Health  string            `json:"health,omitempty"`
+	Name  string `json:"name"`
+	Image string `json:"image"`
+	// ImageRef is the declared image name the digest was pinned from. It only selects server-side
+	// per-image settings (KubeOptions.ImageUsers); the digest in Image is what runs (RL-FR-35).
+	ImageRef string            `json:"imageRef,omitempty"`
+	Role     string            `json:"role"`
+	Service  string            `json:"service,omitempty"`
+	Version  string            `json:"version,omitempty"`
+	Env      map[string]string `json:"env,omitempty"`
+	Command  []string          `json:"command,omitempty"`
+	Port     int               `json:"port,omitempty"`
+	Health   string            `json:"health,omitempty"`
 	// Protocol grpc makes readiness a grpc.health.v1 check instead of an HTTP probe (RL-FR-15).
 	Protocol string   `json:"protocol,omitempty"`
 	MemoryMB int      `json:"memoryMb,omitempty"`
@@ -409,13 +412,7 @@ var infraRuntimeDirs = map[string][]string{
 // tmpfs at most (RL-FR-11, RL-NFR-12).
 func containerSpec(l *Lab, c ContainerDecl, index int, aliases []string, imageVolumes []string) ContainerSpec {
 	name := containerName(l, c, index)
-	tmpfs := map[string]int{}
-	for _, t := range c.Tmpfs {
-		tmpfs[t] = DefaultTmpfsMB
-	}
-	for _, v := range imageVolumes {
-		tmpfs[v] = dataTmpfsMB(c)
-	}
+	tmpfs := writablePaths(c, imageVolumes)
 	spec := ContainerSpec{
 		Name: name, Image: c.Image, Env: c.Env, Cmd: c.Command, Network: l.Network, Aliases: aliases,
 		MemoryMB: c.MemoryMB, CPUs: c.CPUs, Tmpfs: tmpfs,
@@ -429,25 +426,10 @@ func containerSpec(l *Lab, c ContainerDecl, index int, aliases []string, imageVo
 		spec.User = KafkaUser
 		spec.TmpfsOwner = KafkaUser
 		spec.TmpfsExec = map[string]bool{kafkaNativeDir: true}
-		tmpfs[kafkaNativeDir] = kafkaNativeMB
-	case c.Role == "database" || c.Role == "broker" || c.Role == "cache":
+	case infraRole(c.Role) || isFixed(c):
+		// Infrastructure and out-of-scope services run third-party images unchanged; their
+		// entrypoints commonly chown a data dir and drop to an unprivileged user.
 		spec.CapAdd = dbCaps
-		for _, p := range infraRuntimeDirs[c.Role] {
-			if _, ok := tmpfs[p]; !ok {
-				tmpfs[p] = DefaultTmpfsMB / 4
-			}
-		}
-	default:
-		if isFixed(c) {
-			// Out-of-scope services run third-party images unchanged; their entrypoints commonly
-			// chown a data dir and drop to an unprivileged user (same need as infrastructure).
-			spec.CapAdd = dbCaps
-		}
-	}
-	for _, p := range []string{"/tmp", "/var/tmp", "/run", "/var/cache"} {
-		if _, ok := tmpfs[p]; !ok {
-			tmpfs[p] = DefaultTmpfsMB / 4
-		}
 	}
 	return spec
 }
@@ -459,6 +441,38 @@ func containerName(l *Lab, c ContainerDecl, index int) string {
 		name = fmt.Sprintf("%s-%d", name, index)
 	}
 	return name
+}
+
+// labScratchDirs are writable in every lab container, on both runtimes (RL-FR-11, RL-FR-35).
+var labScratchDirs = []string{"/tmp", "/var/tmp", "/run", "/var/cache"}
+
+// writablePaths is the one definition of the writable paths of a lab container and their size caps
+// in MiB, shared by the Docker lab (tmpfs mounts) and the Kubernetes lab (memory emptyDirs): the
+// paths the workload declares writable, every image VOLUME (data cap), the role's runtime dirs and
+// the scratch dirs. Everything else is on a read-only root filesystem (RL-FR-11, RL-NFR-12, RL-FR-35).
+func writablePaths(c ContainerDecl, imageVolumes []string) map[string]int {
+	paths := map[string]int{}
+	for _, t := range c.Tmpfs {
+		paths[t] = DefaultTmpfsMB
+	}
+	for _, v := range imageVolumes {
+		paths[v] = dataTmpfsMB(c)
+	}
+	var extra []string
+	switch {
+	case c.Engine == EngineKafka:
+		// The broker's native codec directory has its own cap (RL-FR-16).
+		paths[kafkaNativeDir] = kafkaNativeMB
+	case infraRole(c.Role):
+		extra = append(extra, infraRuntimeDirs[c.Role]...)
+	}
+	extra = append(extra, labScratchDirs...)
+	for _, p := range extra {
+		if _, ok := paths[p]; !ok {
+			paths[p] = DefaultTmpfsMB / 4
+		}
+	}
+	return paths
 }
 
 func (d *DockerRuntime) start(ctx context.Context, l *Lab, c ContainerDecl, index int, aliases []string) (*Instance, error) {
