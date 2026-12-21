@@ -45,6 +45,10 @@
   limits of a lab (a 2-CPU database and 1-CPU replicas), so a second replica stayed Pending on a
   4-CPU node and the rehearsal ended `INFRA_ERROR`. A pod that does not run in time is still
   `INCONCLUSIVE`; the error now carries the scheduler condition and the container waiting reason.
+- D16: campaign results carry `labRuntime` (the `Name()` of the runtime that ran the rehearsals;
+  absent when no lab ran); before, only the evidence bundle's environment named it. The kind end-to-end
+  requires `labRuntime == kube` and watches lab namespaces, failing unless at least one `rl-*`
+  namespace was created during the rehearsal and none is left afterwards.
 - D15: Kafka and Memcached infrastructure run in the kube lab with the Docker lab's settings: the
   apache/kafka broker as its own user 1000:1000 (`fsGroup` owns its memory volumes, the counterpart of
   the Docker tmpfs owner), with the image VOLUMEs (`/var/lib/kafka/data`, `/etc/kafka/secrets`,
