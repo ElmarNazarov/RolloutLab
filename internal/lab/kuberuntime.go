@@ -625,16 +625,36 @@ func (k *KubeRuntime) Heal(ctx context.Context, l *Lab, in *Instance) error {
 	return k.setNet(ctx, l, in, "on")
 }
 
-// errKubeNoFreeze: the Kubernetes API cannot pause a pod, so stall faults are UNSUPPORTED on the
-// kube lab, never silently skipped (RL-FR-19). Delay faults use the delay proxy (SetLatency).
-const errKubeNoFreeze = "the kube lab cannot freeze a pod (the Kubernetes API has no pause); stall faults are unsupported on this runtime"
+// StallsThroughProxy: the Kubernetes API cannot pause a pod, so the kube lab stalls a target in its
+// delay proxy pod instead (mode stall holds every forwarded chunk, both directions, new connections
+// included). Unlike a pause, the target's own processes keep running and its outbound traffic is
+// not held; peers reaching it through its in-lab names hang as with a pause (RL-FR-19, RL-FR-35).
+func (k *KubeRuntime) StallsThroughProxy() bool { return true }
 
-func (k *KubeRuntime) Freeze(context.Context, *Lab, *Instance) error {
-	return domain.E(domain.CodeUnsupported, "%s", errKubeNoFreeze)
+// Freeze stalls the target in its delay proxy pod. A target without a proxy (no stall or delay fault
+// declared for it, no proxy image, or a proxy that never listened) is UNSUPPORTED with the reason,
+// never silently skipped (RL-FR-19).
+func (k *KubeRuntime) Freeze(ctx context.Context, l *Lab, in *Instance) error {
+	return k.setMode(ctx, l, in, proxy.ModeStall)
 }
 
-func (k *KubeRuntime) Thaw(context.Context, *Lab, *Instance) error {
-	return domain.E(domain.CodeUnsupported, "%s", errKubeNoFreeze)
+// Thaw releases a stalled target: its proxy forwards again and delivers the held chunks in order.
+func (k *KubeRuntime) Thaw(ctx context.Context, l *Lab, in *Instance) error {
+	return k.setMode(ctx, l, in, proxy.ModeForward)
+}
+
+func (k *KubeRuntime) setMode(ctx context.Context, l *Lab, in *Instance, mode string) error {
+	if in.Proxy == nil {
+		return domain.E(domain.CodeUnsupported, "the kube lab stalls a pod in its delay proxy (the Kubernetes API has no pause): %s", proxyAbsence(l, in))
+	}
+	r, err := k.Exec(ctx, l, in.Proxy, []string{k.Opts.proxyCommand(), "mode", mode}, nil)
+	if err != nil {
+		return err
+	}
+	if r.ExitCode != 0 {
+		return domain.E(domain.CodeInternal, "set mode %s on %s: exit %d: %s", mode, in.Proxy.Name, r.ExitCode, tail(string(r.Stderr), 200))
+	}
+	return nil
 }
 
 // Down deletes the lab namespace; Kubernetes removes everything in it.

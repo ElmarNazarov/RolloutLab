@@ -52,8 +52,9 @@ func NewEnv(in EnvInput) (*Env, []Excluded, []string, error) {
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	// Delay fault targets start behind a lab-owned delay proxy (RL-FR-19).
-	notes = append(notes, frontDelayTargets(&m, w.Faults)...)
+	// Delay fault targets start behind a lab-owned delay proxy (RL-FR-19), and so do stall targets on
+	// a runtime that stalls in the proxy (the kube lab, RL-FR-35).
+	notes = append(notes, frontProxyTargets(&m, w.Faults, lab.StallsThroughProxy(in.Runtime))...)
 	if in.Spec.Runtime == "compose-pg-rabbitmq" && !hasEngine(m, lab.EngineRabbitMQ) {
 		// The profile promises a broker; without one, event delivery was never rehearsed (RL-FR-16).
 		notes = append(notes, lab.UnknownNotePrefix+"out-of-scope broker rabbitmq: runtime compose-pg-rabbitmq but the topology declares no RabbitMQ broker; events are not delivered in the lab")

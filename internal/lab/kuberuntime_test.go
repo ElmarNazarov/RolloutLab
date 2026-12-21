@@ -346,12 +346,70 @@ func TestKubeRuntimePartitionHealFreeze(t *testing.T) {
 	if err := k.Heal(ctx, l, in); err != nil || net() != "on" {
 		t.Fatalf("heal: %v %q", err, net())
 	}
+	// Without a delay proxy in front of it, a stall cannot be injected on the kube lab: UNSUPPORTED
+	// with the reason, never skipped.
 	for _, f := range []func(context.Context, *Lab, *Instance) error{k.Freeze, k.Thaw} {
-		if err := f(ctx, l, in); domain.CodeOf(err) != domain.CodeUnsupported {
-			t.Fatalf("freeze/thaw must be UNSUPPORTED, got %v", err)
+		if err := f(ctx, l, in); domain.CodeOf(err) != domain.CodeUnsupported || !strings.Contains(err.Error(), "delay proxy") {
+			t.Fatalf("freeze/thaw of an unproxied pod must be UNSUPPORTED with the reason, got %v", err)
 		}
 	}
 }
+
+// RL-FR-19, RL-FR-35: the kube lab stalls a target by switching its delay proxy pod to mode stall
+// (every forwarded chunk is held) and releases it with mode forward, both by a fixed argv exec; a
+// proxy that refuses the mode is an error (never reported as stalled); the runtime declares that
+// its stalls go through the proxy, also behind wrapping runtimes.
+func TestKubeRuntimeStallThroughProxy(t *testing.T) {
+	k, _, ex := kubeFake(t, nil)
+	k.Opts.ProxyImage = "rolloutlab/rolloutlab:dev"
+	ctx := context.Background()
+	m := warehouseManifest(t)
+	for i := range m.Containers {
+		if m.Containers[i].Name == "api-new" {
+			m.Containers[i].LatencyProxy = true
+		}
+	}
+	l, err := k.Up(ctx, m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in, err := k.StartReplica(ctx, l, "api-new", 0)
+	if err != nil || in.Proxy == nil {
+		t.Fatalf("proxied replica: %v %+v", err, in)
+	}
+	if err := k.Freeze(ctx, l, in); err != nil {
+		t.Fatal(err)
+	}
+	if last := ex.calls[len(ex.calls)-1]; last != l.Network+"/"+in.Proxy.ID+"/main:"+DefaultProxyCommand+" mode stall" {
+		t.Fatalf("stall exec %s", last)
+	}
+	if err := k.Thaw(ctx, l, in); err != nil {
+		t.Fatal(err)
+	}
+	if last := ex.calls[len(ex.calls)-1]; last != l.Network+"/"+in.Proxy.ID+"/main:"+DefaultProxyCommand+" mode forward" {
+		t.Fatalf("release exec %s", last)
+	}
+	ex.code = func(pod string, argv []string) int {
+		if len(argv) > 1 && argv[1] == "mode" {
+			return 2
+		}
+		return 0
+	}
+	if err := k.Freeze(ctx, l, in); err == nil || domain.CodeOf(err) == domain.CodeUnsupported {
+		t.Fatalf("a refused stall must be an error, got %v", err)
+	}
+	if !StallsThroughProxy(k) || StallsThroughProxy(&DockerRuntime{}) || StallsThroughProxy(nil) {
+		t.Fatal("stall mode per runtime")
+	}
+	if !StallsThroughProxy(wrappedRuntime{k}) || StallsThroughProxy(wrappedRuntime{&DockerRuntime{}}) {
+		t.Fatal("a wrapping runtime must report the stall mode of the runtime it wraps")
+	}
+}
+
+// wrappedRuntime wraps a runtime like the campaign's note collector does.
+type wrappedRuntime struct{ Runtime }
+
+func (w wrappedRuntime) Unwrap() Runtime { return w.Runtime }
 
 // RL-FR-11: a pod that cannot start (image not on the node, crash) fails Up with the reason and
 // the lab is torn down; infrastructure that never answers is INCONCLUSIVE, not ready.
