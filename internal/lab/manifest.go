@@ -336,21 +336,34 @@ func Build(labID, project string, inv *inventory.Inventory, images map[string]st
 			c.Port = 5672
 			// Broker URLs are rewritten to this identity (labURL).
 			c.Env = map[string]string{"RABBITMQ_DEFAULT_USER": DBUser, "RABBITMQ_DEFAULT_PASS": LabSecretValue}
-			if imageIs(s.Image, "rabbitmq") {
+			if isApacheKafka(s.Image) {
+				// Single-node KRaft broker on the lab network (RL-FR-16): broker and controller in
+				// one process, replication factor 1; the entrypoint renders its configuration into
+				// a tmpfs (the rootfs is read-only) and the data directory is a capped tmpfs.
+				c.Engine = EngineKafka
+				c.Port = KafkaPort
+				c.MemoryMB = 1536
+				c.Env = kafkaEnv(c.Name)
+				c.Tmpfs = append(c.Tmpfs, kafkaWritable...)
+			} else if imageIs(s.Image, "rabbitmq") {
 				// The management API delivers workload events to lab channels (RL-FR-16). The
 				// plugins file lives on the data tmpfs: the root filesystem is read-only.
 				c.Engine = EngineRabbitMQ
 				c.Env["RABBITMQ_ENABLED_PLUGINS_FILE"] = "/var/lib/rabbitmq/enabled_plugins"
 				c.Env["RABBITMQ_ENABLED_PLUGINS"] = "rabbitmq_management"
 			} else {
-				notes = append(notes, fmt.Sprintf(UnknownNotePrefix+"out-of-scope broker %s (image %s) is not a RabbitMQ broker: lab events are not delivered to it", s.Name, s.Image))
+				notes = append(notes, fmt.Sprintf(UnknownNotePrefix+"out-of-scope broker %s (image %s) is neither a RabbitMQ nor an apache/kafka broker: lab events are not delivered to it", s.Name, s.Image))
 			}
 		case "cache":
 			c.Port = 6379
-			if imageIs(s.Image, "redis") || imageIs(s.Image, "valkey") {
+			switch {
+			case imageIs(s.Image, "redis") || imageIs(s.Image, "valkey"):
 				c.Engine = EngineRedis
-			} else {
-				notes = append(notes, fmt.Sprintf(UnknownNotePrefix+"out-of-scope cache %s (image %s) is not a Redis-protocol cache: flag mirroring and invalidation are not exercised", s.Name, s.Image))
+			case imageIs(s.Image, "memcached"):
+				c.Engine = EngineMemcached
+				c.Port = MemcachedPort
+			default:
+				notes = append(notes, fmt.Sprintf(UnknownNotePrefix+"out-of-scope cache %s (image %s) is neither a Redis-protocol cache nor Memcached: seeding, flag mirroring and invalidation are not exercised", s.Name, s.Image))
 			}
 		}
 		m.Containers = append(m.Containers, c)
@@ -406,6 +419,29 @@ func imageIs(ref, repo string) bool {
 		r = r[:i]
 	}
 	return r == repo
+}
+
+// imageRepo returns the repository path of an image reference without registry host, tag or
+// digest, e.g. "docker.io/apache/kafka:3.9.0" is "apache/kafka".
+func imageRepo(ref string) string {
+	r := strings.ToLower(ref)
+	if i := strings.Index(r, "@"); i >= 0 {
+		r = r[:i]
+	}
+	if i := strings.LastIndex(r, ":"); i > strings.LastIndex(r, "/") {
+		r = r[:i]
+	}
+	if parts := strings.SplitN(r, "/", 2); len(parts) == 2 && (strings.ContainsAny(parts[0], ".:") || parts[0] == "localhost") {
+		r = parts[1]
+	}
+	return r
+}
+
+// isApacheKafka reports the Apache Kafka images whose entrypoint the lab knows how to harden
+// (RL-FR-16). Other Kafka-compatible images stay UNKNOWN.
+func isApacheKafka(ref string) bool {
+	r := imageRepo(ref)
+	return r == "apache/kafka" || r == "apache/kafka-native"
 }
 
 // scratch is /tmp plus the paths the workload declares writable (RL-FR-11): each becomes a

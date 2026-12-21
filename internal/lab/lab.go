@@ -60,8 +60,10 @@ type ContainerDecl struct {
 
 // Infrastructure engines the lab drives (RL-FR-16, RL-FR-17).
 const (
-	EngineRabbitMQ = "rabbitmq"
-	EngineRedis    = "redis"
+	EngineRabbitMQ  = "rabbitmq"
+	EngineRedis     = "redis"
+	EngineKafka     = "kafka"
+	EngineMemcached = "memcached"
 )
 
 type Manifest struct {
@@ -420,8 +422,12 @@ func containerSpec(l *Lab, c ContainerDecl, index int, aliases []string, imageVo
 		Labels: labels(l.Manifest, l.LeaseEnd, map[string]string{LabelRole: c.Role, LabelService: c.Service, LabelVersion: c.Version}),
 	}
 	spec.ReadOnly = true
-	switch c.Role {
-	case "database", "broker", "cache":
+	switch {
+	case c.Engine == EngineKafka:
+		// The Kafka image needs no privilege drop: it runs as its own non-root user from the start
+		// and writes only its tmpfs configuration, log and data directories (RL-FR-16, RL-FR-11).
+		spec.User = KafkaUser
+	case c.Role == "database" || c.Role == "broker" || c.Role == "cache":
 		spec.CapAdd = dbCaps
 		for _, p := range infraRuntimeDirs[c.Role] {
 			if _, ok := tmpfs[p]; !ok {
@@ -533,7 +539,7 @@ func (d *DockerRuntime) waitReady(ctx context.Context, l *Lab, in *Instance, c C
 			// services connect to them at start-up (RL-FR-16, RL-FR-17). Fixed argv, no shell.
 			ok := true
 			for _, a := range argv {
-				if r, err := d.C.ExecAs(ctx, in.ID, execUser(c.Engine, a), a, nil, nil); err != nil || r.ExitCode != 0 {
+				if r, err := d.C.ExecAs(ctx, in.ID, execUser(c.Engine, a), a, engineExecEnv(c.Engine), nil); err != nil || r.ExitCode != 0 {
 					ok = false
 					break
 				}
@@ -560,6 +566,18 @@ func engineReady(engine string) [][]string {
 		return [][]string{{"rabbitmq-diagnostics", "-q", "check_running"}, {"rabbitmq-diagnostics", "-q", "check_port_listener", strconv.Itoa(BrokerAdminPort)}}
 	case EngineRedis:
 		return [][]string{{"redis-cli", "-h", "127.0.0.1", "ping"}}
+	case EngineKafka:
+		return [][]string{{"/opt/kafka/bin/kafka-broker-api-versions.sh", "--bootstrap-server", "localhost:" + strconv.Itoa(KafkaPort)}}
+	}
+	// Memcached ships no client: it is ready once running; the lab's client retries its first dial.
+	return nil
+}
+
+// engineExecEnv is the environment of readiness execs. Kafka CLI tools start a JVM of their own
+// inside the broker's memory limit, so they get a small heap instead of the broker's.
+func engineExecEnv(engine string) []string {
+	if engine == EngineKafka {
+		return []string{"KAFKA_HEAP_OPTS=-Xmx128m -Xms32m"}
 	}
 	return nil
 }
