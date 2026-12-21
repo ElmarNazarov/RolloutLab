@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/rolloutlab/rolloutlab/internal/domain"
 	"github.com/rolloutlab/rolloutlab/internal/inventory"
 	"github.com/rolloutlab/rolloutlab/internal/releases"
 )
@@ -50,6 +51,9 @@ func TestGoReferenceAppManifest(t *testing.T) {
 		t.Fatalf("broker engine %q", byName["queue"].Engine)
 	}
 	w := byName["worker-new"]
+	if w.Port == 0 || w.Health != "/healthz" {
+		t.Fatalf("the worker must declare a readiness endpoint the lab can probe: %+v", w)
+	}
 	if w.Role != "worker" || w.Env["DATABASE_URL"] != DSN() || strings.Contains(w.Env["AMQP_URL"], "app-lab-only") || !strings.Contains(w.Env["AMQP_URL"], LabSecretValue+"@queue:5672") {
 		t.Fatalf("worker template: %+v", w)
 	}
@@ -65,5 +69,32 @@ func TestNestJSReferenceAppManifest(t *testing.T) {
 		if c.Name == "api-old" && (c.Port != 8000 || c.Health != "/healthz" || c.Env["DATABASE_URL"] != DSN()) {
 			t.Fatalf("api template: %+v", c)
 		}
+	}
+}
+
+// RL-FR-11: every replica under test is probed for readiness over HTTP, so an in-scope service or
+// worker without a declared port is refused when the manifest is built (UNSUPPORTED, naming the
+// label to add) instead of failing as "did not become healthy" after the probe deadline.
+func TestBuildRejectsPortlessReplica(t *testing.T) {
+	reg, err := releases.LoadDir("../../examples/warehouse-go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	inv, err := inventory.Build(reg, reg.Releases["release.yaml"], inventory.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range inv.Services {
+		if inv.Services[i].Name == "worker" {
+			inv.Services[i].Port, inv.Services[i].Health = 0, ""
+		}
+	}
+	imgs := map[string]string{}
+	for _, im := range reg.Project.Images {
+		imgs[im.Image] = fakeDigest
+	}
+	_, _, err = Build("lab-test-1", reg.Project.ID, inv, imgs, 600)
+	if domain.CodeOf(err) != domain.CodeUnsupported || !strings.Contains(err.Error(), "worker") || !strings.Contains(err.Error(), "rolloutlab.io/port") {
+		t.Fatalf("portless worker: %v", err)
 	}
 }

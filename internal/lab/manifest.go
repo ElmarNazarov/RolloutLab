@@ -331,6 +331,11 @@ func Build(labID, project string, inv *inventory.Inventory, images map[string]st
 		m.Containers = append(m.Containers, c)
 	}
 	for _, s := range inv.Services {
+		if s.Port <= 0 {
+			// RL-FR-11: replicas under test are probed for readiness over HTTP; without a port the
+			// probe can never succeed, so refuse the manifest instead of waiting for a deadline.
+			return m, nil, domain.E(domain.CodeUnsupported, "%s %s declares no rolloutlab.io/port: the lab probes readiness over HTTP (add rolloutlab.io/port and rolloutlab.io/health)", s.Kind, s.Name)
+		}
 		for _, side := range []struct {
 			label, image string
 			env          map[string]string
