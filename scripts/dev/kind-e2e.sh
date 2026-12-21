@@ -57,6 +57,10 @@ if [ "${ROLLOUTLAB_KIND_SKIP_BUILD:-0}" != 1 ]; then
   docker build -q -t rolloutlab-example/warehouse-api:v2 examples/warehouse/app/v2
 fi
 docker pull -q "$PG_IMAGE"
+# A pulled multi-platform image keeps an index whose other platforms have no local content, which
+# kind's "ctr images import --all-platforms" refuses ("content digest ... not found"). Rebuilding it
+# FROM itself yields a single-platform image under the same name, like the locally built images.
+printf 'FROM %s\n' "$PG_IMAGE" | docker build -q -t "$PG_IMAGE" - >/dev/null
 step "load images"
 kind load docker-image --name "$CLUSTER" rolloutlab/rolloutlab:dev rolloutlab-example/warehouse-api:v1 rolloutlab-example/warehouse-api:v2 "$PG_IMAGE"
 
