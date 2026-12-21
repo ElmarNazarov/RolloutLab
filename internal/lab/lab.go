@@ -48,8 +48,9 @@ type ContainerDecl struct {
 	MemoryMB int               `json:"memoryMb,omitempty"`
 	CPUs     float64           `json:"cpus,omitempty"`
 	Tmpfs    []string          `json:"tmpfs,omitempty"`
-	// Engine names infrastructure the launcher can drive (EngineRabbitMQ, EngineRedis); empty for
-	// anything else, which is started but never exercised beyond reachability.
+	// Engine names infrastructure the launcher can drive (EnginePostgres, EngineMySQL,
+	// EngineRabbitMQ, EngineRedis); empty for anything else, which is started but never exercised
+	// beyond reachability.
 	Engine string `json:"engine,omitempty"`
 	// LatencyProxy starts every instance behind a lab-owned delay proxy (delay faults, RL-FR-19).
 	LatencyProxy bool `json:"latencyProxy,omitempty"`
@@ -514,13 +515,16 @@ func (d *DockerRuntime) waitReady(ctx context.Context, l *Lab, in *Instance, c C
 			return domain.E(domain.CodeInternal, "%s exited (%d): %s", in.Name, ci.State.ExitCode, tail(logs, 600))
 		}
 		if c.Role == "database" {
-			r, err := d.C.Exec(ctx, in.ID, []string{"pg_isready", "-q", "-h", "127.0.0.1", "-U", DBUser}, nil, nil)
-			if err == nil && r.ExitCode == 0 {
-				// pg_isready can succeed during the init restart; require a real query.
-				q, err := d.C.Exec(ctx, in.ID, []string{"psql", "-h", "127.0.0.1", "-U", DBUser, "-d", DBName, "-tAc", "select 1"}, nil, nil)
-				if err == nil && q.ExitCode == 0 {
-					return nil
+			// Fixed argv per engine (RL-FR-11, RL-FR-13); every probe must answer.
+			ok := true
+			for _, a := range databaseReady(c.Engine) {
+				if r, err := d.C.Exec(ctx, in.ID, a, nil, nil); err != nil || r.ExitCode != 0 {
+					ok = false
+					break
 				}
+			}
+			if ok {
+				return nil
 			}
 		} else if argv := engineReady(c.Engine); argv != nil {
 			// Engines the lab drives are ready only when they answer, not when the process started:
@@ -719,6 +723,16 @@ func (d *DockerRuntime) Down(ctx context.Context, l *Lab) error {
 	}
 	if l.Attached != "" {
 		_ = d.C.NetworkDisconnect(ctx, l.Network, l.Attached)
+	}
+	// Runner networks a killed worker left behind (RL-FR-13, RL-FR-34).
+	if nets, err := d.C.NetworkList(ctx, LabelLab+"="+l.ID); err == nil {
+		for _, n := range nets {
+			if n.Name != l.Network && strings.HasPrefix(n.Name, l.Network+"-mig-") {
+				if err := d.C.NetworkRemove(ctx, n.ID); err != nil {
+					errs = append(errs, err.Error())
+				}
+			}
+		}
 	}
 	if err := d.C.NetworkRemove(ctx, l.Network); err != nil {
 		errs = append(errs, err.Error())
