@@ -258,10 +258,9 @@ func TestDestructiveEffects(t *testing.T) {
 	}
 }
 
-// RL-FR-04, RL-FR-10: a source file above releases.MaxFileBytes is not
-// statically analysed; it must be reported as an inventory Unknown naming the file and service,
-// never fed to the scanner as empty content (which would silently drop its field usage).
-func TestOversizedSourceFileReportedAsUnknown(t *testing.T) {
+// copyWarehouse copies the example project into a temp dir for tests that add source files.
+func copyWarehouse(t *testing.T) string {
+	t.Helper()
 	dir := t.TempDir()
 	src := "../../examples/warehouse"
 	err := filepath.WalkDir(src, func(p string, d fs.DirEntry, err error) error {
@@ -282,8 +281,23 @@ func TestOversizedSourceFileReportedAsUnknown(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	big := make([]byte, releases.MaxFileBytes+1)
-	copy(big, "SELECT status FROM orders;\n")
+	return dir
+}
+
+// buildWithSourceFile adds app/v2/huge_queries.py of the given size (SQL first, padding after) under the
+// given file cap and returns the inventory.
+func buildWithSourceFile(t *testing.T, size, cap int64) *Inventory {
+	t.Helper()
+	if err := releases.SetSourceLimits(releases.SourceLimits{MaxFileBytes: cap, MaxTreeBytes: 256 << 20}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = releases.SetSourceLimits(releases.DefaultSourceLimits()) })
+	dir := copyWarehouse(t)
+	big := make([]byte, size)
+	for i := range big {
+		big[i] = ' '
+	}
+	copy(big, "Q = \"SELECT status FROM orders\"\n")
 	if err := os.WriteFile(filepath.Join(dir, "app", "v2", "huge_queries.py"), big, 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -295,18 +309,67 @@ func TestOversizedSourceFileReportedAsUnknown(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	found := false
+	return inv
+}
+
+func hugeUnknown(inv *Inventory) (reason string, wrongVersion bool) {
 	for _, u := range inv.Unknowns {
-		if u.Subject == "service:api@new" && strings.Contains(u.Reason, "app/v2/huge_queries.py") &&
-			strings.Contains(u.Reason, "exceeds MaxFileBytes") && strings.Contains(u.Reason, "not statically analysed") {
-			found = true
+		if u.Subject == "service:api@new" && strings.Contains(u.Reason, "app/v2/huge_queries.py") {
+			reason = u.Reason
 		}
 		if u.Subject == "service:api@old" && strings.Contains(u.Reason, "huge_queries.py") {
-			t.Fatalf("oversized file attributed to the wrong version: %+v", u)
+			wrongVersion = true
 		}
 	}
-	if !found {
-		t.Fatalf("oversized source file not reported as an unknown: %+v", inv.Unknowns)
+	return reason, wrongVersion
+}
+
+func requires(inv *Inventory, svc, version, item string) bool {
+	for _, u := range inv.Usage {
+		if u.Service == svc && u.Version == version && slices.Contains(u.Requires, item) {
+			return true
+		}
+	}
+	return false
+}
+
+// RL-FR-27, RL-FR-04, RL-FR-10: a source file above the analysis cap is not statically analysed; it must
+// be reported as an inventory Unknown naming the file, the service version and the cap, never fed to the
+// scanner as empty content (which would silently drop its field usage). One byte above the cap is
+// enough; the file at the cap is analysed (TestLargeSourceFileAnalysed).
+func TestOversizedSourceFileReportedAsUnknown(t *testing.T) {
+	const cap = 1 << 20
+	inv := buildWithSourceFile(t, cap+1, cap)
+	reason, wrong := hugeUnknown(inv)
+	if wrong {
+		t.Fatal("oversized file attributed to the wrong version")
+	}
+	if !strings.Contains(reason, "exceeds the source file analysis limit (1048576 bytes)") ||
+		!strings.Contains(reason, "not statically analysed") {
+		t.Fatalf("oversized source file not reported as an unknown with its limit: %q", reason)
+	}
+	if requires(inv, "api", "new", "col:orders.status") {
+		t.Fatal("usage of a file that was not analysed leaked into the inventory")
+	}
+}
+
+// RL-FR-27: files just below and at the cap, and one far above the previous 4 MiB threshold, are
+// analysed, so their field usage is in the inventory and nothing is reported unknown for them.
+func TestLargeSourceFileAnalysed(t *testing.T) {
+	for name, tc := range map[string]struct{ size, cap int64 }{
+		"below the cap":            {1<<20 - 1, 1 << 20},
+		"at the cap":               {1 << 20, 1 << 20},
+		"above 4 MiB, default cap": {5 << 20, releases.DefaultSourceLimits().MaxFileBytes},
+	} {
+		t.Run(name, func(t *testing.T) {
+			inv := buildWithSourceFile(t, tc.size, tc.cap)
+			if reason, _ := hugeUnknown(inv); reason != "" {
+				t.Fatalf("analysed file reported unknown: %q", reason)
+			}
+			if !requires(inv, "api", "new", "col:orders.status") {
+				t.Fatalf("usage from the large file is missing: %+v", inv.Usage)
+			}
+		})
 	}
 }
 

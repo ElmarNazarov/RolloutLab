@@ -14,6 +14,7 @@ import (
 	"github.com/rolloutlab/rolloutlab/internal/bundle"
 	"github.com/rolloutlab/rolloutlab/internal/domain"
 	"github.com/rolloutlab/rolloutlab/internal/plugins"
+	"github.com/rolloutlab/rolloutlab/internal/releases"
 )
 
 // RL-NFR-20, RL-FR-36, RL-NFR-09: when the metadata DSN is supplied
@@ -103,6 +104,49 @@ func TestOpenReleasesStoreLockOnLaterFailure(t *testing.T) {
 func TestErrLabOutsideContainerPointsToDoctor(t *testing.T) {
 	if !strings.Contains(ErrLabOutsideContainer.Error(), "rolloutlab doctor --require-lab") {
 		t.Fatalf("message does not mention the doctor check: %v", ErrLabOutsideContainer)
+	}
+}
+
+// RL-FR-27, RL-T-02: the source file and tree caps come from the server environment, are validated at
+// startup and applied to the release reader; an invalid value refuses startup and changes nothing.
+func TestSourceLimitsFromEnv(t *testing.T) {
+	t.Cleanup(func() { _ = releases.SetSourceLimits(releases.DefaultSourceLimits()) })
+	open := func(file, tree string) (*Plane, error) {
+		t.Setenv("ROLLOUTLAB_DATABASE_URL", "")
+		t.Setenv("ROLLOUTLAB_DATABASE_URL_FILE", "")
+		t.Setenv("ROLLOUTLAB_MAX_SOURCE_FILE_BYTES", file)
+		t.Setenv("ROLLOUTLAB_MAX_SOURCE_TREE_BYTES", tree)
+		return Open(context.Background(), Config{DataDir: t.TempDir(), NoLab: true, PlannerPath: "/nonexistent"})
+	}
+	p, err := open("", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = p.Close()
+	if got := releases.CurrentSourceLimits(); got != releases.DefaultSourceLimits() {
+		t.Fatalf("defaults not applied: %+v", got)
+	}
+	p, err = open("2097152", "8388608")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = p.Close()
+	if got := releases.CurrentSourceLimits(); got.MaxFileBytes != 2<<20 || got.MaxTreeBytes != 8<<20 {
+		t.Fatalf("configured limits not applied: %+v", got)
+	}
+	for name, c := range map[string]struct{ file, tree, want string }{
+		"not a number":  {"lots", "", "ROLLOUTLAB_MAX_SOURCE_FILE_BYTES"},
+		"zero":          {"0", "", "ROLLOUTLAB_MAX_SOURCE_FILE_BYTES"},
+		"tree garbage":  {"", "1e9", "ROLLOUTLAB_MAX_SOURCE_TREE_BYTES"},
+		"above ceiling": {"2147483649", "", "source file limit"},
+		"tree below":    {"4194304", "1048576", "source tree limit"},
+	} {
+		if p, err := open(c.file, c.tree); err == nil || !strings.Contains(err.Error(), c.want) {
+			if p != nil {
+				_ = p.Close()
+			}
+			t.Errorf("%s: expected a startup error mentioning %q, got %v", name, c.want, err)
+		}
 	}
 }
 

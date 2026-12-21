@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/rolloutlab/rolloutlab/internal/domain"
 	"github.com/rolloutlab/rolloutlab/internal/policy"
@@ -20,11 +21,75 @@ import (
 
 // Limits for reading untrusted project trees.
 const (
+	// MaxFileBytes limits a declared document (project, release, contract, recipe, ...) read by ReadFile.
+	// Files under sourcePaths use SourceLimits instead (RL-FR-27).
 	MaxFileBytes  = 4 << 20
 	MaxTreeFiles  = 5000
-	MaxTreeBytes  = 64 << 20
 	ProjectFileNm = "rolloutlab.yaml"
 )
+
+// Limits of the source tree reader. DefaultMaxSourceFileBytes is the hard cap for a file that is
+// loaded, statically analysed and snapshotted; a larger file is digested by streaming and reported
+// as an unknown. The ceilings bound what a server operator can configure.
+const (
+	DefaultMaxSourceFileBytes = 64 << 20
+	DefaultMaxSourceTreeBytes = 256 << 20
+	MaxSourceFileCeiling      = 1 << 30
+	MaxSourceTreeCeiling      = 4 << 30
+)
+
+// SourceLimits are the server-side byte limits for files and trees under sourcePaths. They come from
+// the host configuration only, never from a project or an imported bundle.
+type SourceLimits struct {
+	// MaxFileBytes is the analysis hard cap per file: files up to and including it are analysed.
+	MaxFileBytes int64
+	// MaxTreeBytes bounds the sum of all file sizes of one tree; more is refused (RESOURCE_LIMIT).
+	MaxTreeBytes int64
+}
+
+// DefaultSourceLimits returns the documented defaults (64 MiB per file, 256 MiB per tree).
+func DefaultSourceLimits() SourceLimits {
+	return SourceLimits{MaxFileBytes: DefaultMaxSourceFileBytes, MaxTreeBytes: DefaultMaxSourceTreeBytes}
+}
+
+// Validate refuses non-positive limits, limits above the ceilings and a tree cap below the file cap.
+func (l SourceLimits) Validate() error {
+	switch {
+	case l.MaxFileBytes <= 0 || l.MaxTreeBytes <= 0:
+		return domain.E(domain.CodeInvalidInput, "source limits must be positive (file %d, tree %d)", l.MaxFileBytes, l.MaxTreeBytes)
+	case l.MaxFileBytes > MaxSourceFileCeiling:
+		return domain.E(domain.CodeInvalidInput, "source file limit %d exceeds the ceiling %d", l.MaxFileBytes, int64(MaxSourceFileCeiling))
+	case l.MaxTreeBytes > MaxSourceTreeCeiling:
+		return domain.E(domain.CodeInvalidInput, "source tree limit %d exceeds the ceiling %d", l.MaxTreeBytes, int64(MaxSourceTreeCeiling))
+	case l.MaxTreeBytes < l.MaxFileBytes:
+		return domain.E(domain.CodeInvalidInput, "source tree limit %d is below the file limit %d", l.MaxTreeBytes, l.MaxFileBytes)
+	}
+	return nil
+}
+
+var (
+	sourceLimitsMu sync.RWMutex
+	sourceLimits   = DefaultSourceLimits()
+)
+
+// SetSourceLimits installs the host's source limits (boot). Invalid limits are refused and the active
+// limits stay unchanged.
+func SetSourceLimits(l SourceLimits) error {
+	if err := l.Validate(); err != nil {
+		return err
+	}
+	sourceLimitsMu.Lock()
+	defer sourceLimitsMu.Unlock()
+	sourceLimits = l
+	return nil
+}
+
+// CurrentSourceLimits returns the active source limits.
+func CurrentSourceLimits() SourceLimits {
+	sourceLimitsMu.RLock()
+	defer sourceLimitsMu.RUnlock()
+	return sourceLimits
+}
 
 // File is a sandboxed, digested file read from a project directory.
 type File struct {
@@ -33,7 +98,7 @@ type File struct {
 	Size   int64  `json:"size"`
 	Data   []byte `json:"-"`
 	// Oversized marks a tree entry whose bytes are not loaded, analyzed or snapshotted: a file
-	// above MaxFileBytes (digested by streaming, so changes still count as drift, RL-T-02) or an
+	// above SourceLimits.MaxFileBytes (digested by streaming, so changes still count as drift, RL-T-02) or an
 	// entry that is not a regular file (see Excluded). Consumers must treat its content as unknown.
 	Oversized bool `json:"oversized,omitempty"`
 	// Excluded is set for a tree entry that is not a regular file (a symlink is never followed;
@@ -154,6 +219,7 @@ func (r *Registry) ReadTree(rel string) ([]File, error) {
 	}
 	var out []File
 	var total int64
+	lim := CurrentSourceLimits()
 	err = filepath.WalkDir(base, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -195,23 +261,32 @@ func (r *Registry) ReadTree(rel string) ([]File, error) {
 			return domain.Wrap(domain.CodeInvalidInput, err, "source tree %s: cannot stat %s", rel, name)
 		}
 		total += info.Size()
-		if total > MaxTreeBytes {
-			return domain.E(domain.CodeResourceLimit, "source tree %s exceeds %d bytes", rel, MaxTreeBytes)
+		if total > lim.MaxTreeBytes {
+			return domain.E(domain.CodeResourceLimit, "source tree %s exceeds %d bytes", rel, lim.MaxTreeBytes)
 		}
 		relp, _ := filepath.Rel(r.Root, p)
 		relp = filepath.ToSlash(relp)
-		if info.Size() > MaxFileBytes {
-			// Too large to analyze, but still bound into the tree digest by a streaming hash.
-			dg, n, err := streamDigest(p)
+		if info.Size() > lim.MaxFileBytes {
+			// Above the analysis cap, but still bound into the tree digest by a streaming hash.
+			dg, n, err := streamDigest(p, lim.MaxTreeBytes)
 			if err != nil {
 				return err
 			}
 			out = append(out, File{Path: relp, Digest: dg, Size: n, Oversized: true})
 			return nil
 		}
-		b, err := os.ReadFile(p)
+		b, err := readBounded(p, lim.MaxFileBytes)
 		if err != nil {
 			return err
+		}
+		if b == nil {
+			// The file grew past the cap after it was stat'ed: treat it like any other oversized file.
+			dg, n, err := streamDigest(p, lim.MaxTreeBytes)
+			if err != nil {
+				return err
+			}
+			out = append(out, File{Path: relp, Digest: dg, Size: n, Oversized: true})
+			return nil
 		}
 		f := File{Path: relp, Digest: domain.SHA256(b), Size: int64(len(b)), Data: b}
 		r.Files[relp] = f
@@ -222,20 +297,43 @@ func (r *Registry) ReadTree(rel string) ([]File, error) {
 	return out, err
 }
 
-// streamDigest hashes a file without loading it into memory (sha256:<hex>, like domain.SHA256).
-func streamDigest(p string) (string, int64, error) {
+// readBounded reads a file in one pass of at most limit bytes. It returns nil data when the file is
+// larger than limit (for example because it grew after it was stat'ed); the caller then digests it
+// by streaming instead of analysing it.
+func readBounded(p string, limit int64) ([]byte, error) {
+	f, err := os.Open(p)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	b, err := io.ReadAll(io.LimitReader(f, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(b)) > limit {
+		return nil, nil
+	}
+	if b == nil {
+		b = []byte{}
+	}
+	return b, nil
+}
+
+// streamDigest hashes a file without loading it into memory (sha256:<hex>, like domain.SHA256) and
+// refuses a file larger than max bytes.
+func streamDigest(p string, max int64) (string, int64, error) {
 	f, err := os.Open(p)
 	if err != nil {
 		return "", 0, err
 	}
 	defer f.Close()
 	h := sha256.New()
-	n, err := io.Copy(h, io.LimitReader(f, MaxTreeBytes+1))
+	n, err := io.Copy(h, io.LimitReader(f, max+1))
 	if err != nil {
 		return "", 0, err
 	}
-	if n > MaxTreeBytes {
-		return "", 0, domain.E(domain.CodeResourceLimit, "%s exceeds %d bytes", p, MaxTreeBytes)
+	if n > max {
+		return "", 0, domain.E(domain.CodeResourceLimit, "%s exceeds %d bytes", p, max)
 	}
 	return "sha256:" + hex.EncodeToString(h.Sum(nil)), n, nil
 }

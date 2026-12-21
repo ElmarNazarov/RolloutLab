@@ -11,6 +11,7 @@ import (
 	"os/user"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -43,6 +44,11 @@ type Config struct {
 	Worker       string
 	OIDCIssuer   string
 	OIDCClientID string
+	// MaxSourceFileBytes and MaxSourceTreeBytes are the analysis hard cap per source file and the cap
+	// per source tree (RL-FR-27); zero uses the defaults (64 MiB and 256 MiB). They are read only from
+	// the server environment, never from a project or an imported bundle.
+	MaxSourceFileBytes int64
+	MaxSourceTreeBytes int64
 
 	// envErr records a configuration error found by FromEnv; Open refuses to start with it.
 	envErr error
@@ -106,10 +112,39 @@ func (c *Config) FromEnv() {
 		h, _ := os.Hostname()
 		c.Worker = fmt.Sprintf("%s-%d", h, os.Getpid())
 	}
+	c.sourceLimitFromEnv("ROLLOUTLAB_MAX_SOURCE_FILE_BYTES", &c.MaxSourceFileBytes)
+	c.sourceLimitFromEnv("ROLLOUTLAB_MAX_SOURCE_TREE_BYTES", &c.MaxSourceTreeBytes)
 	if c.OIDCIssuer == "" {
 		c.OIDCIssuer = os.Getenv("ROLLOUTLAB_OIDC_ISSUER")
 		c.OIDCClientID = os.Getenv("ROLLOUTLAB_OIDC_CLIENT_ID")
 	}
+}
+
+// sourceLimitFromEnv fills an unset byte limit from the named variable; a value that is not a
+// positive integer is a configuration error, never silently ignored.
+func (c *Config) sourceLimitFromEnv(name string, dst *int64) {
+	v := strings.TrimSpace(os.Getenv(name))
+	if *dst != 0 || v == "" {
+		return
+	}
+	n, err := strconv.ParseInt(v, 10, 64)
+	if err != nil || n <= 0 {
+		c.envErr = domain.E(domain.CodeInvalidInput, "%s must be a positive number of bytes, got %q", name, v)
+		return
+	}
+	*dst = n
+}
+
+// sourceLimits applies the defaults to the unset limits.
+func (c *Config) sourceLimits() releases.SourceLimits {
+	l := releases.DefaultSourceLimits()
+	if c.MaxSourceFileBytes != 0 {
+		l.MaxFileBytes = c.MaxSourceFileBytes
+	}
+	if c.MaxSourceTreeBytes != 0 {
+		l.MaxTreeBytes = c.MaxSourceTreeBytes
+	}
+	return l
 }
 
 // Plane is a wired control plane.
@@ -135,6 +170,9 @@ func Open(ctx context.Context, cfg Config) (*Plane, error) {
 	}
 	if err := os.MkdirAll(filepath.Join(cfg.DataDir, "work"), 0o700); err != nil {
 		return nil, domain.Wrap(domain.CodeInternal, err, "data dir")
+	}
+	if err := releases.SetSourceLimits(cfg.sourceLimits()); err != nil {
+		return nil, err
 	}
 	// Administrator-installed plugins (RL-FR-33) become resolvable; projects still pin by digest.
 	releases.SetPluginResolver(plugins.Open(cfg.DataDir))
