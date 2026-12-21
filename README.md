@@ -6,14 +6,15 @@
 
 [![CI](https://github.com/ElmarNazarov/RolloutLab/actions/workflows/ci.yml/badge.svg)](https://github.com/ElmarNazarov/RolloutLab/actions/workflows/ci.yml)
 [![Stage](https://img.shields.io/badge/stage-0.1.0--dev-f59e0b)](#project-status)
-[![Requirements](https://img.shields.io/badge/requirements-77%20of%2098%20implemented-2dd4bf)](docs/specifications/traceability.yaml)
+[![Requirements](https://img.shields.io/badge/requirements-81%20of%2098%20implemented-2dd4bf)](docs/specifications/traceability.yaml)
 [![License](https://img.shields.io/badge/license-Apache--2.0-3b82f6)](LICENSE)
 
 ![Go](https://img.shields.io/badge/Go-1.27-00ADD8?logo=go&logoColor=white)
 ![Rust](https://img.shields.io/badge/Rust-1.100-000000?logo=rust&logoColor=white)
 ![TypeScript](https://img.shields.io/badge/TypeScript-Next.js-3178C6?logo=typescript&logoColor=white)
 ![Python](https://img.shields.io/badge/Python-3.13-3776AB?logo=python&logoColor=white)
-![PostgreSQL](https://img.shields.io/badge/PostgreSQL-17-4169E1?logo=postgresql&logoColor=white)
+![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16%20%7C%2017-4169E1?logo=postgresql&logoColor=white)
+![MySQL](https://img.shields.io/badge/MySQL-8-4479A1?logo=mysql&logoColor=white)
 
 [Quick start](#quick-start) · [How it works](#how-it-works) · [Status](#project-status) · [Roadmap](#roadmap) · [Docs](#documentation)
 
@@ -111,22 +112,26 @@ There is no stable release yet, and contracts may still change.
 
 | Requirements | Implemented | Open |
 |---|---:|---:|
-| Functional (`RL-FR`) | 30 / 36 | 6 |
+| Functional (`RL-FR`) | 33 / 36 | 3 |
 | Non-functional (`RL-NFR`) | 13 / 20 | 7 |
-| Acceptance tests (`RL-T`) | 27 / 30 | 3 |
+| Acceptance tests (`RL-T`) | 28 / 30 | 2 |
 | Process (`SD`) | 7 / 12 | 5 |
-| **Total** | **77 / 98** | **21** |
+| **Total** | **81 / 98** | **17** |
 
 | Area | State |
 |---|---|
 | Planner, invariant checker, counterexample reducer | ✅ Working |
-| Docker lab with PostgreSQL, faults and recovery trials | ✅ Working |
-| RabbitMQ events and Redis cache in the lab | 🟡 Working, with listed gaps |
+| Docker lab with PostgreSQL 16/17 and MySQL 8, faults and recovery trials | ✅ Working |
+| Migrations: SQL, Liquibase, Flyway and Alembic in the lab | ✅ Working |
+| Faults: crash, timeout, proxy latency, stall, worker interruption | ✅ Working |
+| Kafka and RabbitMQ (topic/fanout) events, JSON and Avro, out-of-order delivery | ✅ Working |
+| Redis and Memcached caches with contract key patterns and seeds | ✅ Working |
+| API contracts: OpenAPI and gRPC | ✅ Working |
+| Reference apps: FastAPI, Go net/http with a RabbitMQ worker, NestJS | ✅ Working |
 | REST API, CLI, MCP server, webhooks, SDKs | ✅ Working |
 | Web UI in English and Russian | ✅ Working |
-| Signed bundles and CI gate | 🟡 Working; the Windows key check has not run on Windows |
-| Kubernetes | 🟡 Model-only workers; no lab inside a cluster |
-| Kafka | ⬜ Modeled, not run in the lab |
+| Signed bundles and CI gate (Linux and Windows) | ✅ Working |
+| Kubernetes | 🟡 Lab runner for kind in progress; no dedicated cluster run yet |
 | Independent security review | ⬜ Not done |
 
 Every requirement, its tests and its known gaps are listed in
@@ -138,7 +143,10 @@ Every requirement, its tests and its known gaps are listed in
 - [x] Isolated Docker lab, workload, oracle and recovery trials
 - [x] API, CLI, MCP, web UI, SDKs and plugins
 - [x] RabbitMQ, Redis and network faults in the lab
-- [ ] Kafka in the lab and out-of-order delivery
+- [x] Kafka in the lab, exchanges, Avro and out-of-order delivery
+- [x] PostgreSQL 16/17, MySQL 8, Flyway and Alembic in the lab
+- [x] gRPC contracts; Go and NestJS reference apps
+- [x] Proxy latency and worker interruption faults
 - [ ] Lab runner inside a Kubernetes cluster
 - [ ] Performance measurements on the reference host
 - [ ] Independent security review
@@ -167,7 +175,7 @@ Every requirement, its tests and its known gaps are listed in
 | `ai/` | Optional suggestions; the provider is off by default (Python) |
 | `sdk/` | Python and TypeScript clients |
 | `schemas/` | JSON Schemas of the public contracts |
-| `examples/` | Fictional warehouse project and reference plugins |
+| `examples/` | Fictional warehouse project (FastAPI, Go, NestJS), gRPC example and reference plugins |
 | `benchmarks/` | RolloutBench |
 | `deploy/` | Docker, Compose, Helm and kind |
 

@@ -20,6 +20,21 @@ First complete build against the Master specification 1.0-draft (2026-11-20).
 - Container image, Compose profile, Helm chart, kind profile, CI workflows.
 - RolloutBench v0 (model level): 0 false MODEL_PASS on 59 unsafe orders; baseline accepts 9.
 
+- Lab faults: `delay` adds per-direction latency and jitter through an unprivileged lab-owned TCP
+  proxy (ADR 0007), `stall` pauses the target, `workerInterrupt` kills a replica mid-window and
+  records loss and recovery (RL-FR-19).
+- Events and caches: single-node KRaft Kafka broker with exact per-partition lag, RabbitMQ topic and
+  fanout exchanges with bindings, JSON and Avro single-object encodings, old-format payload corpus
+  replay, deterministic out-of-order delivery where contracts allow it, cache key patterns, seeds and
+  flags from contracts, Memcached (ADR 0008; RL-FR-16, RL-FR-17).
+- Databases: PostgreSQL 16 and 17 profiles, hardened MySQL 8 lab database with a SELECT-only oracle
+  account, Flyway and Alembic in digest-pinned non-root runner containers, `compose-mysql` runtime
+  (RL-FR-11, RL-FR-13, RL-FR-20).
+- gRPC contracts: proto and FileDescriptorSet parsing, wire-compatibility rules, unary gRPC workload
+  actions and `grpc.health.v1` readiness (RL-FR-15).
+- Reference apps: Go net/http API with a RabbitMQ worker and a NestJS API sharing the warehouse
+  release; inventory recognises their routes and message producers and consumers (RL-FR-04, RL-FR-12).
+
 ### Verified
 - Full warehouse campaign from the container image: planned order `TESTED_PASS` (two matching
   runs, rollback tested at step 2, forward at step 4); the pull-request order `OBSERVED_UNSAFE`
