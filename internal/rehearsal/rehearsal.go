@@ -487,9 +487,15 @@ func (s *session) migrate(ctx context.Context, id string, failAfter int) error {
 		if r.Backfill == nil {
 			return domain.E(domain.CodeInvalidInput, "recipe %s has no backfill", r.ID)
 		}
-		pg, ok := s.db.(*labdb.DB)
-		if !ok {
-			// The batched, resumable backfill runner is PostgreSQL-only (RL-FR-14).
+		// The batched, resumable runner exists for PostgreSQL (pgx) and MySQL (the database's own
+		// client); any other connection is UNSUPPORTED (RL-FR-13, RL-FR-14).
+		var run func(backfill.Options) (*backfill.Report, error)
+		switch db := s.db.(type) {
+		case *labdb.DB:
+			run = func(o backfill.Options) (*backfill.Report, error) { return backfill.Run(ctx, db.Pool, *r.Backfill, o) }
+		case backfill.MySQLScripter:
+			run = func(o backfill.Options) (*backfill.Report, error) { return backfill.RunMySQL(ctx, db, *r.Backfill, o) }
+		default:
 			msg := fmt.Sprintf("migrate:%s: backfill recipes are not run on a %s lab database", id, s.db.Dialect())
 			s.trace.Unsupported = append(s.trace.Unsupported, msg)
 			return domain.E(domain.CodeUnsupported, "%s", msg)
@@ -500,11 +506,11 @@ func (s *session) migrate(ctx context.Context, id string, failAfter int) error {
 				s.markInjected(f.ID)
 			}
 		}
-		rep, err := backfill.Run(ctx, pg.Pool, *r.Backfill, backfill.Options{RunID: id, FailAfterBatches: failAfter})
+		rep, err := run(backfill.Options{RunID: id, FailAfterBatches: failAfter})
 		if errors.Is(err, backfill.ErrInjected) {
 			s.trace.Backfills = append(s.trace.Backfills, *rep)
 			s.env.emit(s.trace, Event{Kind: "fault.injected", Action: "migrate:" + id, Detail: fmt.Sprintf("backfill interrupted after %d batches; resuming", rep.Batches)})
-			rep, err = backfill.Run(ctx, pg.Pool, *r.Backfill, backfill.Options{RunID: id})
+			rep, err = run(backfill.Options{RunID: id})
 		}
 		if rep != nil {
 			s.trace.Backfills = append(s.trace.Backfills, *rep)

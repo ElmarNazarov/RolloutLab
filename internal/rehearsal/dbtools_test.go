@@ -220,7 +220,8 @@ func TestDownViewAlembic(t *testing.T) {
 }
 
 // RL-FR-13, RL-FR-14: MySQL labs snapshot with mysqldump and restore into a recreated database;
-// the PostgreSQL-only backfill runner is UNSUPPORTED there, never silently skipped.
+// backfill recipes run through the MySQL batched runner (an interrupted backfill resumes); a
+// connection without a backfill runner is UNSUPPORTED, never silently skipped.
 func TestMySQLSessionPaths(t *testing.T) {
 	bf := releases.RecipeDecl{ID: "m2", Kind: "backfill", Backfill: &releases.BackfillDecl{Table: "orders", Key: "id", Set: map[string]string{"a": "b"}}}
 	s := toolSession(plainRuntime{}, lab.EngineMySQL, bf)
@@ -231,9 +232,38 @@ func TestMySQLSessionPaths(t *testing.T) {
 	if argv[0] != "mysql" || !slices.Contains(argv, "-uroot") || !strings.HasPrefix(string(stdin), "DROP DATABASE IF EXISTS") {
 		t.Fatalf("restore %v %q", argv, stdin)
 	}
-	s.db = labdb.NewMySQL(func(context.Context, []string, []byte) ([]byte, []byte, int, error) { return nil, nil, 0, nil }, lab.MySQLClientArgv, lab.DBName)
-	if err := s.migrate(context.Background(), "m2", 0); domain.CodeOf(err) != domain.CodeUnsupported || len(s.trace.Unsupported) != 1 {
+	batches := 0
+	var scripts []string
+	s.db = labdb.NewMySQL(func(_ context.Context, _ []string, stdin []byte) ([]byte, []byte, int, error) {
+		sql := string(stdin)
+		scripts = append(scripts, sql)
+		switch {
+		case strings.Contains(sql, "information_schema.columns"):
+			return []byte("bigint\tbigint\tNULL\tNULL\n"), nil, 0, nil
+		case strings.Contains(sql, "SELECT last_key IS NULL") && batches > 0:
+			return []byte("0\t34\t1\t2\t0\n"), nil, 0, nil
+		case strings.Contains(sql, "START TRANSACTION"):
+			batches++
+			if batches == 1 {
+				return []byte("2\t" + "34" + "\n"), nil, 0, nil
+			}
+			return []byte("0\t\n"), nil, 0, nil
+		case strings.Contains(sql, "SELECT COUNT(*)"):
+			return []byte("0\n"), nil, 0, nil
+		}
+		return nil, nil, 0, nil
+	}, lab.MySQLClientArgv, lab.DBName)
+	s.env.Workload = &releases.Workload{Faults: []releases.FaultSpec{{ID: "f1", Kind: "partialBackfill", Target: "m2", AfterBatches: 1}}}
+	if err := s.migrate(context.Background(), "m2", 0); err != nil || len(s.trace.Unsupported) != 0 {
 		t.Fatalf("mysql backfill: %v %v", err, s.trace.Unsupported)
+	}
+	if len(s.trace.Backfills) != 2 || !s.trace.Backfills[0].Interrupted || !s.trace.Backfills[1].Done || !s.trace.Backfills[1].Resumed || s.trace.Backfills[1].Rows != 2 ||
+		!strings.Contains(scripts[len(scripts)-2], "SET @rl_last = CONVERT(X'34' USING utf8mb4)") {
+		t.Fatalf("mysql backfill reports %+v", s.trace.Backfills)
+	}
+	s.db = &recConn{dialect: "other"}
+	if err := s.migrate(context.Background(), "m2", 0); domain.CodeOf(err) != domain.CodeUnsupported || len(s.trace.Unsupported) != 1 {
+		t.Fatalf("backfill without a runner: %v %v", err, s.trace.Unsupported)
 	}
 	if pg := toolSession(plainRuntime{}, lab.EnginePostgres); pg.snapshotArgv()[0] != "pg_dump" {
 		t.Fatal("postgres snapshot")

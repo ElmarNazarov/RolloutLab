@@ -2,6 +2,7 @@ package lab_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"strconv"
@@ -9,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rolloutlab/rolloutlab/internal/backfill"
 	"github.com/rolloutlab/rolloutlab/internal/inventory"
 	"github.com/rolloutlab/rolloutlab/internal/lab"
 	"github.com/rolloutlab/rolloutlab/internal/labdb"
@@ -514,5 +516,38 @@ func TestDockerAlembicMergeRevision(t *testing.T) {
 				t.Fatalf("%d runner objects left", n)
 			}
 		})
+	}
+}
+
+// RL-FR-13, RL-FR-14, RL-FR-19: the batched backfill runs on the MySQL lab database through the
+// database's own client: interrupted after two batches it resumes from its checkpoint, fills every
+// row (legacy NULLs through the fallback) and a re-run picks up rows written since.
+func TestDockerMySQLBackfill(t *testing.T) {
+	rt := dockerRuntime(t, false)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	l := databaseLab(ctx, t, rt, env("ROLLOUTLAB_TEST_MYSQL_IMAGE", "mysql:8.4.6"))
+	c := mysqlConn(ctx, t, rt, l)
+	if err := c.Exec(ctx, "CREATE TABLE orders_bf (id bigint AUTO_INCREMENT PRIMARY KEY, status varchar(20), shipping_status varchar(20));\n"+
+		"INSERT INTO orders_bf (status) WITH RECURSIVE g(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM g WHERE n < 40) SELECT IF(n % 10 = 0, NULL, 'new') FROM g;\n"); err != nil {
+		t.Fatal(err)
+	}
+	d := releases.BackfillDecl{Table: "orders_bf", Key: "id", BatchSize: 7, Set: map[string]string{"shipping_status": "status"},
+		NullFallback: map[string]string{"shipping_status": "legacy-unknown"}}
+	rep, err := backfill.RunMySQL(ctx, c, d, backfill.Options{RunID: "bf", FailAfterBatches: 2})
+	if !errors.Is(err, backfill.ErrInjected) || rep.Rows != 14 || rep.Remaining != 26 {
+		t.Fatalf("interrupted: %+v %v", rep, err)
+	}
+	if rep, err = backfill.RunMySQL(ctx, c, d, backfill.Options{RunID: "bf"}); err != nil || !rep.Resumed || !rep.Done || rep.Rows != 40 || rep.Remaining != 0 {
+		t.Fatalf("resume: %+v %v", rep, err)
+	}
+	if err := c.Exec(ctx, "INSERT INTO orders_bf (status) VALUES ('new'), (NULL);"); err != nil {
+		t.Fatal(err)
+	}
+	if rep, err = backfill.RunMySQL(ctx, c, d, backfill.Options{RunID: "bf"}); err != nil || rep.Remaining != 0 {
+		t.Fatalf("rerun: %+v %v", rep, err)
+	}
+	if rows, err := c.QueryReadOnly(ctx, "SELECT COUNT(*) FROM orders_bf WHERE shipping_status = 'legacy-unknown'"); err != nil || rows[0][0] != "5" {
+		t.Fatalf("fallback rows: %v %v", rows, err)
 	}
 }

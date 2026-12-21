@@ -92,6 +92,12 @@ func (d *MySQLDB) Exec(ctx context.Context, sql string) error {
 	return err
 }
 
+// Script runs a script as the lab user and returns the rows its statements selected (the
+// batched backfill reads its checkpoint this way).
+func (d *MySQLDB) Script(ctx context.Context, sql string) ([][]any, error) {
+	return d.query(ctx, d.argv(false, d.database), sql)
+}
+
 // ExecANSI runs generated SQL that quotes identifiers with double quotes (fixtures, flags).
 func (d *MySQLDB) ExecANSI(ctx context.Context, sql string) error {
 	return d.Exec(ctx, ansiPrelude+sql)
