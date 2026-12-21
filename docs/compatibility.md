@@ -1,4 +1,4 @@
-# Compatibility matrix (0.1.0-dev)
+# Compatibility matrix (0.1.0)
 
 Only the combinations below were exercised. Anything else is unsupported until tested; RolloutLab
 reports unsupported inputs as `UNSUPPORTED` rather than guessing.

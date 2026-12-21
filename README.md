@@ -5,7 +5,7 @@
 <br>
 
 [![CI](https://github.com/ElmarNazarov/RolloutLab/actions/workflows/ci.yml/badge.svg)](https://github.com/ElmarNazarov/RolloutLab/actions/workflows/ci.yml)
-[![Stage](https://img.shields.io/badge/stage-0.1.0--dev-f59e0b)](#project-status)
+[![Stage](https://img.shields.io/badge/stage-0.1.0-f59e0b)](#project-status)
 [![Requirements](https://img.shields.io/badge/requirements-81%20of%2098%20implemented-2dd4bf)](docs/specifications/traceability.yaml)
 [![License](https://img.shields.io/badge/license-Apache--2.0-3b82f6)](LICENSE)
 
@@ -107,8 +107,8 @@ rehearse, export, replay and gate.
 
 ## Project status
 
-**Stage: `0.1.0-dev`, active development.** The core flow works end to end on the reference project.
-There is no stable release yet, and contracts may still change.
+**Stage: `0.1.0`, first public release, active development.** The core flow works end to end on the reference project.
+There is no stable (1.0) release yet, and contracts may still change.
 
 | Requirements | Implemented | Open |
 |---|---:|---:|
