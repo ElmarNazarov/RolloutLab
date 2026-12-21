@@ -30,7 +30,11 @@
 - Unpinned images are refused; pods run images by content ID with pull policy Never by default.
 - A pod that cannot start (`ErrImageNeverPull`, crash, exit) fails `Up` with the reason and the lab is
   removed; infrastructure that never answers is `INCONCLUSIVE`.
-- Delay faults (freeze) are `UNSUPPORTED` on Kubernetes (no pause in the API) and reported, never skipped.
+- Delay faults run through the lab delay proxy (ADR 0007) as a restricted pod that holds the target's
+  in-lab names; without a proxy image, or with a proxy that never listens, the target runs unproxied and
+  its delay faults are `UNSUPPORTED` with the reason. Stall faults (pause) are `UNSUPPORTED` on Kubernetes
+  (no pause in the API), never skipped.
+- A MySQL lab database gets its own data directory and the MySQL readiness probes.
 - An in-lab name that is not a DNS-1035 service name is served under a derived name and reported `UNKNOWN`.
 - The worker service account cannot create a namespace outside `rl-*` or without restricted Pod
   Security, nor bind any other role (admission policy); cluster-wide it holds no pod or exec rights.
@@ -39,5 +43,6 @@
 ## Non-goals
 
 - Dedicated (non-kind) cluster certification; node loss drills (RL-T-29 gap).
-- Freezing pods; discovering image VOLUMEs through the Kubernetes API.
+- Pausing pods (stall); discovering image VOLUMEs through the Kubernetes API; migration runners
+  (Alembic, Flyway) in the kube lab.
 - OIDC sign-in against a real IdP in the kind run (only the egress policy is admitted).

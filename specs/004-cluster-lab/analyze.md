@@ -10,5 +10,5 @@
 - Open assumptions (unverified until `kind-e2e` runs): containerd resolves `sha256:` image IDs with pull policy
   Never; kind's network policy implementation enforces the lab policies; the operator becomes ready with the
   TLS CA and a project token; the warehouse rehearsal reaches TESTED_PASS within the job timeout.
-- Known limits: delay faults UNSUPPORTED on kube; application image VOLUMEs are not writable unless declared
+- Known limits: stall faults UNSUPPORTED on kube (delay faults use the proxy pod; not yet run on a cluster); application image VOLUMEs are not writable unless declared
   (writes fail the rehearsal, never a pass); dedicated clusters are not certified.

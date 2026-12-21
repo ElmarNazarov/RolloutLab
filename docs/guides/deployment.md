@@ -67,8 +67,10 @@ helm upgrade --install rolloutlab deploy/helm/rolloutlab -n rolloutlab --create-
   `worker.kube.apiServerCIDRs` (required) opens worker egress to the API server endpoints only;
   `worker.kube.labNodeSelector` keeps lab pods on dedicated lab nodes; `worker.kube.imageUsers`
   sets the numeric user per infrastructure image (default 999:999). Use a dedicated lab cluster or
-  lab nodes, never a production cluster. Delay faults (freeze) are `UNSUPPORTED` on the kube lab
-  (the Kubernetes API cannot pause a pod); timeouts (partition) and kills are supported.
+  lab nodes, never a production cluster. Delay faults use the lab delay proxy (ADR 0007) as a
+  restricted pod running `rolloutlab-labproxy` from the RolloutLab image (`ROLLOUTLAB_KUBE_PROXY_IMAGE`,
+  set by the chart); stall faults are `UNSUPPORTED` on the kube lab (the Kubernetes API cannot pause a
+  pod); timeouts (partition) and kills are supported.
 * TLS: `api.tls.secretName` names a `kubernetes.io/tls` Secret; the API then serves HTTPS itself
   (`--tls-cert/--tls-key`, HTTPS probes). The in-cluster web UI and operator then use
   `https://rolloutlab-api:8480` and trust the CA in key `api.tls.caKey` of that Secret (default
@@ -115,6 +117,7 @@ worker's kube lab and fails unless the verdict is `TESTED_PASS`; the cluster is 
 | `ROLLOUTLAB_KUBE_WORKER_NAMESPACE`, `ROLLOUTLAB_KUBE_WORKER_LABELS` | worker pods admitted into lab namespaces (default: own namespace, `app.kubernetes.io/name=rolloutlab-worker`) |
 | `ROLLOUTLAB_KUBE_RUNNER_ROLE`, `ROLLOUTLAB_KUBE_RUNNER_SERVICE_ACCOUNT` | ClusterRole bound to `namespace/name` in every lab namespace |
 | `ROLLOUTLAB_KUBE_IMAGE_USERS` | `image=uid:gid,...` numeric user per image (repository, reference or digest); infrastructure default 999:999 |
+| `ROLLOUTLAB_KUBE_PROXY_IMAGE`, `ROLLOUTLAB_KUBE_PROXY_COMMAND` | image and absolute path of the delay proxy (default command `/usr/local/bin/rolloutlab-labproxy`); no image: delay faults `UNSUPPORTED` |
 | `ROLLOUTLAB_KUBE_PULL_POLICY`, `ROLLOUTLAB_KUBE_NODE_SELECTOR` | `Never` (default) or `IfNotPresent`; `k=v,...` labels of lab nodes |
 | `ROLLOUTLAB_OIDC_ISSUER`, `ROLLOUTLAB_OIDC_CLIENT_ID` | OIDC sign-in |
 | `ROLLOUTLAB_SERVER`, `ROLLOUTLAB_TOKEN` | remote CLI (`--server`, `--token`) |

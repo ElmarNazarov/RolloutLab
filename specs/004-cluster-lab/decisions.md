@@ -26,7 +26,15 @@
 - D8: per-image users are server-side configuration keyed by repository, reference or digest. The lab
   manifest carries the declared image name (`imageRef`) only to select that configuration; the digest
   is what runs.
-- D9: Kubernetes has no pause: delay faults are `UNSUPPORTED` on the kube lab (RL-FR-19), never a no-op.
+- D9: Kubernetes has no pause: stall faults are `UNSUPPORTED` on the kube lab (RL-FR-19), never a no-op.
+  Delay faults reuse the lab delay proxy (ADR 0007): a proxy pod running `rolloutlab-labproxy` from the
+  RolloutLab image (no image build in the cluster), restricted, user 65534, only `/run` writable, holding
+  the target's name labels; the target pod carries none of them and the proxy forwards to its pod IP.
+  Latency is set by a fixed-argv exec of the proxy binary. The worker drives a proxied replica through
+  the proxy (Instance.Proxy.Host), like the Docker lab.
+- D12: CI kind loads: a pulled multi-platform image is rebuilt FROM itself before `kind load` (kind's
+  all-platform import refuses an index whose other platforms have no local content).
+- D13: golang.org/x/net v0.64.0 (GO-2026-7051 is reachable through the pods/exec client).
 - D10: the kind end-to-end rehearses through `kubectl exec` into the chart's worker pod with a private
   file store, so the in-pod worker process never claims that campaign; the lab runs with the worker's
   service account, network policy and RBAC exactly as for queued campaigns.

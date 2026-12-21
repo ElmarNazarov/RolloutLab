@@ -7,6 +7,8 @@
 | T3 | One writable-path definition for Docker and kube | internal/lab/kuberuntime_test.go::TestWritablePathsAlignedAcrossRuntimes |
 | T4 | Replicas, in-lab names, stop | internal/lab/kuberuntime_test.go::TestKubeRuntimeReplicasAndAliases |
 | T5 | Partition/heal, freeze UNSUPPORTED | internal/lab/kuberuntime_test.go::TestKubeRuntimePartitionHealFreeze |
+| T5b | Delay proxy pod, latency by exec, unavailable proxy UNSUPPORTED | internal/lab/kuberuntime_test.go::TestKubeRuntimeDelayProxy, internal/lab/kuberuntime_test.go::TestKubeRuntimeDelayProxyUnavailable |
+| T5c | MySQL lab database | internal/lab/kuberuntime_test.go::TestKubeRuntimeMySQLDatabase |
 | T6 | Start failures and readiness timeout | internal/lab/kuberuntime_test.go::TestKubeRuntimeStartFailures |
 | T7 | Stale, live and foreign namespaces | internal/lab/kuberuntime_test.go::TestKubeRuntimeStaleLab |
 | T8 | Reaper | internal/lab/kuberuntime_test.go::TestKubeRuntimeReapOwned |

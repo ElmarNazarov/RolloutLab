@@ -5,7 +5,7 @@
    `KubeOptions` (worker identity, image users, pull policy, node selector, runner role).
 2. `internal/lab/lab.go`: `writablePaths` shared by Docker and kube; `ContainerDecl.ImageRef`.
 3. `internal/lab/kuberuntime.go`: `KubeRuntime` (Up, StartReplica, StopReplica, Kill, Exec, Logs,
-   Partition/Heal, Freeze/Thaw UNSUPPORTED, Down, Reap/ReapOwned). `kubeexec.go`: pods/exec executor,
+   Partition/Heal, SetLatency through a delay proxy pod, Freeze/Thaw UNSUPPORTED, Down, Reap/ReapOwned). `kubeexec.go`: pods/exec executor,
    in-cluster and kind kubeconfig constructors.
 4. `internal/boot`: `ROLLOUTLAB_LAB_MODE=kube`, `Plane.Kube`, `LabReaper`; CLI reaper uses it.
 5. Helm: `worker.labMode: kube`, `templates/worker-lab.yaml` (service account, roles, admission
