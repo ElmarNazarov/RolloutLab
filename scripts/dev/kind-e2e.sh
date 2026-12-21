@@ -88,23 +88,25 @@ kind load docker-image --name "$CLUSTER" rolloutlab/rolloutlab:dev rolloutlab-ex
 LAB_NODE="$CLUSTER-worker"
 pin() { docker exec "$LAB_NODE" crictl inspecti -o json "$1" | jq -er .status.id; }
 # VOLUME paths come from the image configuration in the node's image store (the Kubernetes API
-# cannot read it); whether the image ships content under one is probed on the identical local image
-# (same content ID), in a created, never started container without network (RL-FR-35, RL-FR-11).
+# cannot read it). Whether the image ships content under one is probed on the node too, by mounting
+# the node's own image read-only with ctr (the content that runs; a local Docker image ID is not
+# comparable with the node's ID under Docker's containerd image store) (RL-FR-35, RL-FR-11).
 node_volumes() { docker exec "$LAB_NODE" crictl inspecti -o json "$1" | jq -r '(.info.imageSpec.config.Volumes // {}) | keys[]'; }
-pinned_volumes() { # <node ref> <local ref> <pin> -> JSON list of {path, shipsContent}
-  local node_ref="$1" ref="$2" want="$3" id cid p n out='[]'
-  id="$(docker image inspect -f '{{.Id}}' "$ref")"
-  [ "$id" = "$want" ] || { echo "kind-e2e: local $ref is $id but the node runs $want" >&2; return 1; }
-  local paths
+pinned_volumes() { # <node ref> <pin> -> JSON list of {path, shipsContent}
+  local node_ref="$1" want="$2" id p ships out='[]' paths mnt="/tmp/rolloutlab-volume-probe"
+  id="$(pin "$node_ref")"
+  [ "$id" = "$want" ] || { echo "kind-e2e: node image $node_ref is $id, pinned $want" >&2; return 1; }
   paths="$(node_volumes "$node_ref")"
   if [ -n "$paths" ]; then
-    cid="$(docker create --network none --entrypoint /rolloutlab-probe "$ref")"
+    docker exec "$LAB_NODE" mkdir -p "$mnt"
+    docker exec "$LAB_NODE" ctr -n k8s.io images mount "$node_ref" "$mnt" >/dev/null
     for p in $paths; do
-      n="$(docker cp "$cid:$p" - 2>/dev/null | tar -tf - 2>/dev/null | wc -l || true)"
-      out="$(jq -c --arg p "$p" --argjson ships "$([ "${n:-0}" -gt 1 ] && echo true || echo false)" \
+      ships=false
+      if [ -n "$(docker exec "$LAB_NODE" find "$mnt$p" -mindepth 1 -print -quit 2>/dev/null)" ]; then ships=true; fi
+      out="$(jq -c --arg p "$p" --argjson ships "$ships" \
         '. + [{path: $p} + (if $ships then {shipsContent: true} else {} end)]' <<<"$out")"
     done
-    docker rm -v "$cid" >/dev/null
+    docker exec "$LAB_NODE" ctr -n k8s.io images unmount --rm "$mnt" >/dev/null
   fi
   echo "$out"
 }
@@ -116,11 +118,11 @@ PIN_KAFKA="$(pin docker.io/$KAFKA_IMAGE)"
 PIN_MC="$(pin docker.io/library/$MC_IMAGE)"
 PIN_VOL="$(pin docker.io/$VOL_IMAGE)"
 PIN_RL="$(pin docker.io/rolloutlab/rolloutlab:dev)"
-VOLS_PG="$(pinned_volumes docker.io/library/$PG_IMAGE "$PG_IMAGE" "$PIN_PG")"
-VOLS_V1="$(pinned_volumes docker.io/rolloutlab-example/warehouse-api:v1 rolloutlab-example/warehouse-api:v1 "$PIN_V1")"
-VOLS_V2="$(pinned_volumes docker.io/rolloutlab-example/warehouse-api:v2 rolloutlab-example/warehouse-api:v2 "$PIN_V2")"
-VOLS_KAFKA="$(pinned_volumes docker.io/$KAFKA_IMAGE "$KAFKA_IMAGE" "$PIN_KAFKA")"
-VOLS_MC="$(pinned_volumes docker.io/library/$MC_IMAGE "$MC_IMAGE" "$PIN_MC")"
+VOLS_PG="$(pinned_volumes docker.io/library/$PG_IMAGE "$PIN_PG")"
+VOLS_V1="$(pinned_volumes docker.io/rolloutlab-example/warehouse-api:v1 "$PIN_V1")"
+VOLS_V2="$(pinned_volumes docker.io/rolloutlab-example/warehouse-api:v2 "$PIN_V2")"
+VOLS_KAFKA="$(pinned_volumes docker.io/$KAFKA_IMAGE "$PIN_KAFKA")"
+VOLS_MC="$(pinned_volumes docker.io/library/$MC_IMAGE "$PIN_MC")"
 VOL_PATHS="$(node_volumes docker.io/$VOL_IMAGE | paste -sd, -)"
 echo "pinned VOLUMEs: postgres $VOLS_PG, kafka $VOLS_KAFKA, memcached $VOLS_MC, volume image $VOL_PATHS"
 case ",$VOL_PATHS," in *,/srv/rl-data,*) ;; *) echo "kind-e2e: node image metadata of $VOL_IMAGE lacks VOLUME /srv/rl-data ($VOL_PATHS)" >&2; exit 1 ;; esac

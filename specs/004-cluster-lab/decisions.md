@@ -73,7 +73,9 @@
   never started, no network), as `volumes` in `rolloutlab.lock.json`; the lock is part of the release
   snapshot. The rehearsal attaches them to containers running exactly the pinned digest. The kind
   script reads the paths from the node's containerd image metadata (`crictl inspecti`) and probes
-  shipped content on the identical local image (same content ID, checked). Paths must be clean,
+  shipped content by mounting the node's own image read-only (`ctr images mount`); a first version
+  compared the local Docker image ID with the node's, which differ under Docker's containerd image
+  store (manifest digest versus config digest), and failed. Paths must be clean,
   absolute, not `/` and not under `/proc`, `/sys`, `/dev` (at most 64 per image). An application
   image without recorded volumes is noted `UNKNOWN` on the kube lab.
 - D19: `noexec` is not enforceable on Kubernetes lab volumes: `emptyDir` takes no mount options, and
