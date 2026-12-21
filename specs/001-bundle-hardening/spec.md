@@ -17,8 +17,13 @@
 - A tree whose total exceeds the tree cap, or more than 5000 files: refused with `RESOURCE_LIMIT`.
 - A configured cap of zero, negative, above the 1 GiB ceiling, or above the tree cap is refused at startup.
 - Symlinks and special files stay excluded, never followed (RL-T-02).
-- Bundle zip limits (entry, total, bundle bytes) are unchanged and still checked on import (§17.3);
-  a snapshotted large source file larger than the per-entry bundle limit makes export fail loudly, not silently drop it.
+- The analysed source bytes of one release (all services, old and new, distinct paths counted once) are
+  limited by a release budget (default 128 MiB, `ROLLOUTLAB_MAX_SOURCE_RELEASE_BYTES`, at least the file cap);
+  more is refused with `RESOURCE_LIMIT` when the release is loaded. Oversized files do not count.
+- Bundle zip limits (entries, entry, total, bundle bytes) are unchanged (§17.3). `bundle.Build` enforces
+  exactly what `Inspect` enforces and fails with `RESOURCE_LIMIT` before a bundle is stored, so an exported
+  bundle is always importable; the 128 MiB release budget keeps releases within the defaults well below those limits.
+- Scanning a source file is linear in its size (no per-literal line recount, no per-file copy).
 - The Windows test never weakens the check: an unreadable ACL, a missing DACL or an unsupported ACE type is refused.
 
 ## Non-goals

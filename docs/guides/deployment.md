@@ -89,6 +89,7 @@ run it again with the token. Only contexts named `kind-rolloutlab*` are accepted
 | `ROLLOUTLAB_PLANNER` | path to `rolloutlab-planner` |
 | `ROLLOUTLAB_MAX_SOURCE_FILE_BYTES` | analysis hard cap per file under a project's `sourcePaths` (default 67108864 = 64 MiB, at most 1 GiB); a larger file is digested but reported as an unknown, never analysed |
 | `ROLLOUTLAB_MAX_SOURCE_TREE_BYTES` | total bytes of one source tree (default 268435456 = 256 MiB, at least the file cap); a larger tree is refused with `RESOURCE_LIMIT` |
+| `ROLLOUTLAB_MAX_SOURCE_RELEASE_BYTES` | total analysed source bytes of one release, all services and versions, distinct files counted once (default 134217728 = 128 MiB, at least the file cap, at most 4 GiB); more is refused with `RESOURCE_LIMIT`. Signed bundles hold at most 64 MiB per entry and 512 MiB uncompressed; a bundle above those limits is refused at export with `RESOURCE_LIMIT` |
 | `ROLLOUTLAB_TRUSTED_KEYS` | additional bundle signers: full fingerprints `ed25519:<64 hex>` (the `keyId` shown by `inspect`, `export`, the API and MCP) or base64 ed25519 public keys; legacy 16-hex short ids are refused at startup |
 | `ROLLOUTLAB_NO_LAB` | `1` = model-only |
 | `ROLLOUTLAB_OIDC_ISSUER`, `ROLLOUTLAB_OIDC_CLIENT_ID` | OIDC sign-in |
