@@ -9,5 +9,5 @@
 - [x] grpc workload actions dial only lab instances; no proxy, no redirects; unsupported cases never OK.
 - [x] Planner round trip run with the Linux planner binary (TestPlannerGRPCBreakingChange passes).
 - [x] Example gRPC service image (grpc-go, grpc.health.v1, non-root) builds for v1, v2 and v2-compatible.
-- [ ] Docker rehearsal tests with real gRPC replicas run (written and compiling; not yet run).
+- [x] Docker rehearsal tests with real gRPC replicas run green (TestDockerGRPCBreakingChange, TestDockerGRPCCompatibleChange).
 - [x] Docs cite requirement IDs only; README and CHANGELOG untouched.

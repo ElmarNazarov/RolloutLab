@@ -10,4 +10,5 @@
   Planner explanations for that channel speak of "pending event class": the class names
   (`grpc.<service>.old`) and the inventory changes identify the gRPC finding.
 - Open assumptions: callers adopt additions after the rollout (D4). gRPC-only replicas are ready only via
-  grpc.health.v1. RL-FR-15 stays partial until the Docker rehearsal tests (T12) have run green.
+  grpc.health.v1. The Docker rehearsal tests (T12) ran green, so RL-FR-15 is implemented;
+  streaming RPCs (classified, not exercised) and D4 are scope statements outside its acceptance criterion.
