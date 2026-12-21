@@ -38,6 +38,16 @@ const (
 	MaxTotalBytes  = 512 << 20
 )
 
+// limitSet is the active set of the limits above. Build enforces exactly what Inspect enforces, so a
+// bundle that cannot be imported is refused when it is built (RESOURCE_LIMIT), not at replay time.
+// Tests lower it; production code never changes it.
+type limitSet struct {
+	bundleBytes, entryBytes, totalBytes int64
+	entries                             int
+}
+
+var limits = limitSet{bundleBytes: MaxBundleBytes, entryBytes: MaxEntryBytes, totalBytes: MaxTotalBytes, entries: MaxEntries}
+
 type FileRef struct {
 	Path   string `json:"path"`
 	SHA256 string `json:"sha256"`
@@ -292,6 +302,10 @@ func Build(m Manifest, files map[string][]byte, s *Signer) ([]byte, *Manifest, e
 	sig := Signature{Algorithm: "ed25519", KeyID: KeyID(s.Pub), PublicKey: base64.StdEncoding.EncodeToString(s.Pub),
 		Value: base64.StdEncoding.EncodeToString(ed25519.Sign(s.Priv, mb)), ManifestSHA256: sum(mb)}
 	sb, _ := json.MarshalIndent(sig, "", "  ")
+	cs := checksums(m.Files)
+	if err := checkBuildLimits(names, files, mb, sb, cs); err != nil {
+		return nil, nil, err
+	}
 	var buf bytes.Buffer
 	zw := zip.NewWriter(&buf)
 	fixed := time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC) // reproducible archives
@@ -309,7 +323,7 @@ func Build(m Manifest, files map[string][]byte, s *Signer) ([]byte, *Manifest, e
 	if err := write("signature.json", sb); err != nil {
 		return nil, nil, err
 	}
-	if err := write("checksums.sha256", checksums(m.Files)); err != nil {
+	if err := write("checksums.sha256", cs); err != nil {
 		return nil, nil, err
 	}
 	for _, n := range names {
@@ -320,7 +334,35 @@ func Build(m Manifest, files map[string][]byte, s *Signer) ([]byte, *Manifest, e
 	if err := zw.Close(); err != nil {
 		return nil, nil, err
 	}
+	if int64(buf.Len()) > limits.bundleBytes {
+		return nil, nil, domain.E(domain.CodeResourceLimit, "bundle is %d bytes, above the importable limit of %d", buf.Len(), limits.bundleBytes)
+	}
 	return buf.Bytes(), &m, nil
+}
+
+// checkBuildLimits refuses what Inspect would refuse: too many entries, an entry above the entry
+// limit, or more uncompressed bytes than the total limit (manifest, signature and checksums included).
+func checkBuildLimits(names []string, files map[string][]byte, mb, sb, cs []byte) error {
+	if n := len(names) + 3; n > limits.entries {
+		return domain.E(domain.CodeResourceLimit, "bundle would have %d entries, above the importable limit of %d", n, limits.entries)
+	}
+	total := int64(len(mb) + len(sb) + len(cs))
+	for _, n := range names {
+		size := int64(len(files[n]))
+		if size > limits.entryBytes {
+			return domain.E(domain.CodeResourceLimit, "bundle entry %q is %d bytes, above the importable limit of %d", n, size, limits.entryBytes)
+		}
+		total += size
+	}
+	for name, b := range map[string][]byte{"manifest.json": mb, "signature.json": sb, "checksums.sha256": cs} {
+		if int64(len(b)) > limits.entryBytes {
+			return domain.E(domain.CodeResourceLimit, "bundle entry %q is %d bytes, above the importable limit of %d", name, len(b), limits.entryBytes)
+		}
+	}
+	if total > limits.totalBytes {
+		return domain.E(domain.CodeResourceLimit, "bundle would expand to %d bytes, above the importable limit of %d", total, limits.totalBytes)
+	}
+	return nil
 }
 
 // checksums renders checksums.sha256 (sha256sum format) from the signed file list. Inspect
@@ -365,8 +407,8 @@ type Report struct {
 func Inspect(data []byte, trusted []string, now time.Time) *Report {
 	r := &Report{Files: map[string][]byte{}, Digest: "sha256:" + sum(data)}
 	bad := func(f string, a ...any) { r.Problems = append(r.Problems, fmt.Sprintf(f, a...)) }
-	if len(data) > MaxBundleBytes {
-		bad("bundle exceeds %d bytes", MaxBundleBytes)
+	if int64(len(data)) > limits.bundleBytes {
+		bad("bundle exceeds %d bytes", limits.bundleBytes)
 		return r
 	}
 	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
@@ -374,7 +416,7 @@ func Inspect(data []byte, trusted []string, now time.Time) *Report {
 		bad("not a zip archive: %v", err)
 		return r
 	}
-	if len(zr.File) > MaxEntries {
+	if len(zr.File) > limits.entries {
 		bad("too many entries (%d)", len(zr.File))
 		return r
 	}
@@ -394,7 +436,7 @@ func Inspect(data []byte, trusted []string, now time.Time) *Report {
 			bad("duplicate entry %q", name)
 			continue
 		}
-		if f.UncompressedSize64 > MaxEntryBytes {
+		if f.UncompressedSize64 > uint64(limits.entryBytes) {
 			bad("entry %q too large", name)
 			continue
 		}
@@ -403,15 +445,15 @@ func Inspect(data []byte, trusted []string, now time.Time) *Report {
 			bad("entry %q: %v", name, err)
 			continue
 		}
-		b, err := io.ReadAll(io.LimitReader(rc, MaxEntryBytes+1))
+		b, err := io.ReadAll(io.LimitReader(rc, limits.entryBytes+1))
 		rc.Close()
-		if err != nil || int64(len(b)) > MaxEntryBytes {
+		if err != nil || int64(len(b)) > limits.entryBytes {
 			bad("entry %q unreadable or over limit", name)
 			continue
 		}
 		total += int64(len(b))
-		if total > MaxTotalBytes {
-			bad("bundle expands beyond %d bytes", MaxTotalBytes)
+		if total > limits.totalBytes {
+			bad("bundle expands beyond %d bytes", limits.totalBytes)
 			return r
 		}
 		r.Files[name] = b
