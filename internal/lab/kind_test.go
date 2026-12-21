@@ -194,7 +194,8 @@ func memcachedVersion(ctx context.Context, k *KubeRuntime, l *Lab, in *Instance,
 // RL-FR-35, RL-FR-16, RL-FR-17, RL-FR-19: on a real cluster the kube lab runs an apache/kafka
 // broker and Memcached as restricted lab infrastructure (the broker answers its readiness probe and
 // stores and serves a record), puts Memcached behind a delay proxy pod, adds latency to every chunk
-// crossing it, stalls all traffic through it (mode stall) and releases it, then tears down.
+// crossing it, stalls all traffic through it (mode stall) and releases it, partitions it (the
+// cluster enforces the lab network policies) and heals it, then tears down.
 func TestKindLabFaultsKafkaMemcached(t *testing.T) {
 	k := kindRuntime(t)
 	kafkaImg, mcImg := kindImage(t, "ROLLOUTLAB_KIND_KAFKA_IMAGE"), kindImage(t, "ROLLOUTLAB_KIND_MEMCACHED_IMAGE")
@@ -289,6 +290,31 @@ func TestKindLabFaultsKafkaMemcached(t *testing.T) {
 	if out, _, err := memcachedVersion(ctx, k, l, mc); err != nil || !strings.Contains(out, "VERSION") {
 		t.Fatalf("after the release: %q %v", out, err)
 	}
+	// Partition: the cluster's network policy enforcement cuts the pod and its proxy from the lab
+	// network (default deny, no DNS); healing reconnects them. Policies apply asynchronously, so
+	// each state is awaited for a bounded time.
+	if err := k.Partition(ctx, l, mc); err != nil {
+		t.Fatal(err)
+	}
+	awaitReply := func(want bool, what string) {
+		t.Helper()
+		deadline := time.Now().Add(45 * time.Second)
+		for {
+			out, _, _ := memcachedVersion(ctx, k, l, mc, "-w", "3")
+			if strings.Contains(out, "VERSION") == want {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("%s: reply %q", what, out)
+			}
+			time.Sleep(time.Second)
+		}
+	}
+	awaitReply(false, "partitioned memcached still answers: network policies are not enforced")
+	if err := k.Heal(ctx, l, mc); err != nil {
+		t.Fatal(err)
+	}
+	awaitReply(true, "healed memcached does not answer")
 	if err := k.Down(ctx, l); err != nil {
 		t.Fatal(err)
 	}
