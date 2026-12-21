@@ -2,7 +2,7 @@
 
 All notable changes are recorded here. The project follows semantic versioning from 1.0.
 
-## [0.1.0-dev] - unreleased
+## [0.1.0] - 2026-12-22
 
 First complete build against the Master specification 1.0-draft (2026-11-20).
 

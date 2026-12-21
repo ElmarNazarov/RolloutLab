@@ -20,6 +20,20 @@ jobs:
       - run: python3 -m unittest -q scripts/spec/test_check.py
       - run: python3 scripts/spec/check.py
 
+  # RL-FR-36: every workflow passes actionlint (pinned image digest; it also runs shellcheck on run:
+  # blocks), the release workflow pins every action by full commit SHA, and the release helpers
+  # (version/tag check, CHANGELOG notes, deterministic archives) pass their tests.
+  workflows:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - run: |
+          docker run --rm -v "$PWD:/repo" -w /repo \
+            rhysd/actionlint@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667 -color -verbose
+      - run: python3 scripts/release/release.py pins .github/workflows/release.yml
+      - run: python3 -m unittest -v scripts/release/test_release.py
+
   rust:
     runs-on: ubuntu-24.04
     container: rust:1.100.1-bookworm
