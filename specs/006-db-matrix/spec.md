@@ -60,6 +60,13 @@ and the Alembic and Flyway migration tools run in the lab.
    NetworkPolicies allow only runner-to-database traffic on the database port (no DNS, no other
    egress, no ingress to the runner). Pod and policies are deleted after the job; `Down` deletes
    the namespace.
+10. **Atomic MySQL restore.** Each snapshot (`mysqldump`) is loaded once into a verification scratch
+   database; its tables and `CHECKSUM TABLE` values are the snapshot manifest (consistent with the
+   dump by construction, and proof that it loads). A restore loads the dump into the scratch
+   database `rl_restore`, compares its tables and checksums with the manifest, closes the other
+   sessions on the lab database (`KILL CONNECTION` by server id) and then moves every current
+   table to `rl_restore_old` and every restored table into the lab database in one `RENAME TABLE`
+   statement (atomic in MySQL; lock wait bounded to 60 s), and drops both scratch databases.
 
 ## Deny and edge cases
 
@@ -70,8 +77,11 @@ and the Alembic and Flyway migration tools run in the lab.
 - MySQL DDL commits implicitly: every MySQL migration step is non-transactional in the inventory.
 - Backfill keys on MySQL of other types (floating point, JSON, BLOB, ENUM, ...) are `UNSUPPORTED`;
   a backfill on a connection without a batched runner is `UNSUPPORTED`.
-- A MySQL restore drops and recreates the database and loads the dump; it is not a single
-  transaction (DDL commits implicitly). A failed restore is an infrastructure error of the run.
+- A MySQL restore cannot be one transaction (DDL commits implicitly); it is atomic from the lab's
+  point of view instead (scenario 10). A failed load, a scratch database that does not match the
+  snapshot manifest or a failed swap leaves the lab database untouched and is an infrastructure
+  error. A lab database or snapshot holding views, routines, triggers or events is `UNSUPPORTED`
+  for restore (RENAME TABLE cannot move them atomically); the database stays untouched.
 - Oracle queries on MySQL with more than one statement, client terminators or positional arguments are
   refused before reaching the server; writes are refused by the server (SELECT-only account).
 - Runner jobs: tool other than alembic/flyway, unpinned image, argv not starting with the tool, newline or

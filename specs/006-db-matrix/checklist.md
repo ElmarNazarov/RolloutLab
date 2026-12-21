@@ -25,6 +25,11 @@
 - [x] Never weaker verdicts: unsupported backfill key types and runtimes without runners are
       UNSUPPORTED; a runner pod that cannot start is an infrastructure error.
 - [x] No shell text from a bundle or model in the kube runner: fixed argv through pods/exec.
-- [ ] Docker lab tests TestDockerMySQLBackfill, TestDockerFlywayRunner (repeatable and undo) and
-      TestDockerAlembicMergeRevision green.
+- [x] Docker lab tests TestDockerMySQLBackfill, TestDockerFlywayRunner (repeatable and undo),
+      TestDockerAlembicRunner, TestDockerAlembicMergeRevision, TestDockerMySQLLab and
+      TestDockerPostgresMatrix green.
+- [x] Atomic MySQL restore checked against a MySQL 8.4.6 server (TestRestoreMySQLLocalServer run inside
+      the server container): truncated dump, failing statement and manifest mismatch leave the
+      database unchanged; a good restore swaps all tables; a view is refused as UNSUPPORTED.
+- [ ] Docker lab test TestDockerMySQLRestoreAtomic green.
 - [ ] Kind test TestKindMigrationRunner green (scripts/dev/kind-e2e.sh).

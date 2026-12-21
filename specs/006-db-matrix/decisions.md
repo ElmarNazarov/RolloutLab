@@ -41,3 +41,10 @@
   carries no lab-network label, the namespace default-deny applies, and two policies open exactly
   runner-to-database on the database port; the runner addresses the database by pod IP (no DNS).
   Enforcement depends on the cluster's network plugin (kind's kindnet enforces NetworkPolicy).
+- D14: MySQL restore atomicity comes from one multi-table `RENAME TABLE` after a verified scratch
+  load, not from a transaction. The manifest is taken by loading the snapshot into a scratch
+  database right after the dump (checksums of a live database would race with concurrent
+  writes); identical dumps load to identical `CHECKSUM TABLE` values (checked on MySQL 8.4.6).
+  Foreign keys follow the renamed tables. Views, routines, triggers and events cannot be moved by
+  `RENAME TABLE` across databases, so such databases are `UNSUPPORTED` for restore rather than
+  restored non-atomically.
