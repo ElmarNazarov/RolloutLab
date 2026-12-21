@@ -534,6 +534,20 @@ func LoadDir(dir string) (*Registry, error) {
 		if rc.Kind == "backfill" && rc.Backfill == nil {
 			return nil, domain.E(domain.CodeInvalidInput, "recipe %s: backfill recipe requires backfill", rc.ID)
 		}
+		// Migration tools run in the lab from a pinned runner image with fixed argv (RL-FR-13).
+		if rc.Kind == "alembic" || rc.Kind == "flyway" {
+			if rc.File == "" || rc.Runner == "" {
+				return nil, domain.E(domain.CodeInvalidInput, "recipe %s: %s recipe requires file and runner", rc.ID, rc.Kind)
+			}
+			if rc.Kind == "alembic" && rc.Revision == "" {
+				return nil, domain.E(domain.CodeInvalidInput, "recipe %s: alembic recipe requires revision", rc.ID)
+			}
+		}
+		if rc.Runner != "" {
+			if _, ok := r.Images[rc.Runner]; !ok {
+				return nil, domain.E(domain.CodeInvalidInput, "recipe %s: runner %s is not a declared image ref", rc.ID, rc.Runner)
+			}
+		}
 		for _, f := range []string{rc.File, rc.Reversible} {
 			if f != "" {
 				if _, err := r.ReadFile(f); err != nil {

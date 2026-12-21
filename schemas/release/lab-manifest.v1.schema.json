@@ -68,8 +68,10 @@
             ]
           },
           "engine": {
-            "description": "Infrastructure engine the launcher knows how to drive (readiness, event delivery, cache access).",
+            "description": "Infrastructure engine the launcher knows how to drive (readiness, database access, event delivery, cache access).",
             "enum": [
+              "postgres",
+              "mysql",
               "rabbitmq",
               "redis"
             ]

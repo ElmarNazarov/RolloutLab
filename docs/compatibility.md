@@ -20,10 +20,13 @@ reports unsupported inputs as `UNSUPPORTED` rather than guessing.
 | Target | Status |
 |---|---|
 | PostgreSQL 17.6 (`postgres:17.6-bookworm`) | tested: migrations, backfill, snapshots (`pg_dump`/`pg_restore`), oracle queries |
+| PostgreSQL 16.10 (`postgres:16.10-bookworm`) | implemented (same container and paths as 17; the image comes from the topology); Docker lab test `TestDockerPostgresMatrix` passed; CI job `lab-db-matrix` runs 16.10 and 17.6 |
+| MySQL 8.4.6 (`mysql:8.4.6`) | implemented: hardened lab database, migrations and fixtures through the client, SELECT-only oracle account, acked-write checks, flags, `mysqldump` snapshots and restores; backfill recipes `UNSUPPORTED`; Docker lab test `TestDockerMySQLLab` passed |
+| Other database versions | PostgreSQL other than 16/17, MySQL other than 8 and untagged images run, but are reported as an `UNKNOWN` lab note (no `TESTED_PASS`); MariaDB and other engines are `UNSUPPORTED` |
 | HTTP services (JSON) | tested: version-directed workload, error classes, p95 latency |
 | Compose topology files (subset: image, environment, healthcheck, depends_on, deploy.replicas) | tested; hostile fields rejected |
 | Kubernetes Deployments (strategy, replicas) | inventory only |
-| Lab runtime profiles | `compose-pg` and `compose-pg-rabbitmq` run full campaigns; any other runtime is `UNSUPPORTED` (`capabilities` lists the engine's runtimes) |
+| Lab runtime profiles | `compose-pg`, `compose-pg-rabbitmq` and `compose-mysql` run full campaigns (a topology database of another engine than the profile names is an `UNKNOWN` lab note); any other runtime is `UNSUPPORTED` (`capabilities` lists the engine's runtimes) |
 | Helm workers | `worker.labMode: model-only` only (no in-cluster lab; `dedicated-runner` was removed) |
 | RabbitMQ channels | run in the lab (`compose-pg-rabbitmq`): publishing, duplicates, queue depth, drain; queues on the default exchange only |
 | Kafka channels | model only (`UNSUPPORTED` in the lab) |
@@ -47,7 +50,11 @@ reports unsupported inputs as `UNSUPPORTED` rather than guessing.
 | `sql` (PostgreSQL DDL subset) | yes; unparsed statements are `UNKNOWN` | yes |
 | `backfill` (declarative, batched, resumable) | yes | yes |
 | `liquibase` via reference plugin `liquibase-formatted-sql@1.0.0` | yes | yes |
-| `alembic`, `flyway`, other | `UNKNOWN` unless a plugin adapter is activated | `UNSUPPORTED` |
+| `flyway` (versioned `V<version>__<desc>.sql`; runner `flyway/flyway:11.14.1` in tests) | yes, same parser as `sql`; other file names `UNKNOWN` | implemented: pinned runner container, fixed argv, placeholders off; undo not run; Docker lab test `TestDockerFlywayRunner` passed |
+| `alembic` (one revision script; reference runner `deploy/runners/alembic`) | literal `op.*` calls of `upgrade()`/`downgrade()`; anything else, merge revisions and branch labels `UNKNOWN` | implemented: pinned runner container, generated `alembic.ini` and `env.py`, stamp at the down revision, upgrade and downgrade; Docker lab test `TestDockerAlembicRunner` passed |
+| other | `UNKNOWN` unless a plugin adapter is activated | `UNSUPPORTED` |
+
+Migration runners (`alembic`, `flyway`) run one container per step: the recipe's `runner` image (declared in `images`, digest-pinned), user 65534, read-only root filesystem, no capabilities, and a private internal network whose only other member is the lab database.
 
 ## Public contracts
 

@@ -202,20 +202,14 @@ func (e *Env) reversalLoss(prefix []string) ([]string, error) {
 		if err != nil {
 			return nil, err
 		}
-		var down string
-		switch ad, ok := e.Registry.Adapted[r.ID]; {
-		case r.Reversible != "":
-			f, err := e.Registry.ReadFile(r.Reversible)
-			if err != nil {
-				return nil, err
-			}
-			down = string(f.Data)
-		case ok && ad.Rollback != "":
-			down = ad.Rollback
-		default:
+		down, extra, ok, err := downView(e.Registry, r)
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
 			continue
 		}
-		for _, eff := range inventory.DestructiveEffects(down) {
+		for _, eff := range append(inventory.DestructiveEffects(down), extra...) {
 			out = append(out, id+": "+eff)
 		}
 	}
