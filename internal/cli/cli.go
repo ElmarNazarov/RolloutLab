@@ -158,28 +158,71 @@ func Main(args []string) int {
 // ---------- init / doctor ----------
 
 func initCmd(g *globals) *cobra.Command {
-	return &cobra.Command{
+	var example string
+	c := &cobra.Command{
 		Use:   "init [dir]",
-		Short: "Create a project registry from the fictional warehouse example",
-		Args:  cobra.MaximumNArgs(1),
+		Short: "Create a project registry from a reference example (offline)",
+		Long: "Create a project registry from one of the embedded reference projects (RL-FR-12):\n" + exampleList() +
+			"The directory defaults to rolloutlab-<example>; an existing registry is never overwritten.",
+		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			dir := "rolloutlab-warehouse"
+			ex, ok := examples.Lookup(example)
+			if !ok {
+				return exitf(ExitPolicy, "unknown example %q (one of %s)", example, strings.Join(examples.Names(), ", "))
+			}
+			dir := "rolloutlab-" + ex.Name
 			if len(args) == 1 {
 				dir = args[0]
 			}
 			if _, err := os.Stat(filepath.Join(dir, releases.ProjectFileNm)); err == nil {
 				return exitf(ExitPolicy, "%s already contains a registry", dir)
 			}
-			sub, _ := fs.Sub(examples.FS, "warehouse")
-			if err := os.CopyFS(dir, sub); err != nil {
+			if err := examples.Write(ex.Name, dir); err != nil {
+				if errors.Is(err, fs.ErrExist) {
+					return exitf(ExitPolicy, "%s: %v (choose an empty directory)", dir, err)
+				}
 				return err
 			}
-			g.emit(map[string]string{"created": dir}, func(w io.Writer) {
-				fmt.Fprintf(w, "Created %s (fictional warehouse project).\nNext:\n  docker build -t rolloutlab-example/warehouse-api:v1 %s/app/v1\n  docker build -t rolloutlab-example/warehouse-api:v2 %s/app/v2\n  rolloutlab release pin --dir %s\n  rolloutlab release inspect --dir %s --spec release.yaml\n  rolloutlab rehearse --dir %s --spec release.yaml\n", dir, dir, dir, dir, dir, dir)
+			next := initSteps(ex, dir)
+			g.emit(map[string]any{"created": dir, "example": ex.Name, "next": next}, func(w io.Writer) {
+				fmt.Fprintf(w, "Created %s (%s: %s).\nNext:\n", dir, ex.Name, ex.Description)
+				for _, s := range next {
+					fmt.Fprintf(w, "  %s\n", s)
+				}
 			})
 			return nil
 		},
 	}
+	c.Flags().StringVar(&example, "example", "warehouse", "reference project: "+strings.Join(examples.Names(), "|"))
+	return c
+}
+
+func exampleList() string {
+	var b strings.Builder
+	for _, e := range examples.Examples {
+		fmt.Fprintf(&b, "  %-24s %s\n", e.Name, e.Description)
+	}
+	return b.String()
+}
+
+// initSteps are the commands that take a fresh example to a rehearsal: build the images the
+// registry declares with a build context (plus the example's own hints), pin, inspect, rehearse.
+func initSteps(ex examples.Example, dir string) []string {
+	var out []string
+	if reg, err := releases.LoadDir(dir); err == nil {
+		for _, im := range reg.Project.Images {
+			if im.Build != nil {
+				out = append(out, "docker build -t "+im.Image+" "+filepath.ToSlash(filepath.Join(dir, filepath.FromSlash(im.Build.Context))))
+			}
+		}
+	}
+	for _, h := range ex.Hints {
+		out = append(out, strings.ReplaceAll(h, "{dir}", filepath.ToSlash(dir)))
+	}
+	return append(out,
+		"rolloutlab release pin --dir "+dir,
+		"rolloutlab release inspect --dir "+dir+" --spec release.yaml",
+		"rolloutlab rehearse --dir "+dir+" --spec release.yaml")
 }
 
 type check struct {

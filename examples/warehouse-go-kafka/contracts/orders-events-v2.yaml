@@ -1,0 +1,13 @@
+apiVersion: rolloutlab.io/v1
+kind: Contract
+id: orders-events-v2
+contractKind: event
+owner: team-orders
+version: "2"
+service: worker
+serviceVersion: v2
+# The worker consumes OrderCreated.v1 (JSON) from the Kafka topic orders.created in the consumer group
+# warehouse-worker; an upstream producer outside this project writes it (the lab workload stands in
+# for it), keyed by the order id. Duplicate deliveries are allowed and must be harmless.
+event: {channel: orders.created, reads: [OrderCreated.v1], duplicatesAllowed: true, consumerGroup: warehouse-worker, partitions: 3, keyField: id}
+provenance: {kind: declared, reference: examples/warehouse-go-kafka/worker/v2/main.go}

@@ -24,6 +24,17 @@
   only while subscribed to its queue. The lab refuses an in-scope service or worker without `rolloutlab.io/port`
   at manifest build (`UNSUPPORTED`, RL-FR-11) instead of probing `host:0` until the deadline; process-running
   readiness for portless workers is not added.
+- D11: worker variants are separate projects (`examples/warehouse-go-kafka`, `examples/warehouse-nestjs-worker`)
+  per D1, with the base project's API sources copied file for file (shared image tags; a test keeps them
+  identical) so each project stays self-contained for `rolloutlab init`.
+- D12: the Kafka worker uses franz-go (consumer group, manual commits after the write, topic created
+  by the worker with the contract's partition count so it can join the group before the lab's first
+  produce); readiness is "partitions assigned". The inventory recognises franz-go calls. Payloads are
+  JSON: an Avro encoding is declared by a writer contract, and the producer is outside the project.
+- D13: nested Go modules cannot be embedded by go:embed; those projects are packed into a deterministic
+  `examples/modules.tar.gz` (`go generate ./examples`) compared file by file with the source tree by a test.
+  Projects without nested modules stay embedded directly. `grpc-orders` is composed at init from the
+  warehouse and `grpc-contracts` as in the gRPC lab tests (v1 to the wire-breaking v2).
 - D9: `just reference-images` builds the six reference images; `just example-images` (used by `test-lab`) is
   unchanged, so the existing lab suite does not depend on network access for npm or Go modules. The new Docker
   rehearsals skip when the images are missing.
