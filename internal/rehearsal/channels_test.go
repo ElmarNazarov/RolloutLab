@@ -117,17 +117,17 @@ func faultSession(rt lab.Runtime, faults ...releases.FaultSpec) *session {
 	return &session{env: e, l: l, trace: &Trace{}}
 }
 
-// RL-FR-19: a delay freezes and a timeout partitions the target for durationMs during the step's
+// RL-FR-19: a stall freezes and a timeout partitions the target for durationMs during the step's
 // window, both are restored before the checkpoint; a target that cannot be restored is an
 // infrastructure error; a fault that cannot be injected or targets nothing is UNSUPPORTED; declared
 // faults a complete run never injected are reported (never silently skipped).
 func TestNetworkFaults(t *testing.T) {
 	rt := &faultRuntime{}
 	s := faultSession(rt,
-		releases.FaultSpec{ID: "slow-cache", Kind: "delay", Target: "redis", AtStep: 1, DurationMs: 30},
+		releases.FaultSpec{ID: "slow-cache", Kind: "stall", Target: "redis", AtStep: 1, DurationMs: 30},
 		releases.FaultSpec{ID: "cut-api", Kind: "timeout", Target: "api", AtStep: 1, DurationMs: 10},
 		releases.FaultSpec{ID: "later", Kind: "timeout", Target: "api", AtStep: 5},
-		releases.FaultSpec{ID: "ghost", Kind: "delay", Target: "nope", AtStep: 2},
+		releases.FaultSpec{ID: "ghost", Kind: "stall", Target: "nope", AtStep: 2},
 		releases.FaultSpec{ID: "worker", Kind: "workerInterrupt", Target: "api"},
 	)
 	start := time.Now()
@@ -160,12 +160,12 @@ func TestNetworkFaults(t *testing.T) {
 		t.Fatalf("a target that cannot be healed must be reported")
 	}
 	rt3 := &faultRuntime{failFor: "freeze"}
-	s3 := faultSession(rt3, releases.FaultSpec{ID: "slow", Kind: "delay", Target: "redis", AtStep: 1, DurationMs: 1})
+	s3 := faultSession(rt3, releases.FaultSpec{ID: "slow", Kind: "stall", Target: "redis", AtStep: 1, DurationMs: 1})
 	if err := s3.netFaults(context.Background(), 1)(); err != nil || len(s3.trace.Unsupported) != 1 {
 		t.Fatalf("injection failure must be UNSUPPORTED: %v %v", err, s3.trace.Unsupported)
 	}
 	// Schema fault kinds map onto the lab's fault implementations.
-	for k, want := range map[string]string{"crash": "crash", "kill-replica": "crash", "partialBackfill": "partialBackfill", "backfill-interrupt": "partialBackfill", "delay": "delay"} {
+	for k, want := range map[string]string{"crash": "crash", "kill-replica": "crash", "partialBackfill": "partialBackfill", "backfill-interrupt": "partialBackfill", "delay": "delay", "stall": "stall"} {
 		if faultKind(k) != want {
 			t.Fatalf("faultKind(%s) = %s", k, faultKind(k))
 		}
