@@ -396,13 +396,19 @@ func releaseCmd(g *globals) *cobra.Command {
 			if p.Docker == nil {
 				return exitf(ExitInfra, "no reachable container runtime to read image digests")
 			}
-			lock := releases.Lock{Images: map[string]string{}}
+			// Each pin records the image's VOLUME paths too: the Kubernetes lab cannot read image
+			// configuration and takes them from here (RL-FR-35).
+			lock := releases.Lock{Images: map[string]string{}, Volumes: map[string][]releases.PinnedVolume{}}
 			for _, im := range reg.Project.Images {
-				ii, err := p.Docker.C.ImageInspect(cmd.Context(), im.Image)
+				id, vols, err := p.Docker.PinImage(cmd.Context(), im.Image)
 				if err != nil {
-					return exitf(ExitPolicy, "image %s (%s) is not available locally: build it first", im.Ref, im.Image)
+					if domain.CodeOf(err) == domain.CodeNotFound {
+						return exitf(ExitPolicy, "image %s (%s) is not available locally: build it first", im.Ref, im.Image)
+					}
+					return exitf(ExitInfra, "image %s (%s): %v", im.Ref, im.Image, err)
 				}
-				lock.Images[im.Ref] = ii.ID
+				lock.Images[im.Ref] = id
+				lock.Volumes[im.Ref] = vols
 			}
 			if err := releases.WriteLock(reg.Root, lock); err != nil {
 				return err

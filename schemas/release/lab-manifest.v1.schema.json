@@ -87,6 +87,31 @@
             "description": "Start every instance behind a lab-owned delay proxy that holds its aliases (delay faults, RL-FR-19). Needs a declared port.",
             "type": "boolean"
           },
+          "imageVolumes": {
+            "description": "VOLUME paths of the image recorded with its release pin, and whether the image ships content there; the Kubernetes lab cannot read image configuration (RL-FR-35).",
+            "type": "array",
+            "maxItems": 64,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "path"
+              ],
+              "properties": {
+                "path": {
+                  "type": "string",
+                  "pattern": "^/[^\\n\\r\\t]{1,254}$"
+                },
+                "shipsContent": {
+                  "type": "boolean"
+                }
+              }
+            }
+          },
+          "imageVolumesPinned": {
+            "description": "imageVolumes were recorded with the pin (an empty list then means the image declares none).",
+            "type": "boolean"
+          },
           "service": {
             "type": "string",
             "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"

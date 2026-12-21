@@ -1,6 +1,8 @@
 package rehearsal
 
 import (
+	"strings"
+
 	"github.com/rolloutlab/rolloutlab/internal/domain"
 	"github.com/rolloutlab/rolloutlab/internal/fixtures"
 	"github.com/rolloutlab/rolloutlab/internal/inventory"
@@ -52,6 +54,7 @@ func NewEnv(in EnvInput) (*Env, []Excluded, []string, error) {
 	if err != nil {
 		return nil, nil, nil, err
 	}
+	attachPinnedVolumes(&m, in.Registry)
 	// Delay fault targets start behind a lab-owned delay proxy (RL-FR-19), and so do stall targets on
 	// a runtime that stalls in the proxy (the kube lab, RL-FR-35).
 	notes = append(notes, frontProxyTargets(&m, w.Faults, lab.StallsThroughProxy(in.Runtime))...)
@@ -102,6 +105,24 @@ func NewEnv(in EnvInput) (*Env, []Excluded, []string, error) {
 		}
 	}
 	return env, excluded, notes, nil
+}
+
+// attachPinnedVolumes gives every container that runs exactly a pinned image the VOLUME paths recorded
+// with that pin; the kube lab cannot read image configuration and uses them (RL-FR-35).
+func attachPinnedVolumes(m *lab.Manifest, reg *releases.Registry) {
+	if reg == nil {
+		return
+	}
+	for i := range m.Containers {
+		c := &m.Containers[i]
+		for _, im := range reg.Images {
+			if !im.VolumesPinned || im.Digest == "" || c.ImageRef != im.Image || (c.Image != im.Digest && !strings.HasSuffix(c.Image, "@"+im.Digest)) {
+				continue
+			}
+			c.ImageVolumes = append([]releases.PinnedVolume{}, im.Volumes...)
+			c.ImageVolumesPinned = true
+		}
+	}
 }
 
 func hasEngine(m lab.Manifest, engine string) bool {

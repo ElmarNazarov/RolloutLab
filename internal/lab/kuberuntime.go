@@ -321,6 +321,7 @@ func (k *KubeRuntime) start(ctx context.Context, l *Lab, c ContainerDecl, index 
 			}
 		}
 	}
+	k.noteImageVolumes(l, c)
 	names := make([]string, 0, len(aliases))
 	for _, a := range aliases {
 		names = append(names, a.Name)
@@ -342,6 +343,24 @@ func (k *KubeRuntime) start(ctx context.Context, l *Lab, c ContainerDecl, index 
 	l.Instances[name] = in
 	l.mu.Unlock()
 	return in, nil
+}
+
+// noteImageVolumes reports what the kube lab cannot reproduce about an image's VOLUMEs (RL-FR-11,
+// RL-FR-35): content the image ships under a recorded VOLUME is hidden by the empty directory the lab
+// mounts there, and an application image whose VOLUMEs were not recorded with its pin keeps those
+// paths read-only (the Kubernetes API cannot read image configuration).
+func (k *KubeRuntime) noteImageVolumes(l *Lab, c ContainerDecl) {
+	if !c.ImageVolumesPinned {
+		if !infraRole(c.Role) {
+			l.addNote(fmt.Sprintf(UnknownNotePrefix+"image VOLUME paths of %s are not recorded in its release pin (re-run rolloutlab release pin); the kube lab cannot read image configuration, so they stay read-only unless declared writable", c.Name))
+		}
+		return
+	}
+	for _, v := range c.ImageVolumes {
+		if v.ShipsContent {
+			l.addNote(fmt.Sprintf(UnknownNotePrefix+"image of %s ships content under VOLUME %s; the lab mounts an empty size-capped directory there, so that content is absent in the lab", c.Name, v.Path))
+		}
+	}
 }
 
 // startProxy starts the delay proxy pod in front of target and waits until it listens. On failure
