@@ -129,7 +129,7 @@ func TestDockerRabbitExchanges(t *testing.T) {
 	b := NewBroker(rt, l)
 	b.SetRoutes(map[string]ChannelRoute{
 		"orders": {Exchange: "orders-x", ExchangeType: "topic", RoutingKeys: map[string]string{"OrderCreated.v2": "orders.created.v2"},
-			Bindings: []Binding{{Queue: "billing", Key: "orders.created.*"}, {Queue: "audit", Key: "#"}}},
+			Bindings: []Binding{{Queue: "billing", Key: "orders.created.*"}, {Queue: "reporting", Key: "#"}}},
 		"prices": {Exchange: "prices-x", ExchangeType: "fanout", Bindings: []Binding{{Queue: "shop-prices"}, {Queue: "search-prices"}}},
 	})
 	for _, ch := range []string{"orders", "prices"} {

@@ -72,7 +72,7 @@ func TestRabbitTopicAndFanoutBindings(t *testing.T) {
 	b := newBrokerAt(nil, &Lab{}, in, srv.Listener.Addr().String())
 	b.SetRoutes(map[string]ChannelRoute{
 		"orders": {Exchange: "orders-x", ExchangeType: "topic", RoutingKeys: map[string]string{"OrderCreated.v2": "orders.created.v2"},
-			Bindings: []Binding{{Queue: "billing", Key: "orders.created.*"}, {Queue: "audit", Key: "#"}}},
+			Bindings: []Binding{{Queue: "billing", Key: "orders.created.*"}, {Queue: "reporting", Key: "#"}}},
 		"prices": {Exchange: "prices-x", ExchangeType: "fanout"},
 	})
 	ctx := context.Background()
@@ -84,7 +84,7 @@ func TestRabbitTopicAndFanoutBindings(t *testing.T) {
 	if c := findCall(got, http.MethodPut, "/api/exchanges/%2F/orders-x"); c == nil || c.Body["type"] != "topic" || c.Body["durable"] != true {
 		t.Fatalf("exchange not declared: %+v", got)
 	}
-	for q, key := range map[string]string{"billing": "orders.created.*", "audit": "#"} {
+	for q, key := range map[string]string{"billing": "orders.created.*", "reporting": "#"} {
 		if findCall(got, http.MethodPut, "/api/queues/%2F/"+q) == nil {
 			t.Fatalf("queue %s not declared", q)
 		}
@@ -138,7 +138,7 @@ func TestRabbitDepthSumsBoundQueues(t *testing.T) {
 	rt := &execRuntime{out: map[string]string{"list_queues": "billing\t2\t0\naudit\t1\t1\nplain\t4\t0\n"}}
 	b := NewBroker(rt, l)
 	b.SetRoutes(map[string]ChannelRoute{"orders": {Exchange: "orders-x", ExchangeType: "topic",
-		Bindings: []Binding{{Queue: "billing", Key: "#"}, {Queue: "audit", Key: "#"}, {Queue: "gone", Key: "#"}}}})
+		Bindings: []Binding{{Queue: "billing", Key: "#"}, {Queue: "reporting", Key: "#"}, {Queue: "gone", Key: "#"}}}})
 	got := b.Depths(context.Background(), []string{"orders", "plain"})
 	if got["orders"] != 4 || got["plain"] != 4 {
 		t.Fatalf("depths %v", got)

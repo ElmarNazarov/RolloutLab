@@ -27,12 +27,15 @@ reports unsupported inputs as `UNSUPPORTED` rather than guessing.
 | gRPC contracts (`proto`, `protoset`) | built-in import and wire-compatibility rules (breaking, lossy, mixed-window, compatible); breaking/lossy verdicts enter the model; unary workload calls over h2c; gRPC-only services are ready via grpc.health.v1 (`rolloutlab.io/protocol: grpc`); tested in the lab with the example grpc-go service (old/new callers against old/new replicas: read mismatches on renumbered fields, UNIMPLEMENTED for added RPCs, compatible change clean); streaming RPCs are classified, not exercised |
 | Compose topology files (subset: image, environment, healthcheck, depends_on, deploy.replicas) | tested; hostile fields rejected |
 | Kubernetes Deployments (strategy, replicas) | inventory only |
-| Lab runtime profiles | `compose-pg`, `compose-pg-rabbitmq` and `compose-mysql` run full campaigns (a topology database of another engine than the profile names is an `UNKNOWN` lab note); any other runtime is `UNSUPPORTED` (`capabilities` lists the engine's runtimes) |
+| Lab runtime profiles | `compose-pg`, `compose-pg-rabbitmq`, `compose-pg-kafka` and `compose-mysql` run full campaigns (a topology database of another engine than the profile names is an `UNKNOWN` lab note); any other runtime is `UNSUPPORTED` (`capabilities` lists the engine's runtimes) |
 | Helm workers | `worker.labMode: model-only` only (no in-cluster lab; `dedicated-runner` was removed) |
-| RabbitMQ channels | run in the lab (`compose-pg-rabbitmq`): publishing, duplicates, queue depth, drain; queues on the default exchange only |
-| Kafka channels | model only (`UNSUPPORTED` in the lab) |
-| Redis-protocol caches | run in the lab: invalidation steps; other caches are `UNKNOWN` |
-| Feature flags | toggles are mirrored to the lab cache and flags table; no external flag service |
+| RabbitMQ channels | run in the lab (`compose-pg-rabbitmq`): publishing, duplicates, out-of-order delivery where allowed, queue depth, drain; default exchange or contract-declared `direct`/`topic`/`fanout` exchanges with bindings (exchanges: Docker test `TestDockerRabbitExchanges`, not yet run) |
+| Kafka channels | `apache/kafka` 3.9.0 single-node KRaft broker in the lab (`compose-pg-kafka`): produce, topic creation, exact per-partition consumer-group lag, drain (Docker tests `TestDockerKafkaBrokerLag`, `TestDockerRehearsalKafkaAvroCorpus`, not yet run); other Kafka-compatible images are `UNKNOWN` |
+| Event encodings | JSON; Avro single-object encoding from contract record schemas (primitive, enum and nullable-union fields); no schema registry |
+| Old-format event corpora | JSON lines from the release, replayed once to new consumers |
+| Redis-protocol caches | run in the lab: old-shape seeds, flags and invalidation by contract key pattern |
+| Memcached | `memcached` images run in the lab: seeds, flags, invalidation by key pattern (`lru_crawler metadump`; Docker test `TestDockerMemcachedCache`, not yet run); other caches are `UNKNOWN` |
+| Feature flags | toggles go to the flags table and to cache channels whose contract declares `flags` (contract key pattern); no external flag service |
 | Faults (`compose-pg*`) | `crash` and `partialBackfill`; `delay`: TCP latency (`latencyMs`, optional `jitterMs`) per direction through a lab-owned delay proxy on the target's declared ports (ADR 0007; no UDP, packet loss or bandwidth limits); `stall`: target paused; `timeout`: target partitioned; `workerInterrupt`: one replica of an in-scope service or worker killed mid-window, restarted at once (single replica) or after the window (several), verified by an `ackedPresent` invariant (without one: `UNSUPPORTED`). The `delay` proxy needs the `rolloutlab-labproxy` binary next to `rolloutlab` or `ROLLOUTLAB_LABPROXY`; without it delays are `UNSUPPORTED` |
 
 ## Reference apps
@@ -42,7 +45,7 @@ reports unsupported inputs as `UNSUPPORTED` rather than guessing.
 | FastAPI (`examples/warehouse`, Python 3.12.12) | inventory, planner and lab rehearsal tested |
 | Go `net/http` + RabbitMQ worker (`examples/warehouse-go`, Go 1.27.5, pgx v5.13.0, amqp091-go v1.10.0) | inventory, lab manifest and planner tested; lab rehearsal written, not yet run |
 | NestJS (`examples/warehouse-nestjs`, NestJS 11.1.6, Node 22.21.1, pg 8.16.3) | inventory, lab manifest and planner tested; lab rehearsal written, not yet run |
-| Kafka workers | inventory recognises producers/consumers; no lab (`UNSUPPORTED`) |
+| Kafka workers | inventory recognises producers/consumers; the broker runs in the lab (Kafka channels above); no Kafka reference app |
 
 ## Migration recipe kinds
 
