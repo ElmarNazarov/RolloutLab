@@ -184,6 +184,14 @@ func TestToolInvocations(t *testing.T) {
 	if rep := FlywaySteps(EnginePostgres, "h", "")[0]; slices.ContainsFunc(rep, func(a string) bool { return strings.HasPrefix(a, "-target") }) || rep[len(rep)-1] != "migrate" {
 		t.Fatalf("repeatable flyway steps must not target a version: %v", rep)
 	}
+	// Without versioned files in the job every applied version is "future" to Flyway; only the
+	// repeatable step tolerates it, versioned steps keep validating future versions.
+	if rep := FlywaySteps(EnginePostgres, "h", "")[0]; !slices.Contains(rep, "-ignoreMigrationPatterns=*:missing,*:future") {
+		t.Fatalf("repeatable flyway steps must tolerate applied versions absent locally: %v", rep)
+	}
+	if v := FlywaySteps(EnginePostgres, "h", "2")[0]; !slices.Contains(v, "-ignoreMigrationPatterns=*:missing") || strings.Contains(strings.Join(v, " "), "future") {
+		t.Fatalf("versioned flyway steps: %v", v)
+	}
 	files := AlembicFiles(EnginePostgres, "rl-l-postgres", "c3_contract.py", []byte("revision = 'c3'"), []string{"b2"})
 	if !strings.Contains(string(files["alembic.ini"]), "sqlalchemy.url = postgresql://app:rolloutlab-ephemeral@rl-l-postgres:5432/app") ||
 		string(files["versions/c3_contract.py"]) != "revision = 'c3'" || !strings.Contains(string(files["versions/rl_base_b2.py"]), "revision = \"b2\"") ||

@@ -133,7 +133,8 @@ func (j ToolJob) Validate() error {
 // FlywaySteps is the fixed Flyway invocation for one migration file shipped under /work/sql:
 // placeholder replacement off (the SQL that runs is the SQL that was analysed), clean disabled,
 // history baselined below the target on a lab schema that never saw Flyway, and earlier versioned
-// or repeatable migrations applied by previous lab steps tolerated as missing files. version is
+// or repeatable migrations applied by previous lab steps tolerated as missing files (for a
+// repeatable file also as future versions, since its job holds no versioned file). version is
 // the target of a versioned file; "" runs a repeatable (R__) file, which Flyway applies when its
 // checksum is new to the schema history.
 func FlywaySteps(engine, dbHost, version string) [][]string {
@@ -143,10 +144,13 @@ func FlywaySteps(engine, dbHost, version string) [][]string {
 	}
 	argv := []string{ToolFlyway, "-url=" + url, "-user=" + DBUser, "-password=" + LabSecretValue,
 		"-locations=filesystem:" + RunnerWorkDir + "/sql", "-placeholderReplacement=false", "-cleanDisabled=true",
-		"-baselineOnMigrate=true", "-baselineVersion=0", "-ignoreMigrationPatterns=*:missing", "-outOfOrder=false",
-		"-validateMigrationNaming=true"}
+		"-baselineOnMigrate=true", "-baselineVersion=0", "-outOfOrder=false", "-validateMigrationNaming=true"}
 	if version != "" {
-		argv = append(argv, "-target="+version)
+		argv = append(argv, "-ignoreMigrationPatterns=*:missing", "-target="+version)
+	} else {
+		// A repeatable job ships no versioned file, so Flyway sees every applied version as newer
+		// than the latest local one ("future"); validation stays on for everything else.
+		argv = append(argv, "-ignoreMigrationPatterns=*:missing,*:future")
 	}
 	return [][]string{append(argv, "migrate")}
 }
