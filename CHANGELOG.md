@@ -22,7 +22,7 @@ All notable changes are recorded here. The project follows semantic versioning f
 - Reference-host series for RL-NFR-02 and RL-NFR-04 (`scripts/bench/reference-host.sh`): 8-CPU
   pinned planner p95 (cold and warm) and a 20-run cached lab setup median, with recorded hardware,
   raw samples in `benchmarks/results/reference-host.json` and a generated
-  `docs/benchmarks/reference-host.md`. The lab series is pending its first run.
+  `docs/benchmarks/reference-host.md`: planner p95 0.337 s, cached lab setup median 3.4 s.
 - Dedicated lab nodes for the Kubernetes lab (RL-FR-35, RL-NFR-12): Helm `worker.kube.labTolerations`,
   `requireDedicatedNodes` and `keepControlPlaneOffLabNodes`; every lab, delay proxy and migration
   runner pod carries the lab node selector and tolerations; with dedicated nodes required the worker
