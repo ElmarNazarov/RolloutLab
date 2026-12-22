@@ -1,0 +1,90 @@
+{
+  "benchmark": "rolloutbench-lab-v1",
+  "labMode": "docker",
+  "id": "unsafe-rename-shared-column/mysql-go",
+  "family": "unsafe-rename-shared-column",
+  "label": "unsafe",
+  "holdout": true,
+  "definitionDigest": "sha256:0c9876b83affc3218f11f721e50b466a6eac5428144a465b45d7aadbc200610d",
+  "inputDigest": "sha256:b4d8cca4897813d0966036aa97a186762efd7f048cba879bff22b460e0d6fa8d",
+  "expected": {
+    "label": "unsafe",
+    "prAuthor": "unsafe",
+    "campaign": "NOT_TESTED_PASS",
+    "labObservable": true
+  },
+  "campaign": {
+    "status": "OK",
+    "campaignId": "cmp_14b096d01e33d147faaddf53",
+    "bundleId": "bdl_72d0ab59daa0ac18a53b9adc",
+    "verdict": "MODEL_UNSAFE",
+    "gatePassed": false,
+    "negativeControl": "DETECTED:pr-author",
+    "prAuthor": {
+      "id": "pr-author",
+      "origin": "supplied",
+      "model": "MODEL_UNSAFE",
+      "lab": "OBSERVED_UNSAFE",
+      "actions": [
+        "migrate:expand_orders",
+        "migrate:populate_shipping_status",
+        "migrate:remove_old_status",
+        "deploy:api",
+        "deploy:api"
+      ]
+    },
+    "candidates": [
+      {
+        "id": "pr-author",
+        "origin": "supplied",
+        "model": "MODEL_UNSAFE",
+        "lab": "OBSERVED_UNSAFE",
+        "actions": [
+          "migrate:expand_orders",
+          "migrate:populate_shipping_status",
+          "migrate:remove_old_status",
+          "deploy:api",
+          "deploy:api"
+        ]
+      }
+    ],
+    "statesExplored": 3,
+    "exhaustiveWithinBounds": true,
+    "maxStates": 10000,
+    "coverageGaps": 0,
+    "labRuntime": "docker",
+    "cold": false,
+    "startedAt": "2026-12-22T12:24:13.638401843Z",
+    "wallSeconds": 9.360533542
+  },
+  "replays": [
+    {
+      "status": "OK",
+      "verdict": "MODEL_UNSAFE",
+      "matches": true,
+      "startedAt": "2026-12-22T12:24:23.005255776Z",
+      "wallSeconds": 9.775874388
+    }
+  ],
+  "modelOn": {
+    "status": "NOT_RUN",
+    "reason": "no model provider configured: reference policies set ai.provider off and the campaign engine has no model-suggestion path (AI output is optional and untrusted); the model-on arm is NOT_RUN at the same lab budget, not a result",
+    "flagged": false,
+    "breaking": false
+  },
+  "aiBudget": {
+    "provider": "off",
+    "maxInputTokens": 0,
+    "maxOutputTokens": 0,
+    "usedInputTokens": 0,
+    "usedOutputTokens": 0
+  },
+  "linter": {
+    "status": "NOT_RUN",
+    "reason": "squawk lints PostgreSQL only",
+    "tool": "ghcr.io/sbdchd/squawk:2.75.0@sha256:5c1fddeee26b652888ab773080539962ee39376a40b427be50109d973d167261",
+    "flagged": false,
+    "breaking": false
+  },
+  "updatedAt": "2026-12-22T12:24:32.795594933Z"
+}

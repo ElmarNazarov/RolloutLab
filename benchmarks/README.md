@@ -87,7 +87,7 @@ Lab-level cases run real containers on the isolated lab network (Go suites, `ROL
 | restore after contract | `RESTORE_TESTED_WITH_DECLARED_LOSS` (lists lost writes) | `internal/rehearsal` |
 | fresh replay from bundle (no model) | identical IR digest, plan and verdict | `internal/campaign` |
 
-## v1 — lab level (`lab/`, pending the Docker run)
+## v1 — lab level (`lab/`)
 
 74 generated lab campaigns (32 unsafe, 27 with a feasible alternative, 15 controls) over every
 certified lab runtime (compose-pg, compose-pg-rabbitmq, compose-pg-kafka, compose-mysql), store
@@ -107,7 +107,7 @@ same migrations: see [oss/README.md](oss/README.md) and `results/oss-comparison.
 
 The specification asks for ≥ 60 curated **lab-level** campaigns across runtimes, brokers and
 stores. v0 ships 60 model-level cases plus 5 lab-level cases on the Compose + PostgreSQL profile.
-The lab-level v1 harness and its 74-case catalogue (`lab/`) are written and unit-tested, but their
-results are pending a run with the Docker socket. In v1, event-channel and cache-shape breaks are
+The lab-level v1 harness and its 74-case catalogue (`lab/`) have run: Results of the 2026-12-22 run (`benchmarks/results/lab/rolloutbench-lab-v1.json`, 8009 s): 74/74 campaigns as expected, 0 false `TESTED_PASS`, holdout alternatives found and lab-confirmed 9/9 (target 70%), replay from the signed bundle identical 74/74 (target 95%), PR-author order observed unsafe in the lab on 49 cases, positive and negative campaigns on every runtime, store and broker. squawk flagged all 13 PostgreSQL controls and proposed no order; the model-on arm is `NOT_RUN`.
+In v1, event-channel and cache-shape breaks are
 contract-level only (the reference apps do not exercise them), so the lab cannot observe those
 negatives; the Kubernetes lab runtime is not part of the benchmark.
