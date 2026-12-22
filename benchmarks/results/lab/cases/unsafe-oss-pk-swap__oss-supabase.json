@@ -1,0 +1,92 @@
+{
+  "benchmark": "rolloutbench-lab-v1",
+  "labMode": "docker",
+  "id": "unsafe-oss-pk-swap/oss-supabase",
+  "family": "unsafe-oss-pk-swap",
+  "label": "unsafe",
+  "holdout": false,
+  "definitionDigest": "sha256:03abf0d7b01678f76c7bca725aadc87102da9276876df64ebf0070d96b1a4af5",
+  "inputDigest": "sha256:bcec48c365c6fc07b084f1dc2fe9afb652f174c0ec507e7b9bee2349a1e71423",
+  "expected": {
+    "label": "unsafe",
+    "prAuthor": "unsafe",
+    "campaign": "NOT_TESTED_PASS",
+    "labObservable": true
+  },
+  "campaign": {
+    "status": "OK",
+    "campaignId": "cmp_0baffb0ba86bf197689509c9",
+    "bundleId": "bdl_0412f5453265704766b69e26",
+    "verdict": "INCONCLUSIVE",
+    "gatePassed": false,
+    "negativeControl": "DETECTED:pr-author",
+    "prAuthor": {
+      "id": "pr-author",
+      "origin": "supplied",
+      "model": "MODEL_UNSAFE",
+      "lab": "OBSERVED_UNSAFE",
+      "actions": [
+        "migrate:identities_provider_id",
+        "deploy:api",
+        "deploy:api"
+      ]
+    },
+    "candidates": [
+      {
+        "id": "pr-author",
+        "origin": "supplied",
+        "model": "MODEL_UNSAFE",
+        "lab": "OBSERVED_UNSAFE",
+        "actions": [
+          "migrate:identities_provider_id",
+          "deploy:api",
+          "deploy:api"
+        ]
+      }
+    ],
+    "statesExplored": 4,
+    "exhaustiveWithinBounds": true,
+    "maxStates": 10000,
+    "coverageGaps": 1,
+    "labRuntime": "docker",
+    "cold": true,
+    "startedAt": "2026-12-22T11:40:38.928165257Z",
+    "wallSeconds": 4.112462736
+  },
+  "replays": [
+    {
+      "status": "OK",
+      "verdict": "INCONCLUSIVE",
+      "matches": true,
+      "startedAt": "2026-12-22T11:40:43.044628956Z",
+      "wallSeconds": 3.931644469
+    }
+  ],
+  "modelOn": {
+    "status": "NOT_RUN",
+    "reason": "no model provider configured: reference policies set ai.provider off and the campaign engine has no model-suggestion path (AI output is optional and untrusted); the model-on arm is NOT_RUN at the same lab budget, not a result",
+    "flagged": false,
+    "breaking": false
+  },
+  "aiBudget": {
+    "provider": "off",
+    "maxInputTokens": 0,
+    "maxOutputTokens": 0,
+    "usedInputTokens": 0,
+    "usedOutputTokens": 0
+  },
+  "linter": {
+    "status": "OK",
+    "tool": "ghcr.io/sbdchd/squawk:2.75.0@sha256:5c1fddeee26b652888ab773080539962ee39376a40b427be50109d973d167261",
+    "findings": [
+      "adding-field-with-default",
+      "adding-serial-primary-key-field",
+      "ban-drop-constraint",
+      "require-lock-timeout",
+      "require-statement-timeout"
+    ],
+    "flagged": true,
+    "breaking": false
+  },
+  "updatedAt": "2026-12-22T11:40:46.991561965Z"
+}

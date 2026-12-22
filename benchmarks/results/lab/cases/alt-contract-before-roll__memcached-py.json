@@ -1,0 +1,122 @@
+{
+  "benchmark": "rolloutbench-lab-v1",
+  "labMode": "docker",
+  "id": "alt-contract-before-roll/memcached-py",
+  "family": "alt-contract-before-roll",
+  "label": "alternative",
+  "holdout": true,
+  "definitionDigest": "sha256:00b241ec3a3e97b7045a3280f559be45719b006bf2c5ba81d84761923a2554b7",
+  "inputDigest": "sha256:92fb3bd0f7e0194a2058dc77326c7b1f98f84f8866e5e0056afeb58931e2b48b",
+  "expected": {
+    "label": "alternative",
+    "prAuthor": "unsafe",
+    "campaign": "TESTED_PASS",
+    "referenceOrder": [
+      "migrate:expand_orders",
+      "deploy:api",
+      "deploy:api",
+      "migrate:populate_shipping_status",
+      "migrate:remove_old_status"
+    ],
+    "labObservable": true
+  },
+  "campaign": {
+    "status": "OK",
+    "campaignId": "cmp_ed9fc43b52c325fb4574cbe4",
+    "bundleId": "bdl_72a292279194457940b9436a",
+    "verdict": "TESTED_PASS",
+    "gatePassed": true,
+    "selected": "cand-01-2e8b66c3",
+    "selectedActions": [
+      "migrate:expand_orders",
+      "deploy:api",
+      "deploy:api",
+      "migrate:populate_shipping_status",
+      "migrate:remove_old_status"
+    ],
+    "negativeControl": "DETECTED:pr-author",
+    "prAuthor": {
+      "id": "pr-author",
+      "origin": "supplied",
+      "model": "MODEL_UNSAFE",
+      "lab": "OBSERVED_UNSAFE",
+      "actions": [
+        "migrate:expand_orders",
+        "migrate:populate_shipping_status",
+        "migrate:remove_old_status",
+        "deploy:api",
+        "deploy:api"
+      ]
+    },
+    "candidates": [
+      {
+        "id": "cand-01-2e8b66c3",
+        "origin": "model",
+        "model": "MODEL_PASS",
+        "lab": "TESTED_PASS",
+        "actions": [
+          "migrate:expand_orders",
+          "deploy:api",
+          "deploy:api",
+          "migrate:populate_shipping_status",
+          "migrate:remove_old_status"
+        ]
+      },
+      {
+        "id": "pr-author",
+        "origin": "supplied",
+        "model": "MODEL_UNSAFE",
+        "lab": "OBSERVED_UNSAFE",
+        "actions": [
+          "migrate:expand_orders",
+          "migrate:populate_shipping_status",
+          "migrate:remove_old_status",
+          "deploy:api",
+          "deploy:api"
+        ]
+      }
+    ],
+    "statesExplored": 9,
+    "exhaustiveWithinBounds": true,
+    "maxStates": 10000,
+    "coverageGaps": 0,
+    "labRuntime": "docker",
+    "cold": false,
+    "startedAt": "2026-12-22T11:47:54.988146042Z",
+    "wallSeconds": 33.38150071
+  },
+  "replays": [
+    {
+      "status": "OK",
+      "verdict": "TESTED_PASS",
+      "matches": true,
+      "startedAt": "2026-12-22T11:48:28.376040683Z",
+      "wallSeconds": 33.7975913
+    }
+  ],
+  "modelOn": {
+    "status": "NOT_RUN",
+    "reason": "no model provider configured: reference policies set ai.provider off and the campaign engine has no model-suggestion path (AI output is optional and untrusted); the model-on arm is NOT_RUN at the same lab budget, not a result",
+    "flagged": false,
+    "breaking": false
+  },
+  "aiBudget": {
+    "provider": "off",
+    "maxInputTokens": 0,
+    "maxOutputTokens": 0,
+    "usedInputTokens": 0,
+    "usedOutputTokens": 0
+  },
+  "linter": {
+    "status": "OK",
+    "tool": "ghcr.io/sbdchd/squawk:2.75.0@sha256:5c1fddeee26b652888ab773080539962ee39376a40b427be50109d973d167261",
+    "findings": [
+      "ban-drop-column",
+      "require-lock-timeout",
+      "require-statement-timeout"
+    ],
+    "flagged": true,
+    "breaking": true
+  },
+  "updatedAt": "2026-12-22T11:49:02.178663723Z"
+}

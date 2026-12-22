@@ -1,0 +1,4 @@
+/data/unsafe-drop-table__pg16-py.sql:3:0: warning: require-lock-timeout missing `set lock_timeout` before potentially slow `access exclusive` lock operations
+/data/unsafe-drop-table__pg16-py.sql:3:0: warning: require-statement-timeout missing `set statement_timeout` before potentially slow operations
+/data/unsafe-drop-table__pg16-py.sql:7:0: warning: ban-drop-table dropping a table may break existing clients
+exit 1
