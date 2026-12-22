@@ -13,18 +13,37 @@ import (
 func TestScanSourceLargeFileIsLinear(t *testing.T) {
 	s := NewSchema()
 	ApplyDDL(s, "CREATE TABLE orders (id bigserial PRIMARY KEY, sku text, status text);")
-	const lines = 300000 // about 9 MiB, 300k literals
-	var b strings.Builder
-	for i := 0; i < lines; i++ {
-		fmt.Fprintf(&b, "q%d = \"SELECT status FROM orders\"\n", i)
+	build := func(lines int) []byte {
+		var b strings.Builder
+		for i := 0; i < lines; i++ {
+			fmt.Fprintf(&b, "q%d = \"SELECT status FROM orders\"\n", i)
+		}
+		return []byte(b.String())
 	}
-	if b.Len() < 8<<20 {
-		t.Fatalf("test file too small: %d", b.Len())
+	const small, lines = 75000, 300000 // the large file is about 9 MiB, 300k literals
+	smallSrc, bigSrc := build(small), build(lines)
+	if len(bigSrc) < 8<<20 {
+		t.Fatalf("test file too small: %d", len(bigSrc))
 	}
-	start := time.Now()
-	u := ScanSource(map[string][]byte{"app/big.py": []byte(b.String())}, "abcdef1234567890", s)
-	if d := time.Since(start); d > 10*time.Second {
-		t.Fatalf("scan of %d literals took %s; it must be linear in the file size", lines, d)
+	// Linearity is judged by the ratio of scan times for a 4x larger file, which does not depend
+	// on how fast the machine is: linear scanning gives about 4x, quadratic about 16x. The best
+	// of three runs of each size damps scheduler noise; the absolute cap only catches a hang.
+	best := func(src []byte) (time.Duration, Usage) {
+		var min time.Duration
+		var u Usage
+		for i := 0; i < 3; i++ {
+			start := time.Now()
+			u = ScanSource(map[string][]byte{"app/big.py": src}, "abcdef1234567890", s)
+			if d := time.Since(start); i == 0 || d < min {
+				min = d
+			}
+		}
+		return min, u
+	}
+	ds, _ := best(smallSrc)
+	dl, u := best(bigSrc)
+	if dl > 8*ds+200*time.Millisecond || dl > 60*time.Second {
+		t.Fatalf("scan of %d literals took %s against %s for %d; it must be linear in the file size", lines, dl, ds, small)
 	}
 	if len(u.Evidence) != lines {
 		t.Fatalf("got %d evidence entries, want %d", len(u.Evidence), lines)
