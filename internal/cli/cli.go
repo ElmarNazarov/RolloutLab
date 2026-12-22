@@ -130,11 +130,11 @@ func NewRoot(out io.Writer) *cobra.Command {
 	pf.StringVarP(&g.output, "output", "o", "text", "output format: text|json")
 	pf.StringVar(&g.dataDir, "data-dir", "", "local data directory (default $ROLLOUTLAB_HOME or ~/.rolloutlab)")
 	pf.StringVarP(&g.project, "project", "p", "", "project id (defaults to the registry's project or a unique match)")
-	pf.StringVar(&g.server, "server", os.Getenv("ROLLOUTLAB_SERVER"), "API server URL for remote mode; only status, matrix, gate, recover-check, report, cancel, export and token use it (other commands always use the local data dir)")
+	pf.StringVar(&g.server, "server", os.Getenv("ROLLOUTLAB_SERVER"), "API server URL for remote mode; only status, matrix, gate, recover-check, report, cancel, export and token use it (other commands, retry included, always use the local data dir)")
 	pf.StringVar(&g.token, "token", "", "API token for remote mode (default $ROLLOUTLAB_TOKEN)")
 	pf.BoolVar(&g.noLab, "no-lab", false, "never use a container runtime (model-only)")
 	root.AddCommand(initCmd(g), doctorCmd(g), releaseCmd(g), planCmd(g), rehearseCmd(g), approveCmd(g), statusCmd(g), matrixCmd(g),
-		recoverCheckCmd(g), recoveryTrialsCmd(g), cancelCmd(g), artifactsCmd(g), exportCmd(g), inspectCmd(g), replayCmd(g), gateCmd(g), serveCmd(g), workerCmd(g), mcpCmd(g), tokenCmd(g), reportCmd(g), pluginCmd(g))
+		recoverCheckCmd(g), recoveryTrialsCmd(g), retryCmd(g), cancelCmd(g), artifactsCmd(g), exportCmd(g), inspectCmd(g), replayCmd(g), gateCmd(g), serveCmd(g), workerCmd(g), mcpCmd(g), tokenCmd(g), reportCmd(g), pluginCmd(g))
 	return root
 }
 
@@ -493,6 +493,12 @@ func (g *globals) startLocal(cmd *cobra.Command, o *runOpts, mode string) error 
 		g.emit(c, func(w io.Writer) { printCampaign(w, c) })
 		return exitf(ExitPolicy, "campaign %s is %s", c.ID, c.State)
 	}
+	return g.driveLocal(ctx, p, project, c, o)
+}
+
+// driveLocal runs a queued campaign to completion in this process (or only reports it without
+// --wait) and reports its result.
+func (g *globals) driveLocal(ctx context.Context, p *boot.Plane, project string, c *campaign.Campaign, o *runOpts) error {
 	if !o.wait {
 		g.emit(c, func(w io.Writer) { printCampaign(w, c) })
 		return nil
@@ -509,7 +515,7 @@ func (g *globals) startLocal(cmd *cobra.Command, o *runOpts, mode string) error 
 	defer cancel()
 	id := c.ID
 	stopWatch := watchEvents(rctx, p, project, id, g.json())
-	c, err = p.Engine.RunToCompletion(rctx, project, id)
+	c, err := p.Engine.RunToCompletion(rctx, project, id)
 	stopWatch()
 	if err != nil {
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
@@ -944,6 +950,41 @@ func (g *globals) emitTrial(res *campaign.Result, candidate string) error {
 		return exitf(worst, "recovery trials found an UNSAFE or UNKNOWN checkpoint")
 	}
 	return nil
+}
+
+// retryCmd re-runs a failed, budget-exhausted or INFRA_ERROR campaign as a new attempt with the same
+// inputs (for example after a lost lab node returned, RL-T-29, RL-NFR-10). Terminal records stay as
+// they are: the retry is a new campaign linked to the original (retryOf, attempt + 1), and
+// repeating the command returns the same retry.
+func retryCmd(g *globals) *cobra.Command {
+	o := &runOpts{wait: true}
+	c := &cobra.Command{
+		Use:   "retry <campaign>",
+		Short: "Retry a failed or INFRA_ERROR campaign as a new attempt with the same inputs",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			p, ctx, err := g.open(cmd.Context())
+			if p == nil {
+				return &ExitError{ExitInfra, err}
+			}
+			defer p.Close()
+			project, orig, err := g.campaign(ctx, p, args[0])
+			if err != nil {
+				return err
+			}
+			nc, err := p.App.Retry(ctx, project, orig.ID)
+			if err != nil {
+				return err
+			}
+			if !g.json() {
+				fmt.Fprintf(os.Stderr, "campaign %s retries %s (attempt %d)\n", nc.ID, orig.ID, nc.Attempt)
+			}
+			return g.driveLocal(ctx, p, project, nc, o)
+		},
+	}
+	c.Flags().BoolVar(&o.wait, "wait", true, "run the retry to completion in this process")
+	c.Flags().DurationVar(&o.timeout, "timeout", 2*time.Hour, "local wait limit")
+	return c
 }
 
 func cancelCmd(g *globals) *cobra.Command {

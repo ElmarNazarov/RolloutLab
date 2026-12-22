@@ -744,6 +744,20 @@ func retentionReason(reason string) error {
 	return nil
 }
 
+// Retry re-runs a failed, budget-exhausted or INFRA_ERROR campaign as a new attempt with the same
+// inputs (campaign.Engine.Retry); anything else is a conflict.
+func (a *App) Retry(ctx context.Context, project, id string) (*campaign.Campaign, error) {
+	p, err := a.authorize(ctx, project, auth.ActCampaignStart)
+	if err != nil {
+		return nil, err
+	}
+	if _, _, err := a.Engine.Get(ctx, project, id); err != nil {
+		return nil, err
+	}
+	a.audit(ctx, project, "campaign.retry", id)
+	return a.Engine.Retry(ctx, project, id, p.Subject)
+}
+
 // Resume re-validates a waiting campaign, or retries a failed one as a new attempt.
 func (a *App) Resume(ctx context.Context, project, id string) (*campaign.Campaign, error) {
 	p, err := a.authorize(ctx, project, auth.ActCampaignStart)

@@ -29,6 +29,7 @@ spec:
       serviceAccountName: rolloutlab
       automountServiceAccountToken: false
       terminationGracePeriodSeconds: 30
+      {{- include "rl.avoidLabNodes" . | nindent 6 }}
       containers:
         - name: api
           image: {{ include "rl.image" . }}
@@ -100,6 +101,7 @@ spec:
       automountServiceAccountToken: false
       {{- end }}
       terminationGracePeriodSeconds: 90   # leases expire and campaigns are re-queued if a worker is lost
+      {{- include "rl.avoidLabNodes" . | nindent 6 }}
       nodeSelector: {{- toYaml .Values.worker.nodeSelector | nindent 8 }}
       tolerations: {{- toYaml .Values.worker.tolerations | nindent 8 }}
       containers:
@@ -118,8 +120,19 @@ spec:
             - {name: ROLLOUTLAB_KUBE_PULL_POLICY, value: {{ .Values.worker.kube.pullPolicy | quote }}}
             # Delay proxy pods (RL-FR-19) run rolloutlab-labproxy from the RolloutLab image itself.
             - {name: ROLLOUTLAB_KUBE_PROXY_IMAGE, value: {{ include "rl.image" . | quote }}}
-            {{- $sel := list }}{{- range $k, $v := .Values.worker.kube.labNodeSelector }}{{- $sel = append $sel (printf "%s=%s" $k $v) }}{{- end }}
+            {{- $sel := list }}{{- range $k, $v := .Values.worker.kube.labNodeSelector }}{{- $sel = append $sel (printf "%s=%s" $k (toString $v)) }}{{- end }}
             - {name: ROLLOUTLAB_KUBE_NODE_SELECTOR, value: {{ join "," $sel | quote }}}
+            {{- $tol := list }}{{- range .Values.worker.kube.labTolerations }}
+            {{- if or (not .key) (not (has (toString .effect) (list "NoSchedule" "PreferNoSchedule" "NoExecute"))) }}{{- fail "worker.kube.labTolerations: every toleration needs a key and an effect NoSchedule, PreferNoSchedule or NoExecute" }}{{- end }}
+            {{- if eq (default "Equal" .operator) "Exists" }}{{- $tol = append $tol (printf "%s:%s" .key .effect) }}
+            {{- else if eq (default "Equal" .operator) "Equal" }}{{- $tol = append $tol (printf "%s=%s:%s" .key (toString .value) .effect) }}
+            {{- else }}{{- fail "worker.kube.labTolerations: operator must be Equal or Exists" }}{{- end }}
+            {{- end }}
+            - {name: ROLLOUTLAB_KUBE_NODE_TOLERATIONS, value: {{ join "," $tol | quote }}}
+            {{- if .Values.worker.kube.requireDedicatedNodes }}
+            {{- if or (not .Values.worker.kube.labNodeSelector) (not .Values.worker.kube.labTolerations) }}{{- fail "worker.kube.requireDedicatedNodes needs worker.kube.labNodeSelector and worker.kube.labTolerations" }}{{- end }}
+            - {name: ROLLOUTLAB_KUBE_REQUIRE_DEDICATED_NODES, value: "true"}
+            {{- end }}
             {{- else if eq .Values.worker.labMode "model-only" }}
             - {name: ROLLOUTLAB_NO_LAB, value: "1"}
             {{- else }}
