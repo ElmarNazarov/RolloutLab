@@ -1,0 +1,170 @@
+# promtool unit tests for rolloutlab-alerts.yml (§13). Run:
+#   docker run --rm -v "$PWD/deploy/observability/prometheus:/p" -w /p --entrypoint promtool \
+#     prom/prometheus:v3.17.0@sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be19b74599ae1067a9a20761c test rules tests/rolloutlab-alerts.test.yml
+rule_files: [../rules/rolloutlab-alerts.yml]
+evaluation_interval: 1m
+tests:
+  # Queue: p1 sits at 18 of 20 (backlog alert after 10m), p2 is light; nothing starves; workers run.
+  - interval: 1m
+    input_series:
+      - {series: 'rolloutlab_queue_depth{job="rolloutlab",instance="rolloutlab:9480",project="p1"}', values: '18x30'}
+      - {series: 'rolloutlab_queue_depth{job="rolloutlab",instance="rolloutlab:9480",project="p2"}', values: '1x30'}
+      - {series: 'rolloutlab_admission_queue_limit{job="rolloutlab",instance="rolloutlab:9480"}', values: '20x30'}
+      - {series: 'rolloutlab_campaigns_running{job="rolloutlab",instance="rolloutlab:9480",project="p1"}', values: '2x30'}
+      - {series: 'rolloutlab_campaigns_running{job="rolloutlab",instance="rolloutlab:9480",project="p2"}', values: '0x30'}
+      - {series: 'rolloutlab_queue_oldest_wait_seconds{job="rolloutlab",instance="rolloutlab:9480",project="p1"}', values: '60+60x30'}
+      - {series: 'rolloutlab_queue_oldest_wait_seconds{job="rolloutlab",instance="rolloutlab:9480",project="p2"}', values: '30x30'}
+      - {series: 'rolloutlab_admission_rejected_total{job="rolloutlab",instance="rolloutlab:9480",project="p1",reason="queue_full"}', values: '0x5 1+1x25'}
+      - {series: 'up{job="rolloutlab",instance="rolloutlab:9480"}', values: '1x30'}
+    alert_rule_test:
+      - {eval_time: 5m, alertname: RolloutLabQueueBacklogHigh, exp_alerts: []}
+      - eval_time: 15m
+        alertname: RolloutLabQueueBacklogHigh
+        exp_alerts:
+          - exp_labels: {severity: warning, project: p1}
+            exp_annotations: {summary: "Project p1 backlog is above 80% of its admission limit"}
+      - {eval_time: 4m, alertname: RolloutLabAdmissionRejected, exp_alerts: []}
+      - eval_time: 10m
+        alertname: RolloutLabAdmissionRejected
+        exp_alerts:
+          - exp_labels: {severity: warning, project: p1}
+            exp_annotations: {summary: "Submissions to project p1 are refused with 429 (backlog full)"}
+      # p1's oldest wait passes 1800 s at 29m; with for: 5m it is still pending at 30m.
+      - {eval_time: 30m, alertname: RolloutLabQueueStarvation, exp_alerts: []}
+      - {eval_time: 20m, alertname: RolloutLabNoQueueProgress, exp_alerts: []}
+      - {eval_time: 20m, alertname: RolloutLabMetricsDown, exp_alerts: []}
+
+  # Starvation and no progress: a queue that never drains and no worker holding a lease.
+  - interval: 1m
+    input_series:
+      - {series: 'rolloutlab_queue_depth{job="rolloutlab",instance="rolloutlab:9480",project="p1"}', values: '3x40'}
+      - {series: 'rolloutlab_campaigns_running{job="rolloutlab",instance="rolloutlab:9480",project="p1"}', values: '0x40'}
+      - {series: 'rolloutlab_queue_oldest_wait_seconds{job="rolloutlab",instance="rolloutlab:9480",project="p1"}', values: '1700+60x40'}
+    alert_rule_test:
+      - {eval_time: 5m, alertname: RolloutLabNoQueueProgress, exp_alerts: []}
+      - eval_time: 15m
+        alertname: RolloutLabNoQueueProgress
+        exp_alerts:
+          - exp_labels: {severity: critical}
+            exp_annotations: {summary: "Campaigns are queued but no worker holds a lease"}
+      - {eval_time: 3m, alertname: RolloutLabQueueStarvation, exp_alerts: []}
+      - eval_time: 10m
+        alertname: RolloutLabQueueStarvation
+        exp_alerts:
+          - exp_labels: {severity: warning, project: p1}
+            exp_annotations: {summary: "The oldest queued campaign of project p1 has waited over 30 minutes"}
+
+  # Budgets: repeated wall-clock exhaustion; most campaigns end near their wall budget.
+  - interval: 1m
+    input_series:
+      - {series: 'rolloutlab_budget_exhausted_total{job="rolloutlab",instance="rolloutlab:9480",project="p1",resource="wall_clock"}', values: '0x10 1+1x50'}
+      - {series: 'rolloutlab_budget_exhausted_total{job="rolloutlab",instance="rolloutlab:9480",project="p2",resource="wall_clock"}', values: '1x60'}
+      - {series: 'rolloutlab_campaign_budget_used_ratio_bucket{job="rolloutlab",instance="rolloutlab:9480",resource="wall_clock",le="0.9"}', values: '0x420'}
+      - {series: 'rolloutlab_campaign_budget_used_ratio_bucket{job="rolloutlab",instance="rolloutlab:9480",resource="wall_clock",le="1"}', values: '0+1x420'}
+      - {series: 'rolloutlab_campaign_budget_used_ratio_bucket{job="rolloutlab",instance="rolloutlab:9480",resource="wall_clock",le="+Inf"}', values: '0+1x420'}
+    alert_rule_test:
+      - {eval_time: 5m, alertname: RolloutLabBudgetExhaustion, exp_alerts: []}
+      - eval_time: 30m
+        alertname: RolloutLabBudgetExhaustion
+        exp_alerts:
+          - exp_labels: {severity: warning, project: p1, resource: wall_clock}
+            exp_annotations: {summary: "Project p1 exhausted its wall_clock budget 3 or more times in an hour"}
+      - {eval_time: 10m, alertname: RolloutLabWallBudgetNearlyUsed, exp_alerts: []}
+      - eval_time: 60m
+        alertname: RolloutLabWallBudgetNearlyUsed
+        exp_alerts:
+          - exp_labels: {severity: info}
+            exp_annotations: {summary: "Campaigns use over 90% of their wall-clock budget (90th percentile)"}
+
+  # Model calls (AI helper textfile): budget exhausted, nearly used, failed calls.
+  - interval: 1m
+    input_series:
+      - {series: 'rolloutlab_model_budget_exhausted{job="node",instance="host:9100"}', values: '0x5 1x10'}
+      - {series: 'rolloutlab_model_tokens_used{job="node",instance="host:9100",direction="input"}', values: '950x15'}
+      - {series: 'rolloutlab_model_token_budget{job="node",instance="host:9100",direction="input"}', values: '1000x15'}
+      - {series: 'rolloutlab_model_tokens_used{job="node",instance="host:9100",direction="output"}', values: '10x15'}
+      - {series: 'rolloutlab_model_token_budget{job="node",instance="host:9100",direction="output"}', values: '1000x15'}
+      - {series: 'rolloutlab_model_calls_total{job="node",instance="host:9100",provider="openai-compatible",outcome="error"}', values: '0x5 2x10'}
+    alert_rule_test:
+      - {eval_time: 3m, alertname: RolloutLabModelBudgetExhausted, exp_alerts: []}
+      - eval_time: 10m
+        alertname: RolloutLabModelBudgetExhausted
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations: {summary: "The AI suggestion helper skipped a model call: consented token budget exhausted"}
+      - eval_time: 10m
+        alertname: RolloutLabModelTokenBudgetNearlyUsed
+        exp_alerts:
+          - exp_labels: {severity: info, direction: input}
+            exp_annotations: {summary: "The AI suggestion helper used over 90% of its input token budget"}
+      - {eval_time: 3m, alertname: RolloutLabModelCallErrors, exp_alerts: []}
+      - eval_time: 10m
+        alertname: RolloutLabModelCallErrors
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations: {summary: "The last AI suggestion run had failed model calls"}
+
+  # A model budget of 0 (no consent) is not "nearly used".
+  - interval: 1m
+    input_series:
+      - {series: 'rolloutlab_model_tokens_used{job="node",instance="host:9100",direction="input"}', values: '0x10'}
+      - {series: 'rolloutlab_model_token_budget{job="node",instance="host:9100",direction="input"}', values: '0x10'}
+    alert_rule_test:
+      - {eval_time: 5m, alertname: RolloutLabModelTokenBudgetNearlyUsed, exp_alerts: []}
+
+  # Leases: an expiry storm on one worker, steals on another; a poison campaign.
+  - interval: 1m
+    input_series:
+      - {series: 'rolloutlab_lease_expired_total{job="rolloutlab",instance="w1:9480"}', values: '0+1x40'}
+      - {series: 'rolloutlab_lease_expired_total{job="rolloutlab",instance="w2:9480"}', values: '0x40'}
+      - {series: 'rolloutlab_lease_steals_total{job="rolloutlab",instance="w2:9480"}', values: '0x10 0+1x30'}
+      - {series: 'rolloutlab_lease_lost_total{job="rolloutlab",instance="w1:9480"}', values: '0x40'}
+      - {series: 'rolloutlab_campaigns_poisoned_total{job="rolloutlab",instance="w1:9480"}', values: '0x10 1x30'}
+    alert_rule_test:
+      - {eval_time: 3m, alertname: RolloutLabLeaseExpiryStorm, exp_alerts: []}
+      - eval_time: 20m
+        alertname: RolloutLabLeaseExpiryStorm
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations: {summary: "More than 3 worker leases expired in 15 minutes (workers crashing or stalling)"}
+      - {eval_time: 10m, alertname: RolloutLabLeaseStealStorm, exp_alerts: []}
+      - eval_time: 30m
+        alertname: RolloutLabLeaseStealStorm
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations: {summary: "Campaign leases are taken over or lost repeatedly (more than 3 in 15 minutes)"}
+      - {eval_time: 5m, alertname: RolloutLabPoisonCampaign, exp_alerts: []}
+      - eval_time: 15m
+        alertname: RolloutLabPoisonCampaign
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations: {summary: "A campaign was failed as INFRA_ERROR after its worker lease expired repeatedly"}
+
+  # Artifact corruption fires on the first failed digest check; a clean store never fires.
+  - interval: 1m
+    input_series:
+      - {series: 'rolloutlab_artifact_integrity_failures_total{job="rolloutlab",instance="rolloutlab:9480",op="get"}', values: '0x10 1x20'}
+    alert_rule_test:
+      - {eval_time: 5m, alertname: RolloutLabArtifactCorruption, exp_alerts: []}
+      - eval_time: 12m
+        alertname: RolloutLabArtifactCorruption
+        exp_alerts:
+          - exp_labels: {severity: critical}
+            exp_annotations: {summary: "Artifact store content no longer matches its digest (corruption)"}
+  - interval: 1m
+    input_series:
+      - {series: 'rolloutlab_artifact_integrity_failures_total{job="rolloutlab",instance="rolloutlab:9480",op="get"}', values: '0x30'}
+    alert_rule_test:
+      - {eval_time: 20m, alertname: RolloutLabArtifactCorruption, exp_alerts: []}
+
+  # Scrape target down.
+  - interval: 1m
+    input_series:
+      - {series: 'up{job="rolloutlab",instance="rolloutlab:9480"}', values: '1x5 0x20'}
+    alert_rule_test:
+      - {eval_time: 8m, alertname: RolloutLabMetricsDown, exp_alerts: []}
+      - eval_time: 15m
+        alertname: RolloutLabMetricsDown
+        exp_alerts:
+          - exp_labels: {severity: critical, job: rolloutlab, instance: "rolloutlab:9480"}
+            exp_annotations: {summary: "RolloutLab metrics endpoint rolloutlab:9480 is down"}

@@ -36,6 +36,35 @@ jobs:
       - run: python3 -m unittest -v scripts/ci/test_doc_steps.py
       - run: python3 -m unittest -v scripts/release/test_release.py
 
+  # RL-NFR-08, §13: Prometheus alert rules pass promtool check and unit tests, the scrape config is
+  # valid, the Helm chart's copy of the rules equals deploy/observability's, the Grafana dashboard is
+  # valid JSON, the observability Compose profile renders and the k6 load script compiles. Images
+  # are pinned by digest.
+  observability:
+    runs-on: ubuntu-24.04
+    env:
+      PROM_IMAGE: prom/prometheus:v3.17.0@sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be19b74599ae1067a9a20761c
+      K6_IMAGE: grafana/k6:2.4.0@sha256:d41bb79cd8de5a7ad619b53570e3712633e8bff0937010a5c6c57a4747e7a276
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - name: promtool check and test rules
+        run: |
+          docker run --rm -v "$PWD/deploy/observability/prometheus:/p" -w /p --entrypoint sh "$PROM_IMAGE" -c \
+            'promtool check rules rules/rolloutlab-alerts.yml && promtool test rules tests/rolloutlab-alerts.test.yml && promtool check config --syntax-only prometheus.yml'
+      - name: Helm chart rules equal deploy/observability rules
+        run: cmp deploy/observability/prometheus/rules/rolloutlab-alerts.yml deploy/helm/rolloutlab/files/rolloutlab-alerts.yml
+      - name: Grafana dashboard and provisioning
+        run: |
+          python3 -m json.tool deploy/observability/grafana/dashboards/rolloutlab-overview.json > /dev/null
+          python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["uid"]=="rolloutlab-overview" and d["panels"]' deploy/observability/grafana/dashboards/rolloutlab-overview.json
+      - name: observability Compose profile renders
+        run: |
+          cd deploy/compose && mkdir -p secrets && echo ci > secrets/metadata_password && echo ci > secrets/metadata_dsn
+          docker compose -f ../observability/compose.yaml --profile observability config -q
+      - name: k6 load script compiles
+        run: docker run --rm -v "$PWD/benchmarks:/bench:ro" "$K6_IMAGE" inspect /bench/load/fairness.js > /dev/null
+
   rust:
     runs-on: ubuntu-24.04
     container: rust:1.100.1-bookworm
@@ -237,6 +266,17 @@ jobs:
           [ "$(grep -c 'operator: NotIn' <<<"$out")" -eq 4 ]   # api, worker, operator, web
           if helm template t deploy/helm/rolloutlab --set worker.labMode=kube --set 'worker.kube.apiServerCIDRs={172.18.0.2/32}' --set worker.kube.labNodeSelector.a=b --set worker.kube.requireDedicatedNodes=true > /dev/null 2>&1; then echo 'requireDedicatedNodes without tolerations rendered'; exit 1; fi
           if helm template t deploy/helm/rolloutlab --set worker.labMode=kube --set 'worker.kube.apiServerCIDRs={172.18.0.2/32}' --set 'worker.kube.labTolerations[0].effect=NoSchedule' > /dev/null 2>&1; then echo 'toleration without a key rendered'; exit 1; fi
+      # RL-NFR-08, §13: the metrics toggles render (metrics Services, ServiceMonitor, PrometheusRule with
+      # the alert rules, scraper NetworkPolicy ingress) and refuse to render without metrics.enabled.
+      - run: |
+          helm template t deploy/helm/rolloutlab --set metrics.enabled=true --set metrics.serviceMonitor.enabled=true \
+            --set metrics.prometheusRule.enabled=true --set maxQueuedPerProject=15 \
+            --set-json 'metrics.scraperNamespaceSelector={"kubernetes.io/metadata.name":"monitoring"}' > metrics.yaml
+          grep -q 'kind: ServiceMonitor' metrics.yaml
+          grep -q 'alert: RolloutLabArtifactCorruption' metrics.yaml
+          grep -q -- '"--metrics-listen", "0.0.0.0:9480"' metrics.yaml
+          if helm template t deploy/helm/rolloutlab --set metrics.prometheusRule.enabled=true > /dev/null 2>&1; then exit 1; fi
+          if helm template t deploy/helm/rolloutlab --set metrics.serviceMonitor.enabled=true > /dev/null 2>&1; then exit 1; fi
 
   # RL-NFR-20, RL-T-30: boot the compose reference install, wait for /healthz, assert the metadata
   # store is PostgreSQL and the worker reaches the lab runtime, then `docker compose down -v`.

@@ -126,6 +126,49 @@ Budgets are clamped by server hard caps (wall time, candidates, transitions, par
 campaign that hits a budget ends `INCONCLUSIVE` or `BUDGET_EXHAUSTED` with the reason; nothing is
 silently truncated.
 
+Admission is bounded per project (RL-NFR-08): when a project already has
+`ROLLOUTLAB_MAX_QUEUED_PER_PROJECT` campaigns waiting for a worker (default 20, at most 500; Helm
+`maxQueuedPerProject`), a new submission is refused with HTTP 429, problem code `RESOURCE_LIMIT`, the
+fields `queued`, `queueLimit`, `running` and `retryAfterSeconds`, and a `Retry-After` header. Nothing
+is stored for a refused submission; an idempotent repeat of an admitted one is still answered.
+Campaigns waiting for an approval or an input are not backlog. Within one API process the check is
+serialised per project; with several API replicas the limit can be passed by at most the number of
+concurrent submissions.
+
+Workers claim fairly across projects: the project with the fewest running campaigns first, then the
+least recently served project (round robin, also with a single worker), then the longest-waiting
+queue; inside a project the queue is FIFO. The k6 script `benchmarks/load/fairness.js` measures
+this (`scripts/bench/fairness.sh` on Compose, the last step of `scripts/dev/kind-e2e.sh` on kind).
+
+## Metrics and alerts
+
+`rolloutlab serve` and `rolloutlab worker` serve Prometheus metrics at `/metrics` with
+`--metrics-listen <addr>` (off by default; like the API it binds only addresses outside lab
+networks). Bind it to loopback or a private monitoring network: it carries project ids and counters,
+never payloads, prompts or secrets. Project labels are bounded (100 per process, then `_other`).
+
+| Metric | Meaning |
+|---|---|
+| `rolloutlab_queue_depth{project}`, `rolloutlab_campaigns_running{project}`, `rolloutlab_queue_oldest_wait_seconds{project}` | read from the metadata store at scrape time |
+| `rolloutlab_queue_wait_seconds{project}` | histogram of QUEUED → leased, observed by the claiming worker |
+| `rolloutlab_admission_queue_limit`, `rolloutlab_admission_rejected_total{project,reason}` | backlog limit and refused (429) submissions |
+| `rolloutlab_campaigns_finished_total{project,state}` | terminal states, `BUDGET_EXHAUSTED` included |
+| `rolloutlab_budget_exhausted_total{project,resource}`, `rolloutlab_campaign_budget_used_ratio{resource}` | wall-clock and lab-slot exhaustion; share of the wall budget used |
+| `rolloutlab_lease_acquired_total{reason}`, `rolloutlab_lease_expired_total`, `rolloutlab_lease_steals_total`, `rolloutlab_lease_lost_total`, `rolloutlab_campaigns_poisoned_total` | worker leases (RL-NFR-10) |
+| `rolloutlab_artifact_integrity_failures_total{op}` | CAS reads whose bytes no longer match the digest |
+| `rolloutlab_model_calls_total{provider,outcome}`, `rolloutlab_model_tokens_used`, `rolloutlab_model_token_budget`, `rolloutlab_model_budget_exhausted` | written by `rolloutlab-ai suggest --metrics-file` (textfile, e.g. node_exporter textfile collector); the control plane makes no model calls |
+
+`deploy/observability` holds a pinned Prometheus and Grafana Compose profile
+(`docker compose -f deploy/observability/compose.yaml --profile observability up -d --build`), the
+scrape configuration, a provisioned read-only dashboard and the alert rules
+(`prometheus/rules/rolloutlab-alerts.yml`: backlog, refusals, starvation, no queue progress, budget
+exhaustion, model budget and errors, lease expiry and steal storms, poison campaigns, artifact
+corruption, scrape target down) with promtool unit tests (`prometheus/tests`, run in CI). The Helm
+chart renders them as a `PrometheusRule` and scrapes with a `ServiceMonitor` when
+`metrics.enabled`, `metrics.serviceMonitor.enabled` and `metrics.prometheusRule.enabled` are set
+(prometheus-operator CRDs required; `metrics.scraperNamespaceSelector` opens the metrics port to the
+monitoring namespace). Thresholds are starting points, not measured service levels.
+
 ## Backup and restore (procedure)
 
 Targets for the persistent profile: RPO ≤ 15 min, RTO ≤ 2 h. `scripts/drills/restore-drill.sh`

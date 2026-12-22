@@ -16,6 +16,7 @@ import (
 	"github.com/rolloutlab/rolloutlab/internal/domain"
 	"github.com/rolloutlab/rolloutlab/internal/inventory"
 	"github.com/rolloutlab/rolloutlab/internal/lab"
+	"github.com/rolloutlab/rolloutlab/internal/metrics"
 	"github.com/rolloutlab/rolloutlab/internal/oracle"
 	"github.com/rolloutlab/rolloutlab/internal/policy"
 	"github.com/rolloutlab/rolloutlab/internal/rehearsal"
@@ -109,6 +110,7 @@ func (e *Engine) afterRun(parent, ctx context.Context, r *run, err error) {
 			e.releaseOwnSlot(bg, cur.Project, cur.ID, slotHolder{Worker: e.Worker, Attempt: cur.Attempt})
 		}
 	case errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded):
+		e.Metrics.BudgetExhausted(cur.Project, metrics.ResourceWallClock)
 		r.override(bg, domain.StateBudgetExhausted, "wall-clock budget exhausted before the campaign completed")
 		_, _ = e.finishF(bg, cur, domain.StateBudgetExhausted, domain.VerdictInconclusive, &ErrorInfo{Code: domain.CodeResourceLimit, Message: "wall-clock budget exhausted; best result so far recorded"}, r.fence)
 	default:

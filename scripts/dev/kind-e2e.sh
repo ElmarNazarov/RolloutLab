@@ -8,7 +8,10 @@
 # apache/kafka broker, Memcached and delay and stall faults through the API's delay proxy pods
 # (deploy/kind/rehearsal-faults) and fails unless that is TESTED_PASS too, the traces record both
 # proxy faults and proxy pods ran. Image pins carry the VOLUME paths read from the node's image
-# metadata. The cluster is deleted at the end (ROLLOUTLAB_KIND_KEEP=1 keeps it). Nothing here talks to a non-kind cluster: the kubeconfig is a
+# metadata. Finally it runs the RL-NFR-08 fairness and overload load script (benchmarks/load/fairness.js,
+# pinned k6 image) against the chart's API with model-mode campaigns, writes
+# benchmarks/results/fairness-kind.json and the API and worker /metrics snapshots, and fails unless
+# the k6 thresholds pass (ROLLOUTLAB_KIND_FAIRNESS=0 skips this step). The cluster is deleted at the end (ROLLOUTLAB_KIND_KEEP=1 keeps it). Nothing here talks to a non-kind cluster: the kubeconfig is a
 # private file written by kind for this cluster only.
 #
 # Dedicated lab nodes and drills (RL-FR-35, RL-NFR-12, RL-T-29; specification sections 11 and 13): the
@@ -42,6 +45,7 @@ PG_IMAGE=postgres:17.6-bookworm
 FLYWAY_IMAGE=flyway/flyway:11.14.1
 KAFKA_IMAGE=apache/kafka:3.9.0
 MC_IMAGE=memcached:1.6-alpine
+K6_IMAGE=grafana/k6:2.4.0@sha256:d41bb79cd8de5a7ad619b53570e3712633e8bff0937010a5c6c57a4747e7a276
 VOL_IMAGE=rolloutlab-kind/volume-app:e2e
 
 for tool in docker kind kubectl helm jq openssl curl; do
@@ -51,11 +55,13 @@ done
 pf_pid=""
 placement_pid=""
 loss_pid=""
+fair_pf_pids=""
 watch_pid=""
 proxy_watch_pid=""
 cleanup() {
   status=$?
   [ -n "$pf_pid" ] && kill "$pf_pid" 2>/dev/null || true
+  for p in $fair_pf_pids; do kill "$p" 2>/dev/null || true; done
   [ -n "$watch_pid" ] && kill "$watch_pid" 2>/dev/null || true
   [ -n "$proxy_watch_pid" ] && kill "$proxy_watch_pid" 2>/dev/null || true
   [ -n "$placement_pid" ] && kill "$placement_pid" 2>/dev/null || true
@@ -220,6 +226,9 @@ API_IPS="$(kubectl get endpointslices -n default -l kubernetes.io/service-name=k
   echo "web: {enabled: false}"
   echo "api:"
   echo "  tls: {secretName: rolloutlab-tls, caKey: tls.crt}"
+  # /tmp/fairness holds the RL-NFR-08 fairness registries written into the API pod (emptyDir /tmp).
+  echo "  registryRoots: /registries:/tmp/fairness"
+  echo "metrics: {enabled: true}"
   echo "worker:"
   echo "  labMode: kube"
   echo "  kube:"
@@ -552,4 +561,50 @@ diff -r "$WORK/before" "$WORK/after" || { echo "kind-e2e: restore drill: campaig
 echo "restore drill: campaigns $LOSS_ID ($(jq -r .verdict "$WORK/after/$LOSS_ID.json")) and $RETRY_ID ($(jq -r .verdict "$WORK/after/$RETRY_ID.json")), matrix and bundle identical; pre-disaster bundle valid and trusted; RTO ${rto}s"
 kubectl -n "$NS" delete pod state-helper --wait=false >/dev/null
 
-echo "kind-e2e: ok (TESTED_PASS on lab runtime kube for the warehouse ($WAREHOUSE_CREATED lab namespace(s)) and for the fault rehearsal with Kafka, Memcached, proxy delay and proxy stall ($FAULTS_CREATED lab namespace(s), $proxies proxy pod(s)); chart with TLS and operator; restricted lab objects admitted; $total lab pods all on the dedicated lab node; refusals without the lab label and without the lab taint; node loss ended $LOSS_VERDICT with no live lease and the retry passed; restore drill intact, RTO ${rto}s)"
+
+if [ "${ROLLOUTLAB_KIND_FAIRNESS:-1}" = 1 ]; then
+  step "RL-NFR-08 fairness and overload on the cluster (k6, model-mode campaigns, chart worker)"
+  FAIR_PROJECTS="${PROJECTS:-4}"
+  # One registry per project, written into the API pod's /tmp (a registry declares exactly one project).
+  kubectl -n "$NS" exec deploy/rolloutlab-api -- sh -c '
+    set -e
+    n="$1"; i=0; names=""
+    while [ "$i" -lt "$n" ]; do names="$names fair-p$i"; i=$((i + 1)); done
+    for p in $names fair-noisy; do
+      rm -rf "/tmp/fairness/$p"; mkdir -p /tmp/fairness
+      cp -R /opt/rolloutlab/examples/warehouse "/tmp/fairness/$p"
+      for f in rolloutlab.yaml release.yaml release-negative-nulls.yaml; do
+        sed -e "s/^id: demo-order\$/id: $p/" -e "s/^project: demo-order\$/project: $p/" "/opt/rolloutlab/examples/warehouse/$f" >"/tmp/fairness/$p/$f"
+      done
+    done' sh "$FAIR_PROJECTS"
+  kubectl -n "$NS" port-forward svc/rolloutlab-api 18481:8480 >/dev/null 2>&1 &
+  fair_pf_pids="$fair_pf_pids $!"
+  kubectl -n "$NS" port-forward svc/rolloutlab-api-metrics 19480:9480 >/dev/null 2>&1 &
+  fair_pf_pids="$fair_pf_pids $!"
+  kubectl -n "$NS" port-forward svc/rolloutlab-worker-metrics 19481:9480 >/dev/null 2>&1 &
+  fair_pf_pids="$fair_pf_pids $!"
+  for _ in $(seq 1 30); do curl -fsS --cacert "$WORK/tls.crt" --resolve rolloutlab-api:18481:127.0.0.1 https://rolloutlab-api:18481/healthz >/dev/null 2>&1 && break; sleep 1; done
+  mkdir -p "$WORK/k6" benchmarks/results
+  chmod 777 "$WORK/k6"
+  NODES="$(kubectl get nodes -o jsonpath='{range .items[*]}{.metadata.name}({.status.capacity.cpu} cpu, {.status.capacity.memory}) {end}')"
+  set +e
+  MSYS_NO_PATHCONV=1 docker run --rm --network host -v "$ROOT/benchmarks:/bench:ro" -v "$WORK/k6:/out" -v "$WORK/tls.crt:/ca.crt:ro" \
+    -e SSL_CERT_FILE=/ca.crt -e HOSTS=rolloutlab-api=127.0.0.1 -e BASE_URL=https://rolloutlab-api:18481 -e TOKEN="$BOOT" \
+    -e RUN_ID="kind-$(date -u +%Y%m%dT%H%M%SZ)" -e REGISTRY_ROOT=/tmp/fairness -e OUT=/out/fairness.json \
+    -e PROJECTS="$FAIR_PROJECTS" -e CAMPAIGNS="${CAMPAIGNS:-20}" -e BURST="${BURST:-30}" \
+    -e PROFILE="kind cluster $CLUSTER (Helm chart, PostgreSQL metadata, 1 API pod, ${WORKER_REPLICAS:-1} worker pod, model-mode campaigns); nodes: $NODES; host: $(uname -srm)" \
+    "$K6_IMAGE" run --quiet /bench/load/fairness.js
+  k6rc=$?
+  set -e
+  curl -fsS http://127.0.0.1:19480/metrics >benchmarks/results/fairness-kind-api-metrics.prom || true
+  curl -fsS http://127.0.0.1:19481/metrics >benchmarks/results/fairness-kind-worker-metrics.prom || true
+  [ -s "$WORK/k6/fairness.json" ] || { echo "kind-e2e: fairness: k6 wrote no result (exit $k6rc)" >&2; exit 1; }
+  cp "$WORK/k6/fairness.json" benchmarks/results/fairness-kind.json
+  echo "fairness: wrote benchmarks/results/fairness-kind.json (k6 exit $k6rc)"
+  [ "$k6rc" -eq 0 ] || { echo "kind-e2e: fairness: k6 thresholds failed (exit $k6rc)" >&2; exit 1; }
+  grep -q '^rolloutlab_lease_acquired_total{reason="queued"} [1-9]' benchmarks/results/fairness-kind-worker-metrics.prom ||
+    { echo "kind-e2e: fairness: the worker's /metrics shows no queued lease acquisitions" >&2; exit 1; }
+  grep -q '^rolloutlab_admission_rejected_total{project="fair-noisy",reason="queue_full"} [1-9]' benchmarks/results/fairness-kind-api-metrics.prom ||
+    { echo "kind-e2e: fairness: the API's /metrics shows no refused submissions" >&2; exit 1; }
+fi
+echo "kind-e2e: ok (TESTED_PASS on lab runtime kube for the warehouse ($WAREHOUSE_CREATED lab namespace(s)) and for the fault rehearsal with Kafka, Memcached, proxy delay and proxy stall ($FAULTS_CREATED lab namespace(s), $proxies proxy pod(s)); chart with TLS and operator; restricted lab objects admitted; $total lab pods all on the dedicated lab node; refusals without the lab label and without the lab taint; node loss ended $LOSS_VERDICT with no live lease and the retry passed; restore drill intact, RTO ${rto}s; RL-NFR-08 fairness run: ${ROLLOUTLAB_KIND_FAIRNESS:-1})"

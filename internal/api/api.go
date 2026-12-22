@@ -91,6 +91,10 @@ func (s *Server) problem(w http.ResponseWriter, r *http.Request, err error) {
 	var de *domain.Error
 	if errors.As(err, &de) {
 		p.Detail, p.Fields = de.Message, de.Fields
+		// Overload (RL-NFR-08): a refused submission tells the client when to retry.
+		if n, err := strconv.Atoi(de.Fields["retryAfterSeconds"]); code == domain.CodeResourceLimit && err == nil && n > 0 && n <= 3600 {
+			w.Header().Set("Retry-After", strconv.Itoa(n))
+		}
 	}
 	if code == domain.CodeInternal {
 		s.Log.Error("internal error", "request_id", p.RequestID, "err", err)

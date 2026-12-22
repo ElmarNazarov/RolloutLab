@@ -60,6 +60,11 @@ const (
 
 	HardMaxConcurrentCampaigns = 8
 	DefaultConcurrentCampaigns = 2
+
+	// Per-project backlog of campaigns waiting for a worker; a submission beyond it is refused with
+	// RESOURCE_LIMIT and the queue status (RL-NFR-08). Set per plane (ROLLOUTLAB_MAX_QUEUED_PER_PROJECT).
+	DefaultQueuedCampaigns = 20
+	HardMaxQueuedCampaigns = 500
 )
 
 // ConcurrentCampaigns is the effective per-project cap on campaigns running at the same time (RL-NFR-01).

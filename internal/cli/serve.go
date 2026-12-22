@@ -24,6 +24,7 @@ import (
 	"github.com/rolloutlab/rolloutlab/internal/integrations"
 	"github.com/rolloutlab/rolloutlab/internal/lab"
 	"github.com/rolloutlab/rolloutlab/internal/mcpserver"
+	"github.com/rolloutlab/rolloutlab/internal/metrics"
 )
 
 func logger() *slog.Logger {
@@ -42,8 +43,31 @@ func isLoopback(addr string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
+// startMetrics serves reg at GET /metrics on addr until stop is called (RL-NFR-08, §13). Like the
+// API it binds only addresses outside lab networks (lab.ControlListeners), so lab guests cannot
+// scrape it. The exposition carries project ids and counters, never payloads or secrets; bind it
+// to loopback or a private monitoring network. An empty addr serves nothing.
+func startMetrics(ctx context.Context, d *lab.DockerRuntime, reg *metrics.Registry, addr string, log *slog.Logger) (stop func(), bound []string, err error) {
+	if addr == "" || reg == nil {
+		return func() {}, nil, nil
+	}
+	lns, _, err := lab.ControlListeners(ctx, d, addr)
+	if err != nil {
+		return nil, nil, err
+	}
+	mux := http.NewServeMux()
+	mux.Handle("/metrics", reg.Handler())
+	hs := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 60 * time.Second}
+	for _, ln := range lns {
+		bound = append(bound, ln.Addr().String())
+		go func(ln net.Listener) { _ = hs.Serve(ln) }(ln)
+	}
+	log.Info("metrics listening", "addr", addr, "bound", bound)
+	return func() { _ = hs.Close() }, bound, nil
+}
+
 func serveCmd(g *globals) *cobra.Command {
-	var listen, certFile, keyFile, bootstrapSubject string
+	var listen, certFile, keyFile, bootstrapSubject, metricsListen string
 	var roots []string
 	var worker, plaintextBehindProxy bool
 	c := &cobra.Command{
@@ -87,6 +111,14 @@ func serveCmd(g *globals) *cobra.Command {
 			if err != nil {
 				return &ExitError{ExitInfra, err}
 			}
+			stopMetrics, _, err := startMetrics(ctx, p.Docker, p.Metrics, metricsListen, log)
+			if err != nil {
+				for _, l := range lns {
+					_ = l.Close()
+				}
+				return &ExitError{ExitInfra, err}
+			}
+			defer stopMetrics()
 			if worker {
 				startReaper(ctx, p, log)
 				// Registered after p.Close, so it runs first: the plane stays open until the
@@ -104,6 +136,7 @@ func serveCmd(g *globals) *cobra.Command {
 	c.Flags().BoolVar(&worker, "worker", true, "run an in-process worker")
 	c.Flags().StringSliceVar(&roots, "registry-root", nil, "directories projects may import registries from (default $ROLLOUTLAB_REGISTRY_ROOTS)")
 	c.Flags().StringVar(&bootstrapSubject, "bootstrap-subject", "admin@localhost", "subject of the first admin principal")
+	c.Flags().StringVar(&metricsListen, "metrics-listen", "", "serve Prometheus metrics at /metrics on this address (empty: off); use loopback or a private monitoring network")
 	return c
 }
 
@@ -140,7 +173,8 @@ func serveListeners(ctx context.Context, hs *http.Server, lns []net.Listener, ce
 }
 
 func workerCmd(g *globals) *cobra.Command {
-	return &cobra.Command{
+	var metricsListen string
+	c := &cobra.Command{
 		Use:   "worker",
 		Short: "Run a campaign worker (claims queued campaigns, holds leases, reaps orphaned labs)",
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -156,11 +190,18 @@ func workerCmd(g *globals) *cobra.Command {
 			}
 			ok, detail := p.LabStatus()
 			log.Info("worker started", "lab", ok, "detail", detail, "worker", p.Cfg.Worker)
+			stopMetrics, _, err := startMetrics(ctx, p.Docker, p.Metrics, metricsListen, log)
+			if err != nil {
+				return &ExitError{ExitInfra, err}
+			}
+			defer stopMetrics()
 			startReaper(ctx, p, log)
 			p.Engine.Work(ctx, time.Second)
 			return nil
 		},
 	}
+	c.Flags().StringVar(&metricsListen, "metrics-listen", "", "serve Prometheus metrics at /metrics on this address (empty: off); use loopback or a private monitoring network")
+	return c
 }
 
 func mcpCmd(g *globals) *cobra.Command {

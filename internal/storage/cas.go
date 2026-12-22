@@ -28,6 +28,9 @@ type CAS interface {
 	Delete(ctx context.Context, digest string) error
 }
 
+// ErrCorrupt marks a blob whose content no longer matches its digest.
+var ErrCorrupt = errors.New("artifact corruption")
+
 var digestRe = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 
 // ValidDigest checks "sha256:<64 hex>".
@@ -111,7 +114,7 @@ func (v *verifyingReader) Read(p []byte) (int, error) {
 	if errors.Is(err, io.EOF) && !v.done {
 		v.done = true
 		if got := "sha256:" + hex.EncodeToString(v.sum()); got != v.want {
-			return n, fmt.Errorf("%w: %s has digest %s", errDigestMismatch, v.want, got)
+			return n, fmt.Errorf("%w: %s has digest %s", ErrCorrupt, v.want, got)
 		}
 	}
 	return n, err
