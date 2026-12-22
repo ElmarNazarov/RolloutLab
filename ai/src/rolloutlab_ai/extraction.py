@@ -37,8 +37,12 @@ def _safe_child(root: Path, rel: str) -> Path:
     p = (root / rel).resolve()
     if root != p and root not in p.parents:
         raise RegistryError(f"path escapes registry: {rel}")
-    if p.is_symlink():
-        raise RegistryError(f"symlinks are not followed: {rel}")
+    # resolve() has already followed links, so check the path as written, component by component.
+    cur = root
+    for part in Path(rel).parts:
+        cur = cur / part
+        if cur.is_symlink():
+            raise RegistryError(f"symlinks are not followed: {rel}")
     return p
 
 

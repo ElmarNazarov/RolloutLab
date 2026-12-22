@@ -220,10 +220,12 @@ func (r *run) pipeline(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	r.c, err = e.mutateF(ctx, r.c.Project, r.c.ID, r.fence, func(x *Campaign) error { x.PlanDigest = pd; x.GraphDigest = pd; return nil })
+	// A failed mutateF returns a nil campaign: keep r.c, afterRun settles the campaign through it.
+	c, err := e.mutateF(ctx, r.c.Project, r.c.ID, r.fence, func(x *Campaign) error { x.PlanDigest = pd; x.GraphDigest = pd; return nil })
 	if err != nil {
 		return err
 	}
+	r.c = c
 	e.event(ctx, r.c, "planned", map[string]any{"verdict": plan.Verdict, "states": plan.Stats.StatesExplored, "candidates": len(plan.Candidates), "counterexamples": len(plan.Counterexamples)})
 	r.res = r.newResult()
 
