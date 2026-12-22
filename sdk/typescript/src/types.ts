@@ -1,4 +1,5 @@
-// Mirrors internal/api/openapi.yaml components. Job state and verdict are separate.
+// Mirrors internal/api/openapi.yaml components and schemas/result/campaign-result.v1.schema.json;
+// test/openapi-conformance.test.ts fails on any drift. Job state and verdict are separate.
 export type CampaignState =
   | "DRAFT" | "VALIDATING" | "WAITING_APPROVAL" | "WAITING_INPUT" | "QUEUED" | "MODELING" | "PLANNING"
   | "PROVISIONING" | "REHEARSING" | "RECOVERY_TESTING" | "VERIFYING" | "PACKAGING" | "COMPLETED"
@@ -11,9 +12,10 @@ export type Verdict =
 export type RecoveryVerdict =
   | "ROLLBACK_TESTED" | "FORWARD_TESTED" | "RESTORE_TESTED_WITH_DECLARED_LOSS" | "UNSAFE" | "UNKNOWN";
 
-export interface Approvable { resource: string; class?: string; digest: string }
+export interface Approvable { resource: string; class: string; digest: string }
 export interface MissingInput { kind: string; ref: string; need: string }
 export interface Gate { passed: boolean; exitCode: number; mode: string; outcome: string; reason: string }
+export interface Summary { selectedCandidate?: string; candidates: number; counterexamples: number; gate: Gate }
 
 export interface Campaign {
   id: string;
@@ -27,7 +29,7 @@ export interface Campaign {
   waitingFor?: MissingInput[];
   bundleId?: string;
   resultDigest?: string;
-  summary?: { selectedCandidate?: string; candidates: number; counterexamples: number; gate: Gate };
+  summary?: Summary;
   createdAt?: string;
   updatedAt?: string;
 }
@@ -76,7 +78,7 @@ export interface Result {
   replay?: { matches: boolean; differences?: string[] };
 }
 
-export interface Event { campaign: string; seq: number; type: string; data: unknown; at: string }
+export interface Event { campaign: string; project: string; seq: number; type: string; data: unknown; at: string }
 export interface Page<T> { items: T[]; nextCursor?: string }
 export interface Problem { type: string; title: string; status: number; code: string; detail: string; request_id: string; fields?: Record<string, string> }
 /** A project service principal. Token values are never returned after creation. */
@@ -88,6 +90,6 @@ export interface ServiceToken {
   project?: string;
   scopes?: string[];
   revoked: boolean;
-  createdAt?: string;
+  createdAt: string;
   expiresAt?: string;
 }

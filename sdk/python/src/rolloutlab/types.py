@@ -38,10 +38,8 @@ Verdict = Literal[
 ]
 
 
-class Approvable(TypedDict):
-    resource: str
-    class_: NotRequired[str]
-    digest: str
+# "class" is a Python keyword, so this TypedDict uses the functional syntax to match the JSON key.
+Approvable = TypedDict("Approvable", {"resource": str, "class": str, "digest": str})
 
 
 class Gate(TypedDict):
@@ -92,6 +90,9 @@ class Candidate(TypedDict):
 class Result(TypedDict):
     resultVersion: str
     campaignId: str
+    project: str
+    release: str
+    state: CampaignState
     verdict: Verdict
     selectedCandidate: str | None
     candidates: list[Candidate]
@@ -121,5 +122,5 @@ class ServiceToken(TypedDict):
     project: NotRequired[str]
     scopes: NotRequired[list[str]]
     revoked: bool
-    createdAt: NotRequired[str]
+    createdAt: str
     expiresAt: NotRequired[str]

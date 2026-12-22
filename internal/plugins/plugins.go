@@ -15,6 +15,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path"
@@ -181,7 +182,14 @@ type Plugin struct {
 func Load(dir string) (*Plugin, error) {
 	files := map[string][]byte{}
 	total := 0
-	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+	// Reads go through a root-scoped handle: a file swapped for a symlink after the walk saw it
+	// cannot make the read leave the plugin directory, and each read is bounded (RL-FR-33, RL-NFR-19).
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	err = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -199,7 +207,7 @@ func Load(dir string) (*Plugin, error) {
 		if len(files) >= maxFiles {
 			return domain.E(domain.CodeResourceLimit, "plugin: more than %d files", maxFiles)
 		}
-		b, err := os.ReadFile(p)
+		b, err := readBounded(root, filepath.FromSlash(rel), maxTreeBytes-total)
 		if err != nil {
 			return err
 		}
@@ -214,6 +222,23 @@ func Load(dir string) (*Plugin, error) {
 		return nil, err
 	}
 	return fromFiles(files)
+}
+
+// readBounded reads a regular file inside root, at most limit+1 bytes (enough to detect overflow).
+func readBounded(root *os.Root, name string, limit int) ([]byte, error) {
+	f, err := root.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !fi.Mode().IsRegular() {
+		return nil, domain.E(domain.CodePolicyDenied, "plugin: file %s is not a regular file", filepath.ToSlash(name))
+	}
+	return io.ReadAll(io.LimitReader(f, int64(max(limit, 0))+1))
 }
 
 func fromFiles(files map[string][]byte) (*Plugin, error) {

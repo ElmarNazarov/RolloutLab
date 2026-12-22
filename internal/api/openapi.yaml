@@ -1,4 +1,6 @@
-# Generated from scripts/spec/openapi.py conventions; keep in sync with internal/api/api.go routes.
+# Hand-maintained contract (RL-FR-29, SD-04). internal/api TestRoutesDocumented checks that every routed
+# operation is documented; sdk/python/tests/test_openapi_conformance.py and
+# sdk/typescript/test/openapi-conformance.test.ts check the SDK operations and types against it.
 openapi: 3.1.0
 info:
   title: RolloutLab API
@@ -1185,6 +1187,7 @@ components:
       - title
       - status
       - code
+      - detail
       - request_id
       properties:
         type:
@@ -1215,6 +1218,8 @@ components:
             type: string
     Page:
       type: object
+      required:
+      - items
       properties:
         items:
           type: array
@@ -1229,6 +1234,8 @@ components:
       - release
       - state
       - verdict
+      - mode
+      - attempt
       properties:
         id:
           type: string
@@ -1281,8 +1288,137 @@ components:
         pendingApproval:
           type: array
           items:
-            type: object
+            $ref: '#/components/schemas/Approvable'
         waitingFor:
           type: array
           items:
-            type: object
+            $ref: '#/components/schemas/MissingInput'
+        summary:
+          $ref: '#/components/schemas/Summary'
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    Approvable:
+      description: A digest-bound input that needs approval by an authenticated human reviewer.
+      type: object
+      required:
+      - resource
+      - class
+      - digest
+      properties:
+        resource:
+          type: string
+        class:
+          type: string
+        digest:
+          type: string
+    MissingInput:
+      type: object
+      required:
+      - kind
+      - ref
+      - need
+      properties:
+        kind:
+          type: string
+        ref:
+          type: string
+        need:
+          type: string
+    Gate:
+      description: Recorded gate decision. Only passed=true with exitCode 0 is a pass.
+      type: object
+      required:
+      - passed
+      - exitCode
+      - mode
+      - outcome
+      - reason
+      properties:
+        passed:
+          type: boolean
+        exitCode:
+          type: integer
+        mode:
+          type: string
+        outcome:
+          type: string
+        reason:
+          type: string
+    Summary:
+      type: object
+      required:
+      - candidates
+      - counterexamples
+      - gate
+      properties:
+        selectedCandidate:
+          type: string
+        candidates:
+          type: integer
+        counterexamples:
+          type: integer
+        gate:
+          $ref: '#/components/schemas/Gate'
+    Event:
+      description: Ordered campaign event (items of the events page with format=json).
+      type: object
+      required:
+      - campaign
+      - project
+      - seq
+      - type
+      - data
+      - at
+      properties:
+        campaign:
+          type: string
+        project:
+          type: string
+        seq:
+          type: integer
+        type:
+          type: string
+        data: {}
+        at:
+          type: string
+          format: date-time
+    ServiceToken:
+      description: A project service principal (items of the tokens page). Token values are never
+        returned after creation.
+      type: object
+      required:
+      - id
+      - kind
+      - subject
+      - name
+      - revoked
+      - createdAt
+      properties:
+        id:
+          type: string
+        kind:
+          type: string
+        subject:
+          type: string
+        name:
+          type: string
+        project:
+          type: string
+        scopes:
+          type: array
+          items:
+            type: string
+        revoked:
+          type: boolean
+        bootstrap:
+          type: boolean
+        createdAt:
+          type: string
+          format: date-time
+        expiresAt:
+          type: string
+          format: date-time

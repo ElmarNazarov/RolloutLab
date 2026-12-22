@@ -8,16 +8,28 @@
   "required": [
     "resultVersion",
     "campaignId",
+    "project",
+    "release",
     "state",
     "verdict",
+    "selectedCandidate",
     "candidates",
-    "coverage"
+    "coverage",
+    "negativeControl",
+    "gate",
+    "digests"
   ],
   "properties": {
     "resultVersion": {
       "const": "rolloutlab.io/campaign-result/v1"
     },
     "campaignId": {
+      "type": "string"
+    },
+    "project": {
+      "type": "string"
+    },
+    "release": {
       "type": "string"
     },
     "state": {
@@ -65,31 +77,289 @@
     "candidates": {
       "type": "array",
       "items": {
-        "type": "object",
-        "required": [
-          "id",
-          "modelVerdict",
-          "labVerdict"
-        ],
-        "properties": {
-          "id": {
+        "$ref": "#/$defs/candidate"
+      }
+    },
+    "coverage": {
+      "$ref": "#/$defs/coverage"
+    },
+    "negativeControl": {
+      "type": "string"
+    },
+    "gate": {
+      "$ref": "#/$defs/gate"
+    },
+    "digests": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "labRuntime": {
+      "description": "Lab runtime implementation that ran the rehearsals (docker, kube or a runtime-adapter plugin); absent when no lab ran.",
+      "type": "string"
+    },
+    "replay": {
+      "$ref": "#/$defs/replay"
+    }
+  },
+  "$defs": {
+    "gate": {
+      "type": "object",
+      "required": [
+        "passed",
+        "exitCode",
+        "mode",
+        "outcome",
+        "reason"
+      ],
+      "properties": {
+        "passed": {
+          "type": "boolean"
+        },
+        "exitCode": {
+          "type": "integer"
+        },
+        "mode": {
+          "type": "string"
+        },
+        "outcome": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        }
+      }
+    },
+    "candidate": {
+      "type": "object",
+      "required": [
+        "id",
+        "origin",
+        "actions",
+        "modelVerdict",
+        "labVerdict"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "origin": {
+          "enum": [
+            "model",
+            "supplied"
+          ]
+        },
+        "rank": {
+          "type": "integer"
+        },
+        "actions": {
+          "type": "array",
+          "items": {
             "type": "string"
-          },
-          "modelVerdict": {
+          }
+        },
+        "modelVerdict": {
+          "type": "string"
+        },
+        "labVerdict": {
+          "type": "string"
+        },
+        "recovery": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/recovery"
+          }
+        },
+        "runs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/run"
+          }
+        },
+        "notes": {
+          "type": "array",
+          "items": {
             "type": "string"
-          },
-          "labVerdict": {
+          }
+        },
+        "firstIrreversibleIndex": {
+          "type": "integer"
+        },
+        "modelRecoveryBoundary": {
+          "type": "integer"
+        },
+        "counterexample": {
+          "description": "Model counterexample of the candidate, when one was found."
+        }
+      }
+    },
+    "recovery": {
+      "type": "object",
+      "required": [
+        "afterSteps",
+        "verdict"
+      ],
+      "properties": {
+        "afterSteps": {
+          "type": "integer"
+        },
+        "verdict": {
+          "enum": [
+            "ROLLBACK_TESTED",
+            "FORWARD_TESTED",
+            "RESTORE_TESTED_WITH_DECLARED_LOSS",
+            "UNSAFE",
+            "UNKNOWN"
+          ]
+        },
+        "method": {
+          "type": "string"
+        },
+        "declaredLoss": {
+          "type": "array",
+          "items": {
             "type": "string"
+          }
+        },
+        "trials": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/trial"
+          }
+        }
+      }
+    },
+    "trial": {
+      "type": "object",
+      "required": [
+        "method",
+        "status"
+      ],
+      "properties": {
+        "method": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "detail": {
+          "type": "string"
+        }
+      }
+    },
+    "run": {
+      "type": "object",
+      "required": [
+        "purpose",
+        "status"
+      ],
+      "properties": {
+        "purpose": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "failure": {
+          "type": "string"
+        },
+        "traceRef": {
+          "type": "string"
+        },
+        "firstFailure": {
+          "type": "object",
+          "required": [
+            "afterSteps",
+            "phase",
+            "invariant",
+            "detail"
+          ],
+          "properties": {
+            "afterSteps": {
+              "type": "integer"
+            },
+            "phase": {
+              "type": "string"
+            },
+            "invariant": {
+              "type": "string"
+            },
+            "detail": {
+              "type": "string"
+            }
           }
         }
       }
     },
     "coverage": {
-      "type": "object"
+      "type": "object",
+      "required": [
+        "model",
+        "statement"
+      ],
+      "properties": {
+        "model": {
+          "type": "string"
+        },
+        "statement": {
+          "type": "string"
+        },
+        "untested": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "unsupported": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "excluded": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "kind",
+              "ref",
+              "need"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string"
+              },
+              "ref": {
+                "type": "string"
+              },
+              "need": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "gaps": {
+          "type": "array"
+        }
+      }
     },
-    "labRuntime": {
-      "description": "Lab runtime implementation that ran the rehearsals (docker, kube or a runtime-adapter plugin); absent when no lab ran.",
-      "type": "string"
+    "replay": {
+      "type": "object",
+      "required": [
+        "matches"
+      ],
+      "properties": {
+        "matches": {
+          "type": "boolean"
+        },
+        "differences": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
     }
   }
 }

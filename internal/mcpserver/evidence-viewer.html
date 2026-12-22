@@ -1,0 +1,86 @@
+<!doctype html>
+<!-- RolloutLab evidence viewer: MCP App (optional, §9, §17.2). Read-only: it renders the
+     structured result of the view_evidence tool that the host passes in, makes no network
+     requests, calls no tools and has no write actions. All text is inserted with textContent. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>RolloutLab evidence</title>
+<style>
+  body { font: 14px/1.4 system-ui, sans-serif; margin: 12px; color: CanvasText; background: Canvas; }
+  table { border-collapse: collapse; margin: 8px 0 16px; width: 100%; }
+  caption { text-align: left; font-weight: 600; padding: 4px 0; }
+  th, td { border: 1px solid GrayText; padding: 4px 6px; text-align: left; vertical-align: top; }
+  .note { color: GrayText; }
+  .verdict { font-family: ui-monospace, monospace; }
+</style>
+</head>
+<body>
+<main>
+  <h1>RolloutLab evidence</h1>
+  <p class="note" id="status">Waiting for the view_evidence result from the host.</p>
+  <div id="out"></div>
+  <p class="note">Read-only view. Verdicts are evidence-qualified: only TESTED_PASS with a passing gate is a pass for the tested scope; UNKNOWN, INCONCLUSIVE, MODEL_ONLY and NO_TESTED_PLAN are not passes.</p>
+</main>
+<script>
+(function () {
+  "use strict";
+  var out = document.getElementById("out");
+  var statusEl = document.getElementById("status");
+  function el(tag, text) { var e = document.createElement(tag); if (text !== undefined && text !== null) e.textContent = String(text); return e; }
+  function table(caption, head, rows) {
+    var t = el("table"); t.appendChild(el("caption", caption));
+    var tr = el("tr"); head.forEach(function (h) { var th = el("th", h); th.scope = "col"; tr.appendChild(th); });
+    var thead = el("thead"); thead.appendChild(tr); t.appendChild(thead);
+    var tb = el("tbody");
+    rows.forEach(function (r) {
+      var row = el("tr");
+      r.forEach(function (c, i) { var cell = el(i === 0 ? "th" : "td", c); if (i === 0) cell.scope = "row"; row.appendChild(cell); });
+      tb.appendChild(row);
+    });
+    t.appendChild(tb); return t;
+  }
+  function render(v) {
+    out.textContent = "";
+    if (!v || typeof v !== "object" || !v.run) { statusEl.textContent = "The tool result has no evidence view."; return; }
+    var r = v.run;
+    statusEl.textContent = "Run " + r.run_id + " in project " + r.project_id + ".";
+    out.appendChild(table("Run", ["Field", "Value"], [
+      ["State", r.state], ["Verdict", r.verdict], ["Mode", r.mode],
+      ["Gate passed", r.gate_passed ? "yes" : "no"], ["Gate exit code", r.gate_exit_code],
+      ["Selected candidate", r.selected_candidate || "none"], ["Note", r.note]
+    ]));
+    if (!v.result_available) { out.appendChild(el("p", v.note || "No result yet.")); return; }
+    var cov = v.coverage || {};
+    out.appendChild(table("Coverage", ["Field", "Value"], [
+      ["Model", cov.model], ["Statement", cov.statement], ["Coverage gaps", cov.gaps],
+      ["Untested", (cov.untested || []).join(", ") || "none"], ["Unsupported", (cov.unsupported || []).join(", ") || "none"]
+    ]));
+    out.appendChild(table("Candidates (" + (v.candidates || []).length + " of " + v.total + ")",
+      ["Candidate", "Origin", "Model verdict", "Lab verdict", "First irreversible step", "Recovery", "First lab failure"],
+      (v.candidates || []).map(function (c) {
+        return [c.id + (c.selected ? " (selected)" : ""), c.origin, c.model_verdict, c.lab_verdict || "not run",
+          c.first_irreversible_step === undefined || c.first_irreversible_step === null ? "none" : c.first_irreversible_step,
+          (c.recovery || []).map(function (k) { return "after " + k.after_steps + ": " + k.verdict; }).join("; ") || "untested (UNKNOWN)",
+          c.lab_failure || ""];
+      })));
+    var d = v.digests || {};
+    out.appendChild(table("Digests", ["Input", "Digest"], Object.keys(d).sort().map(function (k) { return [k, d[k]]; })));
+  }
+  // MCP Apps handshake over postMessage (JSON-RPC 2.0). The view only receives data.
+  var nextId = 1;
+  function send(msg) { window.parent.postMessage(msg, "*"); }
+  window.addEventListener("message", function (ev) {
+    if (ev.source !== window.parent) return;
+    var m = ev.data;
+    if (!m || m.jsonrpc !== "2.0") return;
+    if (m.id === 1 && m.result) { send({ jsonrpc: "2.0", method: "ui/notifications/initialized", params: {} }); return; }
+    if (m.method === "ui/notifications/tool-result" && m.params) { render(m.params.structuredContent); }
+  });
+  send({ jsonrpc: "2.0", id: nextId++, method: "ui/initialize", params: {
+    protocolVersion: "2026-01-26", appInfo: { name: "rolloutlab-evidence-viewer", version: "1" }, appCapabilities: {} } });
+})();
+</script>
+</body>
+</html>
