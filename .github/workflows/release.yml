@@ -48,8 +48,9 @@ jobs:
         include:
           - {target: linux_amd64, runner: ubuntu-24.04, triple: x86_64-unknown-linux-gnu, container: "rust:1.100.1-bookworm"}
           - {target: linux_arm64, runner: ubuntu-24.04-arm, triple: aarch64-unknown-linux-gnu, container: "rust:1.100.1-bookworm"}
-          - {target: darwin_amd64, runner: macos-15, triple: x86_64-apple-darwin, container: ""}
-          - {target: darwin_arm64, runner: macos-15, triple: aarch64-apple-darwin, container: ""}
+          # One macOS runner builds both Darwin targets (x86_64 cross-compiled on arm64): hosted macOS
+          # capacity is scarce, and a second macOS job could block the release for hours.
+          - {target: darwin, runner: macos-15, triple: "aarch64-apple-darwin x86_64-apple-darwin", container: ""}
           - {target: windows_amd64, runner: windows-2025, triple: x86_64-pc-windows-msvc, container: ""}
     runs-on: ${{ matrix.runner }}
     container: ${{ matrix.container }}
@@ -61,16 +62,24 @@ jobs:
         shell: bash
         env: {TRIPLE: "${{ matrix.triple }}"}
         run: |
-          rustup toolchain install "$RUST_VERSION" --profile minimal --target "$TRIPLE"
+          targets=()
+          for t in $TRIPLE; do targets+=(--target "$t"); done
+          rustup toolchain install "$RUST_VERSION" --profile minimal "${targets[@]}"
           rustup default "$RUST_VERSION"
       - name: build
         shell: bash
         env: {TRIPLE: "${{ matrix.triple }}", TARGET: "${{ matrix.target }}"}
         run: |
-          cargo build --release --locked -p rolloutlab-planner --target "$TRIPLE"
           exe=""; case "$TARGET" in windows_*) exe=".exe" ;; esac
-          mkdir -p "out/$TARGET"
-          cp "target/$TRIPLE/release/rolloutlab-planner$exe" "out/$TARGET/"
+          for t in $TRIPLE; do
+            cargo build --release --locked -p rolloutlab-planner --target "$t"
+            name="$TARGET"
+            if [ "$TARGET" = darwin ]; then
+              case "$t" in aarch64-*) name=darwin_arm64 ;; x86_64-*) name=darwin_amd64 ;; esac
+            fi
+            mkdir -p "out/$name"
+            cp "target/$t/release/rolloutlab-planner$exe" "out/$name/"
+          done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: {name: "planner-${{ matrix.target }}", path: out, if-no-files-found: error}
 

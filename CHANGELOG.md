@@ -4,19 +4,6 @@ All notable changes are recorded here. The project follows semantic versioning f
 
 ## [Unreleased]
 
-### Added
-- RL-NFR-08 fairness results on the Compose reference install (`benchmarks/results/fairness.json`)
-  and on the kind cluster (`benchmarks/results/fairness-kind.json`): 20/20 campaigns completed, Jain's
-  index 0.997 and 0.995 over the fair projects, 9 of 30 burst submissions refused with 429.
-
-### Fixed
-- The IR digest no longer depends on Go map order when several approved contracts apply to one
-  service version; conflicting channel shapes from two approved contracts are an UNKNOWN instead of
-  a silent last-wins choice (RL-NFR-05, RL-FR-10).
-- `scripts/compose-init.sh`, `compose-smoke.sh` and `bench/fairness.sh` on Git Bash for Windows: the
-  health probe no longer uses `curl -o /dev/null`, which fails under `MSYS_NO_PATHCONV=1`, and the
-  fairness output directory is mounted by its Windows path.
-
 ## [0.1.1] - 2026-12-22
 
 ### Security
@@ -78,6 +65,9 @@ All notable changes are recorded here. The project follows semantic versioning f
   ServiceMonitor and PrometheusRule.
 - k6 fairness and overload script (`benchmarks/load/fairness.js`), `scripts/bench/fairness.sh` for
   the Compose install and a fairness step in the kind end-to-end run (RL-NFR-08).
+- RL-NFR-08 fairness results on the Compose reference install (`benchmarks/results/fairness.json`)
+  and on the kind cluster (`benchmarks/results/fairness-kind.json`): 20/20 campaigns completed, Jain's
+  index 0.997 and 0.995 over the fair projects, 9 of 30 burst submissions refused with 429.
 
 ### Changed
 - OpenAPI components document Gate, Summary, Approvable, MissingInput, Event and ServiceToken; the
@@ -100,8 +90,14 @@ All notable changes are recorded here. The project follows semantic versioning f
 ### Fixed
 - Inventory: a MySQL `AUTO_INCREMENT` key counts as database-generated, like a serial or identity
   column, so writers that omit it are no longer reported incompatible with its NOT NULL (RL-FR-13).
-
-### Fixed
+- The IR digest no longer depends on Go map order when several approved contracts apply to one
+  service version; conflicting channel shapes from two approved contracts are an UNKNOWN instead of
+  a silent last-wins choice (RL-NFR-05, RL-FR-10).
+- `scripts/compose-init.sh`, `compose-smoke.sh` and `bench/fairness.sh` on Git Bash for Windows: the
+  health probe no longer uses `curl -o /dev/null`, which fails under `MSYS_NO_PATHCONV=1`, and the
+  fairness output directory is mounted by its Windows path.
+- Release workflow: both macOS planner targets are built on one macOS runner (x86_64 cross-compiled
+  on arm64), so scarce hosted macOS capacity cannot hold back a release.
 - Web UI dependencies: next 15.5.31, react 19.1.10, jsdom 27.4.0, sharp 0.35.6, postcss 8.5.35;
   vitest 4.1.12 and yaml 2.9.1 in the SDK and web dev dependencies (RL-NFR-19).
 - Plugin files are read through a root-scoped, size-bounded handle (RL-FR-33).
