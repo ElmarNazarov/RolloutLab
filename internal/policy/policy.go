@@ -57,6 +57,9 @@ const (
 	DefaultWallSeconds   = 1800
 	DefaultCandidateRuns = 3
 	DefaultParallelLabs  = 2
+	// Planner search defaults (§10; the same as the IR defaults in crates/ir/src/model.rs).
+	DefaultMaxStates      = 10_000
+	DefaultMaxTransitions = 100
 
 	HardMaxConcurrentCampaigns = 8
 	DefaultConcurrentCampaigns = 2
@@ -165,6 +168,13 @@ func (p Policy) RequiresApproval(class string) bool {
 	return slices.Contains(p.RequiredApprovals, class)
 }
 
+func orDefault(v, def int) int {
+	if v <= 0 {
+		return def
+	}
+	return v
+}
+
 func minPos(vals ...int) int {
 	m := 0
 	for _, v := range vals {
@@ -188,28 +198,15 @@ type Budget struct {
 
 // Effective clamps a requested budget by policy limits and hard caps.
 func (p Policy) Effective(req Budget) Budget {
+	// An unset (or non-positive) request field takes its default first; only then do the policy
+	// limit and the hard cap clamp it. (Defaulting after the clamp could never fire: minPos always
+	// returns the positive hard cap, so unset fields silently got the cap.)
 	b := req
-	b.MaxWallSeconds = minPos(req.MaxWallSeconds, p.Limits.MaxWallSeconds, HardMaxWallSeconds)
-	if b.MaxWallSeconds == 0 {
-		b.MaxWallSeconds = DefaultWallSeconds
-	}
-	b.ParallelLabs = minPos(req.ParallelLabs, p.Limits.MaxParallelLabs, HardMaxParallelLabs)
-	if b.ParallelLabs == 0 {
-		b.ParallelLabs = DefaultParallelLabs
-	}
-	cr := req.MaxCandidateRuns
-	if cr == 0 {
-		cr = DefaultCandidateRuns
-	}
-	b.MaxCandidateRuns = minPos(cr, p.Limits.MaxCandidateRuns, HardMaxCandidateRuns)
-	b.MaxStates = minPos(req.MaxStates, HardMaxStates)
-	if b.MaxStates == 0 {
-		b.MaxStates = 10_000
-	}
-	b.MaxTransitions = minPos(req.MaxTransitions, HardMaxTransitions)
-	if b.MaxTransitions == 0 {
-		b.MaxTransitions = 100
-	}
+	b.MaxWallSeconds = minPos(orDefault(req.MaxWallSeconds, DefaultWallSeconds), p.Limits.MaxWallSeconds, HardMaxWallSeconds)
+	b.ParallelLabs = minPos(orDefault(req.ParallelLabs, DefaultParallelLabs), p.Limits.MaxParallelLabs, HardMaxParallelLabs)
+	b.MaxCandidateRuns = minPos(orDefault(req.MaxCandidateRuns, DefaultCandidateRuns), p.Limits.MaxCandidateRuns, HardMaxCandidateRuns)
+	b.MaxStates = minPos(orDefault(req.MaxStates, DefaultMaxStates), HardMaxStates)
+	b.MaxTransitions = minPos(orDefault(req.MaxTransitions, DefaultMaxTransitions), HardMaxTransitions)
 	if b.MaxPlans <= 0 || b.MaxPlans > 200 {
 		b.MaxPlans = 20
 	}
