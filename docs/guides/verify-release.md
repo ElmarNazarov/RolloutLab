@@ -35,7 +35,7 @@ signed by digest, carries a cosign SPDX attestation per platform, and BuildKit p
 The commands below use these shell variables; set `VERSION` to the release you downloaded:
 
 ```sh
-VERSION=0.1.0
+VERSION=0.1.1
 IDENTITY="https://github.com/ElmarNazarov/RolloutLab/.github/workflows/release.yml@refs/tags/v$VERSION"
 ISSUER="https://token.actions.githubusercontent.com"
 ```
