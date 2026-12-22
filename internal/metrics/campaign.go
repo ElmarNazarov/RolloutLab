@@ -72,6 +72,11 @@ func NewCampaign(r *Registry, projectLabels int) *Campaign {
 	m.leaseLost = r.Counter("rolloutlab_lease_lost_total", "Runs of this worker cancelled because their lease was lost to another worker or attempt.")
 	m.poisoned = r.Counter("rolloutlab_campaigns_poisoned_total", "Campaigns failed as INFRA_ERROR after their worker lease expired too often.")
 	m.integrity = r.Counter("rolloutlab_artifact_integrity_failures_total", "Artifact store reads whose content no longer matched its digest (corruption).", "op")
+	// Series that alerts read with increase() exist from the first scrape, so a first failure counts.
+	m.integrity.Add(0, "get")
+	for _, reason := range []string{LeaseQueued, LeaseRequeueExpired, LeaseRequeueReleased} {
+		m.leaseAcquired.Add(0, reason)
+	}
 	r.Collect("rolloutlab_queue_depth", "QUEUED campaigns per project waiting for a worker.", TypeGauge, []string{"project"},
 		func() []Sample {
 			return m.queueSamples(func(q QueueSample) float64 { return float64(q.Queued) }, false)

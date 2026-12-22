@@ -113,6 +113,41 @@ func TestClaimOldestWaitingFirst(t *testing.T) {
 	}
 }
 
+// RL-NFR-08: with nothing running (a single worker between campaigns) projects are served round
+// robin: the least recently served project goes first even when another project waits longer.
+func TestClaimRoundRobinWithoutRunning(t *testing.T) {
+	e := bareEngine(t)
+	addProject(t, e, "a-heavy")
+	addProject(t, e, "b-light")
+	now := domain.Now()
+	var heavy []*Campaign
+	for i := range 3 {
+		heavy = append(heavy, putCampaignIn(t, e, "a-heavy", &Campaign{Release: "r", State: domain.StateQueued, Mode: "model"}, now.Add(-time.Hour+time.Duration(i)*time.Second)))
+	}
+	light := putCampaignIn(t, e, "b-light", &Campaign{Release: "r", State: domain.StateQueued, Mode: "model"}, now.Add(-time.Minute))
+	ctx := context.Background()
+	finish := func(c *Campaign) {
+		t.Helper()
+		if _, err := e.mutate(ctx, c.Project, c.ID, func(x *Campaign) error { x.State, x.Lease = domain.StateCompleted, nil; return nil }); err != nil {
+			t.Fatal(err)
+		}
+		e.releaseSlot(ctx, c.Project, c.ID)
+	}
+	got, err := e.claim(ctx, nil)
+	if err != nil || got == nil || got.ID != heavy[0].ID {
+		t.Fatalf("first claim %+v err %v, want the oldest campaign", got, err)
+	}
+	finish(got)
+	got, err = e.claim(ctx, nil)
+	if err != nil || got == nil || got.ID != light.ID {
+		t.Fatalf("second claim %+v err %v, want the light project's campaign (a-heavy was just served)", got, err)
+	}
+	finish(got)
+	if got, _ = e.claim(ctx, nil); got == nil || got.ID != heavy[1].ID {
+		t.Fatalf("third claim %+v, want a-heavy's next campaign", got)
+	}
+}
+
 // RL-NFR-08: overload returns budget status. A submission beyond the project's backlog limit is
 // refused with RESOURCE_LIMIT (HTTP 429) carrying the queue status, nothing is stored, and the
 // refusal is counted. An idempotent repeat of an admitted submission is still answered.

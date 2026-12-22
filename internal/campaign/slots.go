@@ -15,6 +15,9 @@ import (
 // the heartbeat extends them and a finish releases them.
 type projectSlots struct {
 	Holders map[string]slotHolder `json:"holders"`
+	// LastClaim is when a worker last leased a campaign of this project: the fair claim order serves
+	// the least recently served project first among equals (RL-NFR-08).
+	LastClaim time.Time `json:"lastClaim,omitzero"`
 }
 
 type slotHolder struct {
@@ -97,6 +100,7 @@ func (e *Engine) reserveSlot(ctx context.Context, c *Campaign, live map[string]b
 			return false
 		}
 		s.Holders[c.ID] = slotHolder{Worker: e.Worker, Attempt: c.Attempt, Token: token, Until: until}
+		s.LastClaim = now
 		return true
 	})
 	if err != nil || !ok {

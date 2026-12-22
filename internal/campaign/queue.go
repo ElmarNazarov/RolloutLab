@@ -25,6 +25,7 @@ type projectQueue struct {
 	queued  int             // QUEUED campaigns without a live lease
 	drafts  int             // DRAFT or VALIDATING campaigns (admitted, not yet queued)
 	oldest  time.Time       // queue entry time of the oldest queued campaign (zero: none)
+	served  time.Time       // when a worker last leased a campaign of this project (zero: never)
 }
 
 // queuedAt is when the campaign last entered QUEUED (its creation time for records without history).
@@ -76,6 +77,14 @@ func (e *Engine) viewProject(ctx context.Context, project string, now time.Time,
 		}
 		q.byState[st] = recs
 	}
+	if rec, err := e.Store.Get(ctx, storage.KindQuota, project, slotsID(project)); err == nil {
+		var s projectSlots
+		if rec.Decode(&s) == nil {
+			q.served = s.LastClaim
+		}
+	} else if !storage.IsNotFound(err) {
+		return nil, err
+	}
 	if drafts {
 		for _, st := range []domain.CampaignState{domain.StateDraft, domain.StateValidating} {
 			recs, _, err := e.Store.List(ctx, storage.KindCampaign, project, storage.ListQuery{Status: string(st), Limit: 200})
@@ -89,12 +98,16 @@ func (e *Engine) viewProject(ctx context.Context, project string, now time.Time,
 }
 
 // fairOrder sorts projects for claiming (RL-NFR-08): fewest running campaigns first (fair share of
-// workers), then the project whose oldest queued campaign has waited longest, then by id.
+// workers), then the least recently served project (round robin, also with a single worker), then
+// the project whose oldest queued campaign has waited longest, then by id.
 func fairOrder(qs []*projectQueue) {
 	sort.SliceStable(qs, func(i, j int) bool {
 		a, b := qs[i], qs[j]
 		if len(a.live) != len(b.live) {
 			return len(a.live) < len(b.live)
+		}
+		if !a.served.Equal(b.served) {
+			return a.served.Before(b.served)
 		}
 		if a.oldest.IsZero() != b.oldest.IsZero() {
 			return !a.oldest.IsZero()
