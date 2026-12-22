@@ -3,12 +3,14 @@
 # branch-aware coverage for critical control/policy/planner logic. Floors are the levels measured by
 # the CI coverage job (PostgreSQL service via ROLLOUTLAB_TEST_PG_DSN, no Docker lab tests; CI run
 # 50680057659, recorded 2026-12-21), rounded down; compiler, oracle and backfill were re-measured
-# in the same configuration on 2026-12-22 (98.0, 99.2, 91.6). Run locally with a PostgreSQL DSN.
+# in the same configuration on 2026-12-22 (98.0, 99.2, 91.6); policy, campaign and rehearsal were
+# re-measured on 2026-12-22 after the branch-coverage test round (99.3, 94.8, 98.7, with
+# ROLLOUTLAB_PLANNER set as in CI). Run locally with a PostgreSQL DSN and ROLLOUTLAB_PLANNER.
 # package                 floor %
 internal/compiler         98
-internal/policy           88
-internal/campaign         85
+internal/policy           99
+internal/campaign         94
 internal/oracle           99
-internal/rehearsal        85
+internal/rehearsal        98
 internal/domain           95
 internal/backfill         91
