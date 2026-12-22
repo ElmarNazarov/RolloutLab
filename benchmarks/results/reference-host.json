@@ -1,10 +1,225 @@
 {
   "benchmark": "reference-host",
-  "generated_at": "2026-12-22T09:37:20Z",
+  "generated_at": "2026-12-22T09:46:38Z",
   "lab": {
-    "meets_target": false,
+    "failed_runs": [],
+    "failures": 0,
+    "hardware": {
+      "arch": "x86_64",
+      "container_cpu_max": "800000 100000",
+      "container_cpuset": "0-7",
+      "container_mem_total_kb": "16374440",
+      "container_memory_max": "16767426560",
+      "container_nproc": "8",
+      "cpu_model": "Intel(R) Core(TM) Ultra 7 265KF",
+      "docker_os": "Docker Desktop",
+      "docker_version": "29.7.2",
+      "docker_vm_kernel": "6.18.33.2-microsoft-standard-WSL2",
+      "docker_vm_mem_total_bytes": "16767426560",
+      "docker_vm_ncpu": "20",
+      "host_os": "MINGW64_NT-10.0-26300",
+      "kernel": "6.18.33.2-microsoft-standard-WSL2",
+      "requested_cpus": "8",
+      "requested_cpuset": "0-7",
+      "requested_memory_bytes": "16767426560"
+    },
+    "infra_up": {
+      "max_s": 3.923,
+      "median_s": 1.306,
+      "min_s": 1.132,
+      "n": 20,
+      "p50_s": 1.302,
+      "p95_s": 2.939
+    },
+    "lab_cpuset": "0-7",
+    "measured_at": "2026-12-22T09:46:38Z",
+    "meets_target": true,
+    "raw": [
+      {
+        "containers": 3,
+        "infra_up_s": 2.939,
+        "labId": "t-nfr04-01-0bed1f-094454",
+        "run": 1,
+        "setup_s": 4.842,
+        "teardown_s": 1.126
+      },
+      {
+        "containers": 3,
+        "infra_up_s": 1.173,
+        "labId": "t-nfr04-02-10e3cb-094500",
+        "run": 2,
+        "setup_s": 2.623,
+        "teardown_s": 1.132
+      },
+      {
+        "containers": 3,
+        "infra_up_s": 1.31,
+        "labId": "t-nfr04-03-4c6a19-094504",
+        "run": 3,
+        "setup_s": 3.274,
+        "teardown_s": 1.201
+      },
+      {
+        "containers": 3,
+        "infra_up_s": 1.79,
+        "labId": "t-nfr04-04-f3a5c1-094508",
+        "run": 4,
+        "setup_s": 3.973,
+        "teardown_s": 1.251
+      },
+      {
+        "containers": 3,
+        "infra_up_s": 1.509,
+        "labId": "t-nfr04-05-6df447-094513",
+        "run": 5,
+        "setup_s": 3.455,
+        "teardown_s": 1.011
+      },
+      {
+        "containers": 3,
+        "infra_up_s": 1.275,
+        "labId": "t-nfr04-06-0d56c1-094518",
+        "run": 6,
+        "setup_s": 3.113,
+        "teardown_s": 1.253
+      },
+      {
+        "containers": 3,
+        "infra_up_s": 1.498,
+        "labId": "t-nfr04-07-cce70f-094522",
+        "run": 7,
+        "setup_s": 3.739,
+        "teardown_s": 1.743
+      },
+      {
+        "containers": 3,
+        "infra_up_s": 1.245,
+        "labId": "t-nfr04-08-b7246e-094528",
+        "run": 8,
+        "setup_s": 6.674,
+        "teardown_s": 1.727
+      },
+      {
+        "containers": 3,
+        "infra_up_s": 1.606,
+        "labId": "t-nfr04-09-271d35-094536",
+        "run": 9,
+        "setup_s": 5.472,
+        "teardown_s": 2.089
+      },
+      {
+        "containers": 3,
+        "infra_up_s": 2.766,
+        "labId": "t-nfr04-10-6051d9-094544",
+        "run": 10,
+        "setup_s": 6.57,
+        "teardown_s": 1.936
+      },
+      {
+        "containers": 3,
+        "infra_up_s": 3.923,
+        "labId": "t-nfr04-11-c9ddb3-094552",
+        "run": 11,
+        "setup_s": 7.927,
+        "teardown_s": 1.867
+      },
+      {
+        "containers": 3,
+        "infra_up_s": 2.602,
+        "labId": "t-nfr04-12-db4b88-094602",
+        "run": 12,
+        "setup_s": 4.872,
+        "teardown_s": 1.016
+      },
+      {
+        "containers": 3,
+        "infra_up_s": 2.08,
+        "labId": "t-nfr04-13-152d14-094608",
+        "run": 13,
+        "setup_s": 3.693,
+        "teardown_s": 0.898
+      },
+      {
+        "containers": 3,
+        "infra_up_s": 1.198,
+        "labId": "t-nfr04-14-f014e3-094612",
+        "run": 14,
+        "setup_s": 2.701,
+        "teardown_s": 0.887
+      },
+      {
+        "containers": 3,
+        "infra_up_s": 1.166,
+        "labId": "t-nfr04-15-6591c8-094616",
+        "run": 15,
+        "setup_s": 2.618,
+        "teardown_s": 0.906
+      },
+      {
+        "containers": 3,
+        "infra_up_s": 1.132,
+        "labId": "t-nfr04-16-7d47c1-094619",
+        "run": 16,
+        "setup_s": 2.625,
+        "teardown_s": 1.132
+      },
+      {
+        "containers": 3,
+        "infra_up_s": 1.161,
+        "labId": "t-nfr04-17-1409c9-094623",
+        "run": 17,
+        "setup_s": 2.908,
+        "teardown_s": 0.911
+      },
+      {
+        "containers": 3,
+        "infra_up_s": 1.144,
+        "labId": "t-nfr04-18-9173a8-094627",
+        "run": 18,
+        "setup_s": 2.591,
+        "teardown_s": 1.016
+      },
+      {
+        "containers": 3,
+        "infra_up_s": 1.302,
+        "labId": "t-nfr04-19-5d0bb4-094631",
+        "run": 19,
+        "setup_s": 2.787,
+        "teardown_s": 0.825
+      },
+      {
+        "containers": 3,
+        "infra_up_s": 1.176,
+        "labId": "t-nfr04-20-f43cbb-094634",
+        "run": 20,
+        "setup_s": 2.697,
+        "teardown_s": 1.027
+      }
+    ],
     "requirement": "RL-NFR-04",
-    "status": "pending"
+    "runs": 20,
+    "setup": {
+      "max_s": 7.927,
+      "median_s": 3.365,
+      "min_s": 2.591,
+      "n": 20,
+      "p50_s": 3.274,
+      "p95_s": 6.674
+    },
+    "status": "measured",
+    "target_median_s": 300.0,
+    "teardown": {
+      "max_s": 2.089,
+      "median_s": 1.129,
+      "min_s": 0.825,
+      "n": 20,
+      "p50_s": 1.126,
+      "p95_s": 1.936
+    },
+    "topology": {
+      "example": "examples/warehouse",
+      "release": "release.yaml"
+    }
   },
   "method": "Series run in containers pinned to 8 CPUs (docker --cpuset-cpus, --cpus) with the memory limit at the Docker VM maximum; lab containers pinned to the same CPUs. Fewer resources than the reference make a passing result conservative; the CPU model differs from the unspecified reference vCPU.",
   "planner": {
