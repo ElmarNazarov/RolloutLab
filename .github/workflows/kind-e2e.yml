@@ -2,7 +2,12 @@
 # TLS secret and operator on a disposable kind cluster, restricted-PSA admission of lab objects, kind
 # lab tests (Kafka, Memcached, proxy delay and stall, pinned image VOLUMEs), a warehouse rehearsal
 # and a fault rehearsal (Kafka, Memcached, delay and stall through delay proxy pods) through the kube
-# lab runner that must both end TESTED_PASS. Nothing is published.
+# lab runner that must both end TESTED_PASS. Multi-node (control plane, dedicated lab node, general
+# worker): every lab pod must run on the tainted lab node, rehearsals are refused without the lab
+# label or taint, a node-loss drill (docker stop of the lab node mid-campaign) must end without a pass,
+# leave no live lease and pass on retry after the node returns, and a restore drill of the metadata
+# database and state volume must leave campaigns and evidence intact (RL-NFR-12, RL-T-29). Nothing
+# is published.
 name: kind-e2e
 on:
   pull_request:
@@ -18,7 +23,7 @@ concurrency:
 jobs:
   kind-e2e:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 150
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-go@v6

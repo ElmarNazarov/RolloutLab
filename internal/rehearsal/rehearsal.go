@@ -285,12 +285,35 @@ func (s *session) close(ctx context.Context) {
 	if s.l != nil {
 		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 90*time.Second)
 		defer cancel()
+		s.checkLost(cctx)
 		if err := s.env.Runtime.Down(cctx, s.l); err != nil {
 			s.env.emit(s.trace, Event{Kind: "lab.cleanup-error", Detail: err.Error()})
 		} else {
 			s.env.emit(s.trace, Event{Kind: "lab.down"})
 		}
 	}
+}
+
+// checkLost records an infrastructure error when the lab lost members to the infrastructure (a lost
+// Kubernetes lab node, RL-T-29): what the trace observed after that is not evidence about the
+// release, so a failure becomes INFRA_ERROR and never a finding or a pass. A trace that did not pass
+// waits for the evidence (lab.LostChecker).
+// An infrastructure error already recorded keeps its text and gets the loss appended, so the trace
+// names the lost members whichever step noticed first.
+func (s *session) checkLost(ctx context.Context) {
+	if s.trace == nil {
+		return
+	}
+	err := lab.LabLost(ctx, s.env.Runtime, s.l, s.trace.Status() != oracle.Pass)
+	if err == nil {
+		return
+	}
+	if s.trace.InfraError == "" {
+		s.trace.InfraError = "lab infrastructure lost: " + err.Error()
+	} else {
+		s.trace.InfraError += "; lab infrastructure lost: " + err.Error()
+	}
+	s.env.emit(s.trace, Event{Kind: "lab.lost", Detail: err.Error()})
 }
 
 func (s *session) decl(svc, ver string) string { return svc + "-" + ver }

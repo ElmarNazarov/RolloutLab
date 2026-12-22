@@ -9,6 +9,17 @@ All notable changes are recorded here. The project follows semantic versioning f
   pinned planner p95 (cold and warm) and a 20-run cached lab setup median, with recorded hardware,
   raw samples in `benchmarks/results/reference-host.json` and a generated
   `docs/benchmarks/reference-host.md`. The lab series is pending its first run.
+- Dedicated lab nodes for the Kubernetes lab (RL-FR-35, RL-NFR-12): Helm `worker.kube.labTolerations`,
+  `requireDedicatedNodes` and `keepControlPlaneOffLabNodes`; every lab, delay proxy and migration
+  runner pod carries the lab node selector and tolerations; with dedicated nodes required the worker
+  refuses a lab without labelled and tainted lab nodes and any lab pod bound elsewhere (infrastructure
+  error, never a pass); control-plane pods keep off lab nodes.
+- Lost lab node handling (RL-T-29): short lost-node tolerations, exec watch, and a lab check that
+  records lab pods lost to the infrastructure as `INFRA_ERROR`; `rolloutlab retry <campaign>` re-runs a
+  failed or `INFRA_ERROR` campaign as a new attempt.
+- Multi-node kind profile (control plane, dedicated lab node, general worker; node images pinned by
+  digest) and kind-e2e steps for lab pod placement, refusals without the lab label or taint, a node
+  loss drill with retry and a restore drill of the metadata database and state volume.
 
 ## [0.1.0] - 2026-12-22
 

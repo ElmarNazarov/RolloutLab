@@ -195,6 +195,16 @@ jobs:
       - run: |
           helm template t deploy/helm/rolloutlab --set worker.labMode=kube --set 'worker.kube.apiServerCIDRs={172.18.0.2/32}' > /dev/null
           ! helm template t deploy/helm/rolloutlab --set worker.labMode=kube > /dev/null 2>&1
+      # Dedicated lab nodes (RL-FR-35, RL-NFR-12): the kind lab-node profile renders the selector,
+      # tolerations, the dedicated-node requirement and control-plane anti-affinity; requiring
+      # dedicated nodes without tolerations, or a toleration without a key, fails to render.
+      - run: |
+          out="$(helm template t deploy/helm/rolloutlab --set worker.labMode=kube --set 'worker.kube.apiServerCIDRs={172.18.0.2/32}' --set operator.enabled=true -f deploy/kind/values-lab-nodes.yaml)"
+          grep -q 'ROLLOUTLAB_KUBE_NODE_TOLERATIONS, value: "rolloutlab.io/lab=true:NoSchedule"' <<<"$out"
+          grep -q 'ROLLOUTLAB_KUBE_REQUIRE_DEDICATED_NODES, value: "true"' <<<"$out"
+          [ "$(grep -c 'operator: NotIn' <<<"$out")" -eq 4 ]   # api, worker, operator, web
+          if helm template t deploy/helm/rolloutlab --set worker.labMode=kube --set 'worker.kube.apiServerCIDRs={172.18.0.2/32}' --set worker.kube.labNodeSelector.a=b --set worker.kube.requireDedicatedNodes=true > /dev/null 2>&1; then echo 'requireDedicatedNodes without tolerations rendered'; exit 1; fi
+          if helm template t deploy/helm/rolloutlab --set worker.labMode=kube --set 'worker.kube.apiServerCIDRs={172.18.0.2/32}' --set 'worker.kube.labTolerations[0].effect=NoSchedule' > /dev/null 2>&1; then echo 'toleration without a key rendered'; exit 1; fi
 
   # RL-NFR-20, RL-T-30: boot the compose reference install, wait for /healthz, assert the metadata
   # store is PostgreSQL and the worker reaches the lab runtime, then `docker compose down -v`.

@@ -12,6 +12,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
+	"github.com/rolloutlab/rolloutlab/internal/domain"
 	"github.com/rolloutlab/rolloutlab/internal/releases"
 )
 
@@ -35,16 +36,89 @@ func kindImage(t *testing.T, env string) string {
 //	proxy); TestKindPinnedImageVolumes ROLLOUTLAB_KIND_VOLUME_IMAGE (an image ID with VOLUMEs and a
 //	numeric non-root USER) and ROLLOUTLAB_KIND_VOLUME_PATHS (its VOLUME paths as read from the node's
 //	image metadata, comma-separated).
+//
+// With ROLLOUTLAB_KIND_LAB_NODE_SELECTOR and ROLLOUTLAB_KIND_LAB_TOLERATIONS (the dedicated lab node of
+// deploy/kind/kind-config.yaml) every kind test runs with dedicated sandbox nodes required, so all
+// their lab pods must land on the lab node; TestKindDedicatedLabNodes needs them.
 func kindRuntime(t *testing.T) *KubeRuntime {
 	t.Helper()
 	if os.Getenv("ROLLOUTLAB_TEST_KIND") != "1" {
 		t.Skip("set ROLLOUTLAB_TEST_KIND=1 with a kind lab cluster (scripts/dev/kind-e2e.sh)")
 	}
-	k, err := NewKubeRuntimeFromKubeconfig(os.Getenv("KUBECONFIG"), os.Getenv("ROLLOUTLAB_KIND_CONTEXT"), KubeOptions{})
+	o := KubeOptions{}
+	if s := os.Getenv("ROLLOUTLAB_KIND_LAB_NODE_SELECTOR"); s != "" {
+		var err error
+		if o.NodeSelector, err = parseLabels("ROLLOUTLAB_KIND_LAB_NODE_SELECTOR", s); err != nil {
+			t.Fatal(err)
+		}
+		if o.Tolerations, err = ParseTolerations(os.Getenv("ROLLOUTLAB_KIND_LAB_TOLERATIONS")); err != nil {
+			t.Fatal(err)
+		}
+		o.RequireDedicatedNodes = true
+	}
+	k, err := NewKubeRuntimeFromKubeconfig(os.Getenv("KUBECONFIG"), os.Getenv("ROLLOUTLAB_KIND_CONTEXT"), o)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return k
+}
+
+// RL-FR-35, RL-NFR-12, RL-T-29 (section 11: a namespace alone is not a security boundary): on the
+// multi-node kind cluster every lab pod runs on the dedicated lab node and none on the control plane
+// or the general worker; a lab whose node selector matches no node, and one whose labelled nodes are
+// not tainted for the lab, are refused before any namespace is created; the lab node carries a
+// fresh kubelet heartbeat, so a healthy lab is not reported lost.
+func TestKindDedicatedLabNodes(t *testing.T) {
+	k := kindRuntime(t)
+	if !k.Opts.RequireDedicatedNodes {
+		t.Fatal("set ROLLOUTLAB_KIND_LAB_NODE_SELECTOR and ROLLOUTLAB_KIND_LAB_TOLERATIONS (scripts/dev/kind-e2e.sh)")
+	}
+	img := kindImage(t, "ROLLOUTLAB_KIND_POSTGRES_IMAGE")
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	m := Manifest{APIVersion: ManifestVersion, LabID: "kind-nodes-" + time.Now().Format("150405"), Project: "kind", LeaseSeconds: 900}
+	m.Network.Internal = true
+	m.Containers = []ContainerDecl{{Name: DBHost, Image: img, ImageRef: "postgres:17.6-bookworm", Role: "database", MemoryMB: 1024, CPUs: 1,
+		Port: 5432, Tmpfs: []string{"/tmp"}, Command: []string{"postgres", "-c", "fsync=off"},
+		Env: map[string]string{"POSTGRES_USER": DBUser, "POSTGRES_PASSWORD": LabSecretValue, "POSTGRES_DB": DBName}}}
+	l, err := k.Up(ctx, m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = k.Down(context.Background(), l) }()
+	pods, err := k.Client.CoreV1().Pods(l.Network).List(ctx, metav1.ListOptions{})
+	if err != nil || len(pods.Items) == 0 {
+		t.Fatalf("lab pods: %v (%d)", err, len(pods.Items))
+	}
+	for _, p := range pods.Items {
+		n, err := k.Client.CoreV1().Nodes().Get(ctx, p.Spec.NodeName, metav1.GetOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !k.Opts.dedicatedNode(n) {
+			t.Errorf("lab pod %s runs on %s (labels %v, taints %v), not a dedicated lab node", p.Name, n.Name, n.Labels, n.Spec.Taints)
+		}
+		t.Logf("lab pod %s on dedicated lab node %s", p.Name, n.Name)
+	}
+	if err := k.LabLost(ctx, l, true); err != nil {
+		t.Fatalf("healthy lab reported lost: %v", err)
+	}
+
+	missing := *k
+	missing.Opts.NodeSelector = map[string]string{"rolloutlab.io/lab-missing": "true"}
+	m2 := m
+	m2.LabID = m.LabID + "-x"
+	if _, err := missing.Up(ctx, m2); domain.CodeOf(err) != domain.CodeUnsupported || !strings.Contains(err.Error(), "no node carries the lab node labels") {
+		t.Fatalf("no lab node: %v", err)
+	}
+	untainted := *k
+	untainted.Opts.Tolerations = []KubeToleration{{Key: "rolloutlab.io/other", Operator: "Exists", Effect: "NoSchedule"}}
+	if _, err := untainted.Up(ctx, m2); domain.CodeOf(err) != domain.CodeUnsupported || !strings.Contains(err.Error(), "no NoSchedule/NoExecute taint the lab tolerates") {
+		t.Fatalf("labelled node without a lab taint: %v", err)
+	}
+	if _, err := k.Client.CoreV1().Namespaces().Get(ctx, KubeNamespace(m2.LabID), metav1.GetOptions{}); !apierrors.IsNotFound(err) {
+		t.Fatalf("a refused lab created its namespace: %v", err)
+	}
 }
 
 // RL-FR-35, RL-FR-11: a real API server admits every rendered lab object (namespace with

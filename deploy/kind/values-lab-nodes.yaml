@@ -1,0 +1,11 @@
+# Dedicated lab node profile for the kind cluster of deploy/kind/kind-config.yaml (RL-FR-35,
+# specification sections 11 and 13). Lab pods run only on nodes labelled and tainted
+# rolloutlab.io/lab=true; the worker refuses any lab when no such node exists, when a labelled node is
+# not tainted, or when a lab pod lands elsewhere; the control plane keeps off lab nodes.
+worker:
+  kube:
+    labNodeSelector: {rolloutlab.io/lab: "true"}
+    labTolerations:
+      - {key: rolloutlab.io/lab, operator: Equal, value: "true", effect: NoSchedule}
+    requireDedicatedNodes: true
+    keepControlPlaneOffLabNodes: true

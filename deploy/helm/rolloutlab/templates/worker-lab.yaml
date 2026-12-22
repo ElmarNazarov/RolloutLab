@@ -33,6 +33,10 @@ rules:
   - apiGroups: [rbac.authorization.k8s.io]
     resources: [rolebindings]
     verbs: [create]
+  # Read-only: dedicated lab node checks and lost-node detection (labnodes.go, RL-T-29).
+  - apiGroups: [""]
+    resources: [nodes]
+    verbs: [get, list]
   - apiGroups: [rbac.authorization.k8s.io]
     resources: [clusterroles]
     verbs: [bind]
@@ -44,6 +48,28 @@ metadata:
   name: {{ include "rl.labNamespacesRole" . }}
   labels: {{- include "rl.labels" . | nindent 4 }}
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: {{ include "rl.labNamespacesRole" . }}}
+subjects: [{kind: ServiceAccount, name: rolloutlab-worker, namespace: {{ .Release.Namespace }}}]
+---
+# Read-only access to the kubelet heartbeat leases: a lab node that stops renewing its lease is
+# reported as lost before the node controller marks it (RL-T-29). Only in kube-node-lease.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ .Release.Namespace }}-rolloutlab-node-heartbeats
+  namespace: kube-node-lease
+  labels: {{- include "rl.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [coordination.k8s.io]
+    resources: [leases]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ .Release.Namespace }}-rolloutlab-node-heartbeats
+  namespace: kube-node-lease
+  labels: {{- include "rl.labels" . | nindent 4 }}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: {{ .Release.Namespace }}-rolloutlab-node-heartbeats}
 subjects: [{kind: ServiceAccount, name: rolloutlab-worker, namespace: {{ .Release.Namespace }}}]
 ---
 # Bound only inside lab namespaces (RoleBinding lab-runner created by the runner), never cluster-wide.

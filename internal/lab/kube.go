@@ -66,8 +66,14 @@ type KubeOptions struct {
 	WorkerLabels    map[string]string
 	// PullPolicy of lab pods: Never (default; images must be present on the lab nodes) or IfNotPresent.
 	PullPolicy string
-	// NodeSelector places lab pods on dedicated lab nodes (e.g. rolloutlab.io/lab=true).
+	// NodeSelector places lab pods on dedicated lab nodes (e.g. rolloutlab.io/lab=true) and
+	// Tolerations let them onto those nodes' taint (e.g. rolloutlab.io/lab=true:NoSchedule).
 	NodeSelector map[string]string
+	Tolerations  []KubeToleration
+	// RequireDedicatedNodes makes the runner refuse a lab unless every node carrying the
+	// NodeSelector labels is tainted for the lab only and one is Ready, and refuse any lab pod
+	// scheduled elsewhere (labnodes.go; a namespace alone is not a security boundary).
+	RequireDedicatedNodes bool
 	// RunnerRole and RunnerServiceAccount ("namespace/name"): when set, every lab namespace gets a
 	// RoleBinding of that ClusterRole to the worker's service account, so the worker holds pod,
 	// exec and service rights only inside lab namespaces (Helm worker.labMode: kube).
@@ -335,13 +341,7 @@ func kubePod(m Manifest, c ContainerDecl, index int, alias string, o KubeOptions
 	if len(volumes) > 0 {
 		spec["volumes"] = volumes
 	}
-	if len(o.NodeSelector) > 0 {
-		sel := obj{}
-		for k, v := range o.NodeSelector {
-			sel[k] = v
-		}
-		spec["nodeSelector"] = sel
-	}
+	o.placePod(spec)
 	return obj{"apiVersion": "v1", "kind": "Pod",
 		"metadata": obj{"name": pod, "namespace": ns, "labels": podLabels, "annotations": obj{LabelLab: m.LabID}},
 		"spec":     spec}
@@ -386,13 +386,7 @@ func kubeProxyPod(m Manifest, c ContainerDecl, target, targetIP, alias string, o
 			"securityContext": sc, "volumeMounts": []obj{{"name": "run", "mountPath": "/run"}},
 			"resources": kubeResources(64, 0.5)}},
 		"volumes": []obj{{"name": "run", "emptyDir": obj{"medium": "Memory", "sizeLimit": "1Mi"}}}}
-	if len(o.NodeSelector) > 0 {
-		sel := obj{}
-		for k, v := range o.NodeSelector {
-			sel[k] = v
-		}
-		spec["nodeSelector"] = sel
-	}
+	o.placePod(spec)
 	return obj{"apiVersion": "v1", "kind": "Pod",
 		"metadata": obj{"name": name, "namespace": KubeNamespace(m.LabID), "labels": labels, "annotations": obj{LabelLab: m.LabID}},
 		"spec":     spec}

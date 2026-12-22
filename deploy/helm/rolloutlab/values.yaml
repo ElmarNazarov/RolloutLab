@@ -45,8 +45,24 @@ worker:
     # Never: lab images must already be on the lab nodes (kind load docker-image). IfNotPresent pulls
     # missing images from the node's registry configuration.
     pullPolicy: Never
-    # Lab pods run only on nodes with these labels (deploy/kind labels its worker rolloutlab.io/lab=true).
+    # Dedicated lab nodes (specification sections 11 and 13: a namespace alone is not a security
+    # boundary). Label and taint a pool of sandbox nodes, e.g.
+    #   kubectl label node <n> rolloutlab.io/lab=true
+    #   kubectl taint node <n> rolloutlab.io/lab=true:NoSchedule
+    # Lab pods run only on nodes with these labels (deploy/kind labels its lab worker rolloutlab.io/lab=true).
     labNodeSelector: {}
+    # Tolerations every lab pod (lab, delay proxy and migration runner pods) carries for the lab
+    # node taint, e.g. [{key: rolloutlab.io/lab, operator: Equal, value: "true", effect: NoSchedule}].
+    # A key is required (a keyless toleration would tolerate every taint).
+    labTolerations: []
+    # true: the worker refuses every lab (an UNSUPPORTED/INCONCLUSIVE lab refusal, recorded as
+    # INFRA_ERROR, never a pass) unless every node carrying labNodeSelector is tainted for the lab
+    # only and one is Ready, and refuses any lab pod scheduled elsewhere. Needs labNodeSelector and
+    # labTolerations. Recommended for every shared cluster.
+    requireDedicatedNodes: false
+    # API, worker, operator and web pods get a required node affinity that keeps them off nodes
+    # carrying labNodeSelector.
+    keepControlPlaneOffLabNodes: true
   nodeSelector: {}
   tolerations: []
 operator:
