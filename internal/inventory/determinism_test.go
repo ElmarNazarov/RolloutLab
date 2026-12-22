@@ -2,6 +2,7 @@ package inventory
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/rolloutlab/rolloutlab/internal/releases"
@@ -98,5 +99,73 @@ func TestBuildSameChannelTwoContractsDeterministic(t *testing.T) {
 		if got := inventoryJSON(t, reg, spec, approved); got != want {
 			t.Fatalf("build %d differs from build 0:\n%s\n%s", i, got, want)
 		}
+	}
+}
+
+func cacheContract(id, version, writes string, reads ...string) releases.Contract {
+	return releases.Contract{ID: id, ContractKind: "cache", Service: "api", ServiceVersion: version,
+		Cache: &releases.ChannelContract{Channel: "catalog", Writes: writes, Reads: reads}}
+}
+
+func channelConflicts(inv *Inventory) []Unknown {
+	var out []Unknown
+	for _, u := range inv.Unknowns {
+		if strings.Contains(u.Reason, "declare channel") {
+			out = append(out, u)
+		}
+	}
+	return out
+}
+
+// RL-FR-10, RL-FR-05, RL-NFR-05: two approved contracts of one service version that declare one
+// channel with different write or read shapes are a conflict, never a silent pick: the service
+// version gets an UNKNOWN naming both contract ids (shown by release inspect as an inventory gap,
+// modelled as an unknown fact so no plan running that version can be MODEL_PASS).
+func TestBuildChannelConflictIsUnknown(t *testing.T) {
+	for name, cs := range map[string][]releases.Contract{
+		"writes": {cacheContract("catalog-cache-a", "v2", "Catalog.v1", "Catalog.v1"), cacheContract("catalog-cache-b", "v2", "Catalog.v2", "Catalog.v1")},
+		"reads":  {cacheContract("catalog-cache-a", "v2", "Catalog.v1", "Catalog.v1"), cacheContract("catalog-cache-b", "v2", "Catalog.v1", "Catalog.v1", "Catalog.v2")},
+		"kind": {cacheContract("catalog-cache-a", "v2", "Catalog.v1", "Catalog.v1"), {ID: "catalog-cache-b", ContractKind: "event", Service: "api", ServiceVersion: "v2",
+			Event: &releases.ChannelContract{Channel: "catalog", Writes: "Catalog.v1", Reads: []string{"Catalog.v1"}}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			reg, spec, approved := withContracts(t, cs...)
+			inv, err := Build(reg, spec, Options{ApprovedContracts: approved})
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := channelConflicts(inv)
+			if len(got) != 1 || got[0].Subject != "service:api@new" ||
+				!strings.Contains(got[0].Reason, "catalog-cache-a") || !strings.Contains(got[0].Reason, "catalog-cache-b") ||
+				!strings.Contains(got[0].Reason, "catalog") {
+				t.Fatalf("conflict unknowns %+v (all %+v)", got, inv.Unknowns)
+			}
+		})
+	}
+}
+
+// RL-FR-10: identical shapes from two approved contracts, the same shape on different versions, and
+// an unapproved conflicting contract are not conflicts.
+func TestBuildChannelNoConflict(t *testing.T) {
+	for name, tc := range map[string]struct {
+		cs         []releases.Contract
+		unapproved string
+	}{
+		"identical":      {cs: []releases.Contract{cacheContract("catalog-cache-a", "v2", "Catalog.v1", "Catalog.v1"), cacheContract("catalog-cache-b", "v2", "Catalog.v1", "Catalog.v1")}},
+		"reads-reorder":  {cs: []releases.Contract{cacheContract("catalog-cache-a", "v2", "Catalog.v2", "Catalog.v1", "Catalog.v2"), cacheContract("catalog-cache-b", "v2", "Catalog.v2", "Catalog.v2", "Catalog.v1")}},
+		"other-versions": {cs: []releases.Contract{cacheContract("catalog-cache-v1", "v1", "Catalog.v1", "Catalog.v1"), cacheContract("catalog-cache-v2", "v2", "Catalog.v2", "Catalog.v2")}},
+		"unapproved":     {cs: []releases.Contract{cacheContract("catalog-cache-a", "v2", "Catalog.v1", "Catalog.v1"), cacheContract("catalog-cache-b", "v2", "Catalog.v2", "Catalog.v2")}, unapproved: "catalog-cache-b"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			reg, spec, approved := withContracts(t, tc.cs...)
+			delete(approved, tc.unapproved)
+			inv, err := Build(reg, spec, Options{ApprovedContracts: approved})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := channelConflicts(inv); len(got) != 0 {
+				t.Fatalf("unexpected conflict: %+v", got)
+			}
+		})
 	}
 }

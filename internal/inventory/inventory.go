@@ -160,6 +160,30 @@ func sortedSet(m map[string]bool) []string {
 	return out
 }
 
+// channelDecl is the first approved contract of a service version that declares a channel.
+type channelDecl struct {
+	id  string
+	use ChannelUse
+}
+
+// sameShape reports whether two channel declarations agree on kind, written shape and read shapes
+// (read order is irrelevant).
+func sameShape(a, b ChannelUse) bool {
+	if a.Kind != b.Kind || a.Writes != b.Writes {
+		return false
+	}
+	ra, rb := append([]string(nil), a.Reads...), append([]string(nil), b.Reads...)
+	sort.Strings(ra)
+	sort.Strings(rb)
+	return strings.Join(ra, "\x00") == strings.Join(rb, "\x00")
+}
+
+func shapeOf(u ChannelUse) string {
+	r := append([]string(nil), u.Reads...)
+	sort.Strings(r)
+	return fmt.Sprintf("%s writes %q reads [%s]", u.Kind, u.Writes, strings.Join(r, ", "))
+}
+
 // sortedKeys returns the keys of a map in ascending order.
 func sortedKeys[V any](m map[string]V) []string {
 	out := make([]string, 0, len(m))
@@ -543,6 +567,7 @@ func Build(reg *releases.Registry, spec releases.ReleaseSpec, opt Options) (*Inv
 				scanned[svc.Name+"@"+side.version] = true
 			}
 			approvedDB := false
+			declared := map[string]channelDecl{} // channel -> first approved contract declaring it
 			// Contracts are visited in id order: the registry holds them in a map, and the order of
 			// provenance and of same-channel declarations is part of the canonical IR (RL-NFR-05).
 			for _, id := range sortedKeys(reg.Contracts) {
@@ -575,7 +600,19 @@ func Build(reg *releases.Registry, spec releases.ReleaseSpec, opt Options) (*Inv
 					if ch == c.Cache {
 						kind = "cache"
 					}
-					vu.Channels = append(vu.Channels, channelUse(kind, ch))
+					use := channelUse(kind, ch)
+					if prev, ok := declared[use.Channel]; ok {
+						// Two approved contracts of one version disagree on a channel: neither is picked,
+						// the version's channel usage is UNKNOWN (RL-FR-10, RL-NFR-05).
+						if !sameShape(prev.use, use) {
+							unknown("service:"+svc.Name+"@"+side.version, fmt.Sprintf(
+								"approved contracts %s and %s declare channel %s with different shapes (%s vs %s): channel usage unknown until the contracts agree",
+								prev.id, id, use.Channel, shapeOf(prev.use), shapeOf(use)))
+						}
+					} else {
+						declared[use.Channel] = channelDecl{id: id, use: use}
+					}
+					vu.Channels = append(vu.Channels, use)
 					vu.Provenance = append(vu.Provenance, ref)
 				}
 			}
