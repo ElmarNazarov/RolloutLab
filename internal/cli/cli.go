@@ -134,8 +134,86 @@ func NewRoot(out io.Writer) *cobra.Command {
 	pf.StringVar(&g.token, "token", "", "API token for remote mode (default $ROLLOUTLAB_TOKEN)")
 	pf.BoolVar(&g.noLab, "no-lab", false, "never use a container runtime (model-only)")
 	root.AddCommand(initCmd(g), doctorCmd(g), releaseCmd(g), planCmd(g), rehearseCmd(g), approveCmd(g), statusCmd(g), matrixCmd(g),
-		recoverCheckCmd(g), recoveryTrialsCmd(g), retryCmd(g), cancelCmd(g), artifactsCmd(g), exportCmd(g), inspectCmd(g), replayCmd(g), gateCmd(g), serveCmd(g), workerCmd(g), mcpCmd(g), tokenCmd(g), reportCmd(g), pluginCmd(g))
+		recoverCheckCmd(g), recoveryTrialsCmd(g), retryCmd(g), cancelCmd(g), artifactsCmd(g), exportCmd(g), inspectCmd(g), replayCmd(g), gateCmd(g), serveCmd(g), workerCmd(g), mcpCmd(g), tokenCmd(g), reportCmd(g), pluginCmd(g), dbCmd(g))
 	return root
+}
+
+// dbCmd inspects and rolls back the digest-pinned metadata schema of a PostgreSQL install
+// (Master §13 signed migrations, RL-NFR-20; docs/operations/upgrade.md). Upgrades happen at
+// start-up of serve/worker; there is no separate upgrade command.
+func dbCmd(g *globals) *cobra.Command {
+	dsn := func() (string, error) {
+		cfg := boot.Config{DataDir: g.dataDir}
+		cfg.FromEnv()
+		if err := cfg.Err(); err != nil {
+			return "", &ExitError{ExitInfra, err}
+		}
+		if cfg.DatabaseURL == "" {
+			return "", exitf(ExitPolicy, "no PostgreSQL metadata store configured (ROLLOUTLAB_DATABASE_URL or ROLLOUTLAB_DATABASE_URL_FILE); the file-backed store has no schema migrations")
+		}
+		return cfg.DatabaseURL, nil
+	}
+	status := &cobra.Command{
+		Use:   "status",
+		Short: "List the pinned metadata migrations, which are applied, and whether start-up would accept the database",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			d, err := dsn()
+			if err != nil {
+				return err
+			}
+			st, verr, err := storage.MigrationStatus(cmd.Context(), d)
+			if err != nil {
+				return &ExitError{ExitInfra, err}
+			}
+			res := map[string]any{"migrations": st, "accepted": verr == nil}
+			if verr != nil {
+				res["error"] = verr.Error()
+			}
+			g.emit(res, func(w io.Writer) {
+				for _, m := range st {
+					state := "pending"
+					if m.Applied {
+						state = "applied"
+					}
+					fmt.Fprintf(w, "%05d  %-8s  sha256:%s  %s\n", m.Version, state, m.SHA256, m.Name)
+				}
+			})
+			if verr != nil {
+				return exitf(ExitPolicy, "%v", verr)
+			}
+			return nil
+		},
+	}
+	var to int64
+	var yes bool
+	down := &cobra.Command{
+		Use:   "downgrade --to <version> --yes",
+		Short: "Roll the metadata schema back to a version with the migrations' Down sections (stop every server and worker first; see docs/operations/upgrade.md)",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if !cmd.Flags().Changed("to") {
+				return exitf(ExitPolicy, "--to <version> is required")
+			}
+			if !yes {
+				return exitf(ExitPolicy, "downgrade changes the metadata schema: take a backup, stop every server and worker, then pass --yes")
+			}
+			d, err := dsn()
+			if err != nil {
+				return err
+			}
+			if err := storage.MigrateDown(cmd.Context(), d, to); err != nil {
+				return err
+			}
+			g.emit(map[string]any{"version": to}, func(w io.Writer) { fmt.Fprintf(w, "metadata schema rolled back to %05d\n", to) })
+			return nil
+		},
+	}
+	down.Flags().Int64Var(&to, "to", 0, "target schema version")
+	down.Flags().BoolVar(&yes, "yes", false, "confirm the schema change")
+	c := &cobra.Command{Use: "db", Short: "Metadata schema status and rollback (PostgreSQL installs)"}
+	c.AddCommand(status, down)
+	return c
 }
 
 // Main runs the CLI and returns the process exit code.

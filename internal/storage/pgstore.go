@@ -2,7 +2,6 @@ package storage
 
 import (
 	"context"
-	"database/sql"
 	"embed"
 	"encoding/json"
 	"errors"
@@ -12,13 +11,11 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/jackc/pgx/v5/stdlib"
-	"github.com/pressly/goose/v3"
 
 	"github.com/rolloutlab/rolloutlab/internal/domain"
 )
 
-//go:embed migrations/*.sql
+//go:embed migrations/*.sql migrations/SHA256SUMS
 var migrations embed.FS
 
 // PGStore is the team-mode PostgreSQL metadata store. Queries are fixed, parameterized SQL;
@@ -42,24 +39,14 @@ func table(k Kind) (string, error) {
 	return string(k), nil
 }
 
-// Migrate applies embedded goose migrations.
+// Migrate verifies the digest-pinned migrations and applies the pending ones (migrate.go).
 func Migrate(ctx context.Context, dsn string) error {
-	cfg, err := pgx.ParseConfig(dsn)
+	db, err := openDSN(dsn)
 	if err != nil {
 		return err
 	}
-	db := stdlib.OpenDB(*cfg)
 	defer db.Close()
 	return migrateDB(ctx, db)
-}
-
-func migrateDB(ctx context.Context, db *sql.DB) error {
-	goose.SetBaseFS(migrations)
-	goose.SetLogger(goose.NopLogger())
-	if err := goose.SetDialect("postgres"); err != nil {
-		return err
-	}
-	return goose.UpContext(ctx, db, "migrations")
 }
 
 // NewPGStore connects and migrates.
