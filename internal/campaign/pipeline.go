@@ -850,6 +850,7 @@ func (r *run) storeResult(ctx context.Context, state domain.CampaignState) error
 	if r.res.FinishedAt.IsZero() {
 		r.res.FinishedAt = domain.Now()
 	}
+	normalizeResultArrays(r.res)
 	if err := releases.ValidateJSON("result/campaign-result.v1.schema.json", r.res); err != nil {
 		return err
 	}
@@ -922,4 +923,30 @@ func (r *run) compareReplay() *ReplayReport {
 	}
 	rep.Matches = rep.IRDigestMatch && rep.PlanMatch && rep.VerdictMatch && rep.InputsMatch
 	return rep
+}
+
+// normalizeResultArrays keeps the array and map fields that the result schema and the SDK types
+// declare as arrays/objects from being serialized as JSON null (a supplied candidate has no
+// planner actions, a checkpoint may have no trials yet) (RL-FR-29, SD-04).
+func normalizeResultArrays(res *Result) {
+	if res.Candidates == nil {
+		res.Candidates = []CandidateResult{}
+	}
+	for i := range res.Candidates {
+		c := &res.Candidates[i]
+		if c.Actions == nil {
+			c.Actions = []string{}
+		}
+		for j := range c.Recovery {
+			if c.Recovery[j].Trials == nil {
+				c.Recovery[j].Trials = []rehearsal.Trial{}
+			}
+		}
+	}
+	if res.Coverage.Gaps == nil {
+		res.Coverage.Gaps = []compiler.CoverageGap{}
+	}
+	if res.Digests == nil {
+		res.Digests = map[string]string{}
+	}
 }

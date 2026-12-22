@@ -4,8 +4,9 @@
   RL-T-11, RL-T-12; all exist in requirements.yaml and traceability.yaml.
 - Every test named in tasks.md exists with that exact name and is declared in traceability (RL-FR-04, RL-FR-08,
   RL-FR-10, RL-FR-12, RL-FR-16).
-- RL-FR-16 stays partial: Kafka is not in the lab, out-of-order delivery is not injected, non-default exchanges
-  are not modelled. The Go worker uses the default exchange only.
+- RL-FR-16 stayed partial at the time of this analysis: Kafka was not in the lab, out-of-order delivery was not
+  injected, non-default exchanges were not modelled. Superseded by specs/003-lab-events-cache: Kafka, exchanges
+  and out-of-order delivery are in the lab and RL-FR-16 is implemented. The Go worker uses the default exchange only.
 - RL-FR-12 stays implemented (its acceptance is met by the FastAPI rehearsal); the Go and NestJS rehearsals
   extend the support matrix and are recorded as not yet run in its notes.
 - Conflict check: surface unknowns are coverage gaps, so a project whose framework is not recognised now gets

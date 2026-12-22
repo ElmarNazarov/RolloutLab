@@ -137,6 +137,33 @@ jobs:
             -e ROLLOUTLAB_TEST_DOCKER=1 -e ROLLOUTLAB_TEST_PG_IMAGES=${{ matrix.pg }} -e CGO_ENABLED=0 \
             golang:1.27.5-bookworm go test -count=1 -v -run 'TestDocker(PostgresMatrix|MySQLLab|FlywayRunner|AlembicRunner)' ./internal/lab/
 
+  # RL-NFR-19: dependency audits with pinned tool versions (govulncheck runs in the go job). A known
+  # vulnerability in a locked dependency fails the job; results are recorded in docs/security.
+  audit:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: {node-version: "22"}
+      - uses: actions/setup-python@v6
+        with: {python-version: "3.13"}
+      - name: cargo audit
+        run: docker run --rm -v "$PWD:/src" -w /src rust:1.100.1-bookworm sh -c "cargo install cargo-audit --locked --version 0.23.0 -q && cargo audit"
+      - name: npm audit
+        run: |
+          for d in sdk/typescript apps/web; do
+            (cd "$d" && npm audit --audit-level=moderate)
+          done
+      - name: pip-audit
+        run: |
+          python -m pip install -q pip-audit==2.10.1
+          for d in ai sdk/python; do
+            v="/tmp/venv-$(basename "$d")"
+            python -m venv "$v"
+            "$v/bin/pip" install -q "./${d}[dev]"
+            pip-audit --path "$("$v/bin/python" -c 'import site; print(site.getsitepackages()[0])')"
+          done
+
   # RL-FR-27: the signing.key DACL check (internal/bundle/keyacl_windows.go) runs on a real Windows host.
   windows:
     runs-on: windows-latest

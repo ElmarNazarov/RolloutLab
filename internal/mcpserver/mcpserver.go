@@ -456,6 +456,7 @@ func New(a *app.App, p *auth.Principal, version string) *mcp.Server {
 				return &mcp.ReadResourceResult{Contents: []*mcp.ResourceContents{{URI: req.Params.URI, MIMEType: "application/json", Text: string(b)}}}, nil
 			})
 	}
+	addEvidenceApp(s, a, ctxP)
 	return s
 }
 

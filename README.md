@@ -134,8 +134,8 @@ There is no stable (1.0) release yet, and contracts may still change.
 | Team profile: S3-compatible CAS, point-in-time recovery of the metadata database, digest-pinned migrations | ✅ Working |
 | Web UI in English and Russian | ✅ Working |
 | Signed bundles and CI gate (Linux and Windows) | ✅ Working |
-| Kubernetes lab (kind, Helm with TLS and operator, proxy faults, Kafka, Memcached, network-policy partitions, dedicated lab nodes, node-loss and restore drills) | 🟡 `TESTED_PASS` on kind in CI (multi-node placement and drills pending their first CI run); no dedicated cluster run yet |
-| Independent security review | ⬜ Not done |
+| Kubernetes lab (kind, Helm with TLS and operator, proxy faults, Kafka, Memcached, network-policy partitions, dedicated lab nodes, node-loss and restore drills) | 🟡 `TESTED_PASS` on kind in CI, including multi-node placement and node-loss and restore drills; no dedicated cluster run yet |
+| Security review | 🟡 Internal scans and triage ([report](docs/security/internal-review-2026-12.md)); independent review not done |
 
 Every requirement, its tests and its known gaps are listed in
 [traceability.yaml](docs/specifications/traceability.yaml).
@@ -164,7 +164,7 @@ Every requirement, its tests and its known gaps are listed in
 | **CLI** | `rolloutlab` with [documented exit codes](docs/guides/ci-integration.md) |
 | **REST** | `/v1` with an [OpenAPI document](internal/api/openapi.yaml), idempotency keys and SSE events |
 | **Web UI** | Evidence, recovery lab, bundles, settings and operations in [`apps/web`](apps/web) |
-| **MCP** | Ten scoped tools over stdio or HTTP; [approval stays with people](docs/guides/mcp.md) |
+| **MCP** | Ten scoped tools plus a read-only evidence viewer (MCP App) over stdio or HTTP; [approval stays with people](docs/guides/mcp.md) |
 | **CI** | GitHub and GitLab webhooks and a [strict gate](docs/guides/ci-integration.md) |
 | **SDKs** | [Python](sdk/python) and [TypeScript](sdk/typescript) |
 | **Plugins** | Data-only [migration, contract and runtime adapters](docs/guides/plugins.md) |
