@@ -253,6 +253,7 @@ func doctorCmd(g *globals) *cobra.Command {
 				store = "postgres"
 			}
 			checks = append(checks, check{"metadata-store", true, store, false})
+			checks = append(checks, check{"cas", true, p.Cfg.CASBackend(), false})
 			if p.Engine.Planner.Binary == "" {
 				checks = append(checks, check{"planner", false, "rolloutlab-planner not found (ROLLOUTLAB_PLANNER)", true})
 			} else {
