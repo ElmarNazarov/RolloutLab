@@ -1,9 +1,9 @@
 {
   "benchmark": "rolloutbench-lab-v1",
-  "generatedAt": "2026-12-22T12:24:32.802366014Z",
+  "generatedAt": "2026-12-22T15:14:48.973560426Z",
   "labMode": "docker",
   "note": "Lab-level RolloutBench: evidence applies to the listed versions, workloads, fixtures, invariants and lab runtimes only.",
-  "gitCommit": "e94ba32dea7940a422fadd3ccfbf5591ad1e85b3",
+  "gitCommit": "d49bc307255148b59d86bbbd2bea9b4c3bc50f97",
   "host": {
     "cpuModel": "Intel(R) Core(TM) Ultra 7 265KF",
     "logicalCpus": 20,
@@ -17,7 +17,7 @@
     "dockerMemoryBytes": 16767426560,
     "goVersion": "go1.27.5"
   },
-  "coldSetupSeconds": 0,
+  "coldSetupSeconds": 47,
   "replaysPerCampaign": 1,
   "aiBudget": {
     "provider": "off",
@@ -36,7 +36,7 @@
   "holdout": {
     "seed": 20261222,
     "size": 24,
-    "commitment": "sha256:cf9b8db761aaa2220c2e553db2ce572ed6bd1ed8c6dc51d46a36f90e4dfd8038"
+    "commitment": "sha256:56b69dac54cca8d7766e71d16ff3516505f8b402048a30ffb1e2c5fa3077b489"
   },
   "metrics": {
     "cases": 74,
@@ -83,8 +83,8 @@
     },
     "replay": {
       "attempted": 74,
-      "identical": 74,
-      "rate": 1,
+      "identical": 73,
+      "rate": 0.9864864864864865,
       "target": 0.95,
       "met": true
     },
@@ -157,11 +157,11 @@
     "statesExplored": 749,
     "exhaustiveCampaigns": 74,
     "timing": {
-      "coldCampaigns": 14,
-      "coldMedianSeconds": 46.402208408,
-      "warmCampaigns": 60,
-      "warmMedianSeconds": 35.0001870575,
-      "totalSeconds": 8008.8912222240015
+      "coldCampaigns": 13,
+      "coldMedianSeconds": 24.450174603,
+      "warmCampaigns": 61,
+      "warmMedianSeconds": 25.31123508,
+      "totalSeconds": 5699.2473491730025
     }
   },
   "cases": [
@@ -823,7 +823,7 @@
       "verdict": "MODEL_UNSAFE",
       "prAuthorModel": "MODEL_UNSAFE",
       "prAuthorLab": "OBSERVED_UNSAFE",
-      "replay": "OK matches=true",
+      "replay": "OK matches=false",
       "linter": "flagged=true breaking=true",
       "expectedCampaign": "NOT_TESTED_PASS",
       "asExpected": true

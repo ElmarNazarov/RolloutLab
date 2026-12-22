@@ -107,7 +107,7 @@ same migrations: see [oss/README.md](oss/README.md) and `results/oss-comparison.
 
 The specification asks for ≥ 60 curated **lab-level** campaigns across runtimes, brokers and
 stores. v0 ships 60 model-level cases plus 5 lab-level cases on the Compose + PostgreSQL profile.
-The lab-level v1 harness and its 74-case catalogue (`lab/`) have run: Results of the 2026-12-22 run (`benchmarks/results/lab/rolloutbench-lab-v1.json`, 8009 s): 74/74 campaigns as expected, 0 false `TESTED_PASS`, holdout alternatives found and lab-confirmed 9/9 (target 70%), replay from the signed bundle identical 74/74 (target 95%), PR-author order observed unsafe in the lab on 49 cases, positive and negative campaigns on every runtime, store and broker. squawk flagged all 13 PostgreSQL controls and proposed no order; the model-on arm is `NOT_RUN`.
+The lab-level v1 harness and its 74-case catalogue (`lab/`) have run: Results of the 2026-12-22 run on the 0.1.1 catalogue (`benchmarks/results/lab/rolloutbench-lab-v1.json`, 5699 s): 74/74 campaigns as expected, 0 false `TESTED_PASS`, holdout alternatives found and lab-confirmed 9/9 (target 70%), replay from the signed bundle identical 73/74 (target 95%; one IR digest mismatch with the same verdict, an intermittent nondeterminism being fixed; the earlier run on the 0.1.0 catalogue replayed 74/74), PR-author order observed unsafe in the lab on 49 cases, positive and negative campaigns on every runtime, store and broker. squawk flagged all 13 PostgreSQL controls and proposed no order; the model-on arm is `NOT_RUN`.
 In v1, event-channel and cache-shape breaks are
 contract-level only (the reference apps do not exercise them), so the lab cannot observe those
 negatives; the Kubernetes lab runtime is not part of the benchmark.

@@ -5,7 +5,7 @@ and the three open-source scenarios. Requirements: RL-NFR-05 (replay), RL-NFR-06
 TESTED_PASS), RL-T-08 (unsafe intermediate states), RL-T-23 (alternative order selected), Master §12
 RolloutBench.
 
-**Status:** Results of the 2026-12-22 run (`benchmarks/results/lab/rolloutbench-lab-v1.json`, 8009 s): 74/74 campaigns as expected, 0 false `TESTED_PASS`, holdout alternatives found and lab-confirmed 9/9 (target 70%), replay from the signed bundle identical 74/74 (target 95%), PR-author order observed unsafe in the lab on 49 cases, positive and negative campaigns on every runtime, store and broker. squawk flagged all 13 PostgreSQL controls and proposed no order; the model-on arm is `NOT_RUN`.
+**Status:** Results of the 2026-12-22 run on the 0.1.1 catalogue (`benchmarks/results/lab/rolloutbench-lab-v1.json`, 5699 s): 74/74 campaigns as expected, 0 false `TESTED_PASS`, holdout alternatives found and lab-confirmed 9/9 (target 70%), replay from the signed bundle identical 73/74 (target 95%; one IR digest mismatch with the same verdict, an intermittent nondeterminism being fixed; the earlier run on the 0.1.0 catalogue replayed 74/74), PR-author order observed unsafe in the lab on 49 cases, positive and negative campaigns on every runtime, store and broker. squawk flagged all 13 PostgreSQL controls and proposed no order; the model-on arm is `NOT_RUN`.
 
 ## Run it
 

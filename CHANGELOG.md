@@ -80,8 +80,8 @@ All notable changes are recorded here. The project follows semantic versioning f
   (32 unsafe, 27 alternative, 15 controls) over every certified lab runtime, store and broker; expected
   outcomes and a 24-case stratified holdout committed by SHA-256 in benchmarks/lab/manifest.json;
   squawk, PR-author and model-on (NOT_RUN) arms; replay from signed bundles; resumable per-case
-  results; metrics for false TESTED_PASS, holdout alternatives and replay rate. First run: 74/74 as expected,
-  0 false TESTED_PASS, holdout alternatives 9/9, replay identical 74/74.
+  results; metrics for false TESTED_PASS, holdout alternatives and replay rate. Run on the 0.1.1 catalogue: 74/74 as
+  expected, 0 false TESTED_PASS, holdout alternatives 9/9, replay identical 73/74.
 - MySQL 8 reference project for the compose-mysql lab (benchmarks/lab/apps/warehouse-go-mysql).
 
 ### Fixed

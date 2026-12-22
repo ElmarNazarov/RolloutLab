@@ -23,8 +23,8 @@
   },
   "campaign": {
     "status": "OK",
-    "campaignId": "cmp_73af8b603e79e4dbf04e31cc",
-    "bundleId": "bdl_65c0567c50eafb3224f9b466",
+    "campaignId": "cmp_2a243008857443fccc1c897b",
+    "bundleId": "bdl_8b65c0c3887624d555f6a5aa",
     "verdict": "TESTED_PASS",
     "gatePassed": true,
     "selected": "cand-01-5644f96d",
@@ -87,16 +87,16 @@
     "coverageGaps": 0,
     "labRuntime": "docker",
     "cold": false,
-    "startedAt": "2026-12-22T11:04:17.265731277Z",
-    "wallSeconds": 44.260079273
+    "startedAt": "2026-12-22T14:12:43.606213575Z",
+    "wallSeconds": 32.238971218
   },
   "replays": [
     {
       "status": "OK",
       "verdict": "TESTED_PASS",
       "matches": true,
-      "startedAt": "2026-12-22T11:05:01.527738022Z",
-      "wallSeconds": 34.403395535
+      "startedAt": "2026-12-22T14:13:15.853414742Z",
+      "wallSeconds": 31.838117122
     }
   ],
   "modelOn": {
@@ -124,5 +124,5 @@
     "flagged": true,
     "breaking": true
   },
-  "updatedAt": "2026-12-22T11:05:35.937419818Z"
+  "updatedAt": "2026-12-22T14:13:47.698187035Z"
 }
