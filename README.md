@@ -6,7 +6,7 @@
 
 [![CI](https://github.com/ElmarNazarov/RolloutLab/actions/workflows/ci.yml/badge.svg)](https://github.com/ElmarNazarov/RolloutLab/actions/workflows/ci.yml)
 [![Stage](https://img.shields.io/badge/stage-0.1.0-f59e0b)](#project-status)
-[![Requirements](https://img.shields.io/badge/requirements-82%20of%2098%20implemented-2dd4bf)](docs/specifications/traceability.yaml)
+[![Requirements](https://img.shields.io/badge/requirements-83%20of%2098%20implemented-2dd4bf)](docs/specifications/traceability.yaml)
 [![License](https://img.shields.io/badge/license-Apache--2.0-3b82f6)](LICENSE)
 
 ![Go](https://img.shields.io/badge/Go-1.27-00ADD8?logo=go&logoColor=white)
@@ -112,11 +112,11 @@ There is no stable (1.0) release yet, and contracts may still change.
 
 | Requirements | Implemented | Open |
 |---|---:|---:|
-| Functional (`RL-FR`) | 34 / 36 | 2 |
+| Functional (`RL-FR`) | 35 / 36 | 1 |
 | Non-functional (`RL-NFR`) | 13 / 20 | 7 |
 | Acceptance tests (`RL-T`) | 28 / 30 | 2 |
 | Process (`SD`) | 7 / 12 | 5 |
-| **Total** | **82 / 98** | **16** |
+| **Total** | **83 / 98** | **15** |
 
 | Area | State |
 |---|---|
@@ -153,7 +153,7 @@ Every requirement, its tests and its known gaps are listed in
 - [ ] Lab runs on a dedicated Kubernetes cluster
 - [ ] Performance measurements on the reference host
 - [ ] Independent security review
-- [ ] First signed public release with an SBOM
+- [x] First signed public release with an SBOM ([v0.1.0](https://github.com/ElmarNazarov/RolloutLab/releases/tag/v0.1.0))
 
 ## Interfaces
 
