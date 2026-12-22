@@ -32,13 +32,28 @@ Generated reference model: 4 services × 4 replicas, one expand and one contract
 service. The harness asserts the model size (≥ 1k states, ≥ 10k edges, not truncated) in the
 normal test run, and asserts p95 ≤ 5 s over 20 runs in the ignored timing test.
 
-Measured result (Linux container, 20 logical CPUs,
+Measured result (Linux container, 20 logical CPUs, unpinned,
 release build — **not** the 8 vCPU / 32 GiB reference host the requirement names):
 
 * 9 261 states, 15 092 edges, exhaustive, `MODEL_CANDIDATES`
-* p50 **0.187 s**, p95 **0.232 s**, max 0.249 s (target p95 ≤ 5 s)
+* p50 **0.205 s**, p95 **0.270 s**, max 0.436 s (target p95 ≤ 5 s)
 
-A measurement on the reference host has not been recorded yet.
+## Reference-host series — RL-NFR-02 and RL-NFR-04 (`results/reference-host.json`)
+
+`scripts/bench/reference-host.sh [planner|lab|all]` emulates the 8 vCPU / 32 GiB reference host on a
+bigger Docker host: each series runs in a container pinned to 8 CPUs (`--cpuset-cpus=0-7 --cpus=8`)
+with the memory limit at the Docker VM maximum, and lab containers are pinned to the same CPUs. It
+records the hardware the containers see, keeps the raw samples and renders
+[docs/benchmarks/reference-host.md](../docs/benchmarks/reference-host.md) from the JSON
+(`scripts/bench/benchstats.py`, tests in `scripts/bench/test_benchstats.py`).
+
+* planner (RL-NFR-02): 20 fresh processes × 20 `plan()` calls; the first call of each process is
+  the cold sample. Measured 8-CPU result: p95 **0.337 s** over 400 calls, cold p95
+  **0.402 s** (20 processes), max 0.432 s. Memory was capped at
+  16 767 426 560 bytes (15.6 GiB, the Docker VM maximum), below the reference 32 GiB.
+* lab (RL-NFR-04): 20 cached setups of `examples/warehouse` through the rehearsal lab launcher,
+  timed from the request to `lab.ready` (`TestReferenceLabSetupSeries`). Needs the Docker socket;
+  **pending** — not run yet.
 
 ## Lab level
 

@@ -2,6 +2,14 @@
 
 All notable changes are recorded here. The project follows semantic versioning from 1.0.
 
+## [Unreleased]
+
+### Added
+- Reference-host series for RL-NFR-02 and RL-NFR-04 (`scripts/bench/reference-host.sh`): 8-CPU
+  pinned planner p95 (cold and warm) and a 20-run cached lab setup median, with recorded hardware,
+  raw samples in `benchmarks/results/reference-host.json` and a generated
+  `docs/benchmarks/reference-host.md`. The lab series is pending its first run.
+
 ## [0.1.0] - 2026-12-22
 
 First complete build against the Master specification 1.0-draft (2026-11-20).
