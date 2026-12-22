@@ -12,7 +12,8 @@ on 2026-12-22 and are quoted as the sources state them.
 
 | Release | Date | Status |
 |---|---|---|
-| 0.1.0 | 2026-12-22 (see [CHANGELOG.md](../CHANGELOG.md)) | current; receives fixes |
+| 0.1.1 | 2026-12-22 (see [CHANGELOG.md](../CHANGELOG.md)) | security patch release (distroless Debian 13 runtime image, example dependency fixes); current once tagged |
+| 0.1.0 | 2026-12-22 | superseded by 0.1.1 |
 
 Pre-1.0 policy (project policy):
 
