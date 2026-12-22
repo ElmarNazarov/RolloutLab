@@ -54,6 +54,9 @@ type Config struct {
 	MaxSourceTreeBytes int64
 	// MaxSourceReleaseBytes bounds the analysed source bytes of one release (default 128 MiB).
 	MaxSourceReleaseBytes int64
+	// CASS3 selects the team-profile S3-compatible CAS (ROLLOUTLAB_CAS_S3_*; RL-NFR-20). Nil keeps
+	// the file CAS under DataDir/cas.
+	CASS3 *storage.S3Config
 
 	// envErr records a configuration error found by FromEnv; Open refuses to start with it.
 	envErr error
@@ -123,6 +126,15 @@ func (c *Config) FromEnv() {
 	c.sourceLimitFromEnv("ROLLOUTLAB_MAX_SOURCE_FILE_BYTES", &c.MaxSourceFileBytes)
 	c.sourceLimitFromEnv("ROLLOUTLAB_MAX_SOURCE_TREE_BYTES", &c.MaxSourceTreeBytes)
 	c.sourceLimitFromEnv("ROLLOUTLAB_MAX_SOURCE_RELEASE_BYTES", &c.MaxSourceReleaseBytes)
+	if c.CASS3 == nil {
+		s3, ok, err := storage.S3ConfigFromEnv("ROLLOUTLAB_CAS_S3_", os.Getenv)
+		switch {
+		case err != nil:
+			c.envErr = err
+		case ok:
+			c.CASS3 = &s3
+		}
+	}
 	if c.OIDCIssuer == "" {
 		c.OIDCIssuer = os.Getenv("ROLLOUTLAB_OIDC_ISSUER")
 		c.OIDCClientID = os.Getenv("ROLLOUTLAB_OIDC_CLIENT_ID")
@@ -171,6 +183,32 @@ type Plane struct {
 	Kube   *lab.KubeRuntime   // set only with LabMode kube (RL-FR-35)
 }
 
+// openCAS returns the S3-compatible CAS when ROLLOUTLAB_CAS_S3_ENDPOINT is set (team profile,
+// RL-NFR-20) and the file CAS under DataDir/cas otherwise. An unreachable S3 endpoint or missing
+// bucket fails start-up instead of silently writing evidence to the local disk.
+func openCAS(ctx context.Context, cfg Config) (storage.CAS, error) {
+	if cfg.CASS3 == nil {
+		return storage.NewFSCAS(filepath.Join(cfg.DataDir, "cas"))
+	}
+	obj, err := storage.NewS3ObjectStore(ctx, *cfg.CASS3)
+	if err != nil {
+		return nil, err
+	}
+	return storage.NewS3CAS(obj, cfg.CASS3.Prefix, filepath.Join(cfg.DataDir, "work", "cas-spool")), nil
+}
+
+// CASBackend describes the configured CAS for doctor output (never includes credentials).
+func (c Config) CASBackend() string {
+	if c.CASS3 == nil {
+		return "file (" + filepath.Join(c.DataDir, "cas") + ")"
+	}
+	scheme := "https"
+	if !c.CASS3.Secure {
+		scheme = "http"
+	}
+	return fmt.Sprintf("s3 %s://%s/%s/%s", scheme, c.CASS3.Endpoint, c.CASS3.Bucket, c.CASS3.Prefix)
+}
+
 // newKubeLab builds the in-cluster Kubernetes lab; a variable so tests run without a cluster.
 var newKubeLab = lab.NewKubeRuntimeInCluster
 
@@ -214,7 +252,7 @@ func Open(ctx context.Context, cfg Config) (*Plane, error) {
 			_ = st.Close()
 		}
 	}()
-	cas, err := storage.NewFSCAS(filepath.Join(cfg.DataDir, "cas"))
+	cas, err := openCAS(ctx, cfg)
 	if err != nil {
 		return nil, err
 	}

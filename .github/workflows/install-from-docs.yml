@@ -1,0 +1,44 @@
+# RL-NFR-20, RL-T-30: follow the public install guide (docs/guides/install.md) on a fresh
+# GitHub-hosted runner with the published release: download, cosign verify-blob, sha256sum, image
+# pull and signature check, Compose quick start and the first campaign on the warehouse example.
+# Every block marked <!-- ci:run --> runs in order in an empty directory; the first step that does
+# not work fails the job. Evidence of a clean host, not of an independent third-party install.
+# Actions are pinned by full commit SHA.
+name: install-from-docs
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 5 * * 1"
+  pull_request:
+    paths: [docs/guides/install.md, scripts/ci/doc_steps.py, scripts/ci/test_doc_steps.py, .github/workflows/install-from-docs.yml]
+  push:
+    branches: [main]
+    paths: [docs/guides/install.md, scripts/ci/doc_steps.py, scripts/ci/test_doc_steps.py, .github/workflows/install-from-docs.yml]
+permissions:
+  contents: read
+concurrency:
+  group: install-from-docs-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  install:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      # Only the guide and its runner come from the checkout; the install uses release assets.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with: {cosign-release: v3.1.7}
+      - run: python3 -m unittest -v scripts/ci/test_doc_steps.py
+      - name: follow docs/guides/install.md
+        run: python3 scripts/ci/doc_steps.py run docs/guides/install.md --workdir "$RUNNER_TEMP/install"
+      - name: diagnostics
+        if: failure()
+        run: |
+          docker ps -a
+          cd "$RUNNER_TEMP/install"/RolloutLab-*/deploy/compose 2>/dev/null && docker compose logs --no-color --tail 200 || true
+      - name: clean up
+        if: always()
+        run: |
+          cd "$RUNNER_TEMP/install"/RolloutLab-*/deploy/compose 2>/dev/null && docker compose down -v || true

@@ -134,8 +134,11 @@ campaign, its result and a still-trusted bundle survived); the last run is recor
 `docs/benchmarks/restore-drill.md`. Snapshot the data dir with permissions preserved
 (`tar -p`): a restored `signing.key` that is readable by group or other is refused at startup.
 
-1. PostgreSQL metadata: continuous WAL archiving or `pg_dump -Fc` every 15 minutes.
-2. `$ROLLOUTLAB_HOME`: snapshot `cas/` (content-addressed, append-only), `signing.key` (the
+1. PostgreSQL metadata: continuous WAL archiving (team Compose profile, see
+   [point-in-time recovery](../operations/pitr.md); drill: `docs/benchmarks/pitr-drill.md`) or
+   `pg_dump -Fc` every 15 minutes.
+2. `$ROLLOUTLAB_HOME`: snapshot `cas/` (content-addressed, append-only; with the S3 CAS back up
+   or version the bucket instead), `signing.key` (the
    ed25519 bundle signing key; without it a new key is generated and previously issued bundles are
    no longer trusted), `bootstrap-token` and `plugins/` together with the database dump. The
    personal profile (no PostgreSQL) also needs `state.json`. Treat the snapshot as secret.
@@ -147,6 +150,8 @@ campaign, its result and a still-trusted bundle survived); the last run is recor
 
 ## Upgrades
 
-Database migrations run at start (goose). Roll the API first, then workers. Bundle manifests are
+Database migrations run at start (goose) and are pinned by SHA-256; start-up refuses modified,
+unknown or newer migrations. Procedure, `rolloutlab db status` and rollback (backup restore or
+`rolloutlab db downgrade`): [Upgrades and rollback](../operations/upgrade.md). Roll the API first, then workers. Bundle manifests are
 validated against their versioned schema and record the planner engine version; a bundle that does
 not validate is refused, never partially trusted.

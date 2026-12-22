@@ -6,7 +6,7 @@
 
 [![CI](https://github.com/ElmarNazarov/RolloutLab/actions/workflows/ci.yml/badge.svg)](https://github.com/ElmarNazarov/RolloutLab/actions/workflows/ci.yml)
 [![Stage](https://img.shields.io/badge/stage-0.1.0-f59e0b)](#project-status)
-[![Requirements](https://img.shields.io/badge/requirements-83%20of%2098%20implemented-2dd4bf)](docs/specifications/traceability.yaml)
+[![Requirements](https://img.shields.io/badge/requirements-85%20of%2098%20implemented-2dd4bf)](docs/specifications/traceability.yaml)
 [![License](https://img.shields.io/badge/license-Apache--2.0-3b82f6)](LICENSE)
 
 ![Go](https://img.shields.io/badge/Go-1.27-00ADD8?logo=go&logoColor=white)
@@ -103,7 +103,8 @@ docker run --rm --user 0 -v /var/run/docker.sock:/var/run/docker.sock --entrypoi
 > with repositories you trust.
 
 The [quick start guide](docs/guides/quickstart.md) covers each step: inspect, plan, approve,
-rehearse, export, replay and gate.
+rehearse, export, replay and gate. To install the signed release instead of building, follow
+[Install from a release](docs/guides/install.md); CI re-runs that guide on a fresh runner.
 
 ## Project status
 
@@ -113,10 +114,10 @@ There is no stable (1.0) release yet, and contracts may still change.
 | Requirements | Implemented | Open |
 |---|---:|---:|
 | Functional (`RL-FR`) | 35 / 36 | 1 |
-| Non-functional (`RL-NFR`) | 13 / 20 | 7 |
+| Non-functional (`RL-NFR`) | 15 / 20 | 5 |
 | Acceptance tests (`RL-T`) | 28 / 30 | 2 |
 | Process (`SD`) | 7 / 12 | 5 |
-| **Total** | **83 / 98** | **15** |
+| **Total** | **85 / 98** | **13** |
 
 | Area | State |
 |---|---|
@@ -130,6 +131,7 @@ There is no stable (1.0) release yet, and contracts may still change.
 | Reference apps: FastAPI, Go net/http with a RabbitMQ worker, NestJS, Go Kafka worker, NestJS RabbitMQ worker | ✅ Working |
 | Real open-source scenarios (umami, miniflux, supabase/auth) with a lab go/no-go and an analog comparison | ✅ Working |
 | REST API, CLI, MCP server, webhooks, SDKs | ✅ Working |
+| Team profile: S3-compatible CAS, point-in-time recovery of the metadata database, digest-pinned migrations | ✅ Working |
 | Web UI in English and Russian | ✅ Working |
 | Signed bundles and CI gate (Linux and Windows) | ✅ Working |
 | Kubernetes lab (kind, Helm with TLS and operator, proxy faults, Kafka, Memcached, network-policy partitions, dedicated lab nodes, node-loss and restore drills) | 🟡 `TESTED_PASS` on kind in CI (multi-node placement and drills pending their first CI run); no dedicated cluster run yet |
@@ -203,9 +205,11 @@ Without native toolchains, use the pinned containers in `scripts/dev/`.
 | Use it | Understand it | Contribute |
 |---|---|---|
 | [Quick start](docs/guides/quickstart.md) | [Specification](docs/specifications/technical-specification.md) | [Contributing](CONTRIBUTING.md) |
-| [Deployment](docs/guides/deployment.md) | [Architecture decisions](docs/adr/README.md) | [Code of conduct](CODE_OF_CONDUCT.md) |
-| [Operations](docs/guides/operations.md) | [Threat model](docs/security/threat-model.md) | [Security policy](SECURITY.md) |
-| [Compatibility](docs/compatibility.md) | [Benchmarks](benchmarks/README.md) | [Changelog](CHANGELOG.md) |
+| [Install from a release](docs/guides/install.md) | [Architecture decisions](docs/adr/README.md) | [Code of conduct](CODE_OF_CONDUCT.md) |
+| [Deployment](docs/guides/deployment.md) | [Threat model](docs/security/threat-model.md) | [Security policy](SECURITY.md) |
+| [Operations](docs/guides/operations.md) | [Benchmarks](benchmarks/README.md) | [Changelog](CHANGELOG.md) |
+| [Upgrades and rollback](docs/operations/upgrade.md) | [Compatibility](docs/compatibility.md) | |
+| [Point-in-time recovery](docs/operations/pitr.md) | [Support policy and EOL dates](docs/support-policy.md) | |
 
 ## License
 

@@ -8,7 +8,9 @@ acknowledge within 3 working days and to agree on a disclosure date within 90 da
 
 ## Supported versions
 
-Only the latest `0.x` release receives fixes until 1.0.
+Only the latest `0.x` minor release receives fixes until 1.0; after a new minor, the previous one
+receives security fixes for 90 days. Supported dependency versions, their upstream end-of-life
+dates and the patch timelines are in [docs/support-policy.md](docs/support-policy.md).
 
 ## Security model in one page
 
@@ -38,7 +40,10 @@ The personal Compose profile mounts the Docker socket, which is root-equivalent 
 it only for your own trusted repositories. The Helm profile runs workers model-only by default. With
 `worker.labMode: kube` the workers create lab namespaces in their own cluster: use a dedicated lab
 cluster or dedicated lab nodes, never a production cluster (see docs/guides/deployment.md). Team
-installs should use OIDC, terminate TLS, and keep PostgreSQL and the CAS volume backed up. Keep
+installs should use OIDC, terminate TLS, and keep PostgreSQL and the CAS (volume or S3 bucket)
+backed up; the team Compose profile archives the metadata WAL for point-in-time recovery
+(docs/operations/pitr.md). Startup refuses metadata migrations that do not match the digests
+pinned in the release (docs/operations/upgrade.md). Keep
 `signing.key` at mode `0600` (start-up fails with `POLICY_DENIED` otherwise on POSIX hosts; on
 Windows the ACL is not checked). Revoke leaked service tokens with `rolloutlab token revoke`;
 user tokens are disabled by removing their project memberships.

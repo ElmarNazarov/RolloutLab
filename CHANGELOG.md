@@ -20,6 +20,19 @@ All notable changes are recorded here. The project follows semantic versioning f
 - Multi-node kind profile (control plane, dedicated lab node, general worker; node images pinned by
   digest) and kind-e2e steps for lab pod placement, refusals without the lab label or taint, a node
   loss drill with retry and a restore drill of the metadata database and state volume.
+- Team profile: S3-compatible content-addressed store (`ROLLOUTLAB_CAS_S3_*`, minio-go), every read
+  verified against its SHA-256; Compose overlay `compose.team.yaml` with MinIO pinned by digest
+  (RL-NFR-20).
+- Point-in-time recovery of the metadata PostgreSQL: `rolloutlab-walarchive` as archive and restore
+  command with verified segments and base backups, `scripts/ops/pitr-basebackup.sh`, restore guide
+  and `scripts/drills/pitr-drill.sh` (crash RPO 51.7 s, RTO 3.9 s; point-in-time restore verified)
+  (RL-NFR-11).
+- Digest-pinned metadata migrations (`migrations/SHA256SUMS`): start-up refuses modified, unknown or
+  newer migrations; `rolloutlab db status` and `rolloutlab db downgrade`; upgrade and rollback guide
+  (RL-NFR-20).
+- Support policy with upstream end-of-life dates and security patch timelines (`docs/support-policy.md`).
+- Install guide for the signed release and the `install-from-docs` CI job that runs it on a fresh
+  runner (RL-NFR-20, RL-T-30).
 
 ## [0.1.0] - 2026-12-22
 

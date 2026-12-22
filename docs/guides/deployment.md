@@ -43,6 +43,22 @@ worker (Docker socket — root-equivalent, trusted repositories only), and the w
 * Secret files are bind-mounted with their host permissions, so they are `0644` inside a `0700`
   `deploy/compose/secrets` directory (the containers run as uid 10001 and 999).
 
+### Team Compose profile: S3-compatible CAS and PITR
+
+```bash
+scripts/compose-init.sh --team   # adds deploy/compose/compose.team.yaml
+```
+
+The overlay adds MinIO (Chainguard build of MinIO, pinned by digest, no published port), stores
+evidence in the bucket `rolloutlab-cas` through the S3 CAS (SHA-256 addressed, every read verified),
+and replaces the metadata server with PostgreSQL 17.6 plus `rolloutlab-walarchive`, which archives
+every WAL segment to the bucket `rolloutlab-pitr` (`archive_timeout=60`). Take base backups with
+`scripts/ops/pitr-basebackup.sh` (cron) and restore with [point-in-time recovery](../operations/pitr.md).
+The reference overlay uses the MinIO root credentials (`secrets/cas_access_key`,
+`secrets/cas_secret_key`); with shared object storage, give RolloutLab and the archive their own
+bucket-scoped users. To use another S3-compatible service, set the `ROLLOUTLAB_CAS_S3_*` and
+`ROLLOUTLAB_PITR_S3_*` variables below instead of running MinIO.
+
 ## Team: Helm
 
 ```bash
@@ -122,6 +138,8 @@ worker's kube lab and fails unless the verdict is `TESTED_PASS`; the cluster is 
 |---|---|
 | `ROLLOUTLAB_HOME` | data dir (state, CAS, signing key, plugins, bootstrap token) |
 | `ROLLOUTLAB_DATABASE_URL` / `_FILE` | PostgreSQL metadata DSN (file variant for mounted secrets) |
+| `ROLLOUTLAB_CAS_S3_ENDPOINT` | S3-compatible CAS instead of `$ROLLOUTLAB_HOME/cas`: `host:port` (TLS) or `http(s)://host:port`; with it `_BUCKET`, `_ACCESS_KEY`/`_ACCESS_KEY_FILE`, `_SECRET_KEY`/`_SECRET_KEY_FILE` are required, `_REGION`, `_KEY_PREFIX` and `_CREATE_BUCKET=1` are optional. A partial configuration or an unreachable store fails start-up; `doctor` shows the backend |
+| `ROLLOUTLAB_PITR_S3_*` | the same variables for `rolloutlab-walarchive` (WAL archive of the metadata server); `ROLLOUTLAB_PITR_SPOOL` is its staging directory |
 | `ROLLOUTLAB_REGISTRY_ROOTS` | colon-separated directories projects may import from |
 | `ROLLOUTLAB_PLANNER` | path to `rolloutlab-planner` |
 | `ROLLOUTLAB_MAX_SOURCE_FILE_BYTES` | analysis hard cap per file under a project's `sourcePaths` (default 67108864 = 64 MiB, at most 1 GiB); a larger file is digested but reported as an unknown, never analysed |

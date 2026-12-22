@@ -13,6 +13,8 @@ reports unsupported inputs as `UNSUPPORTED` rather than guessing.
 | Python | 3.13 (`python:3.13-slim`) | AI package and SDK require ≥ 3.12 |
 | Node.js | 22 (`node:22-bookworm-slim`) | web UI, TypeScript SDK |
 | Helm | 3.19.0 (lint/template only) | |
+| S3-compatible object store (team CAS, WAL archive) | MinIO RELEASE.2026-12-21T00-09-29Z (`cgr.dev/chainguard/minio`, pinned by digest in `deploy/compose/compose.team.yaml`) through minio-go v7.4.1; other S3-compatible services are expected to work but are untested |
+| Metadata PostgreSQL with WAL archiving | 17.6 (`deploy/docker/metadata-pitr.Dockerfile`); PITR drill `docs/benchmarks/pitr-drill.md` |
 | Kubernetes (kind profile) | node image v1.34.0, kind v0.30.0 | kube lab runner (`worker.labMode: kube`); end-to-end in CI job `kind-e2e` (`scripts/dev/kind-e2e.sh`) |
 
 ## Lab targets

@@ -30,7 +30,8 @@ services:
 
   rolloutlab:
     build: {context: ../.., dockerfile: deploy/docker/Dockerfile}
-    image: rolloutlab/rolloutlab:dev
+    # ROLLOUTLAB_IMAGE runs a verified release image by digest instead (docs/guides/install.md).
+    image: ${ROLLOUTLAB_IMAGE:-rolloutlab/rolloutlab:dev}
     command: ["serve", "--listen", "0.0.0.0:8480", "--plaintext-behind-proxy", "--worker"]
     environment:
       ROLLOUTLAB_DATABASE_URL_FILE: /run/secrets/metadata_dsn
