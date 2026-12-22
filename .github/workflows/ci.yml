@@ -32,6 +32,8 @@ jobs:
           docker run --rm -v "$PWD:/repo" -w /repo \
             rhysd/actionlint@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667 -color -verbose
       - run: python3 scripts/release/release.py pins .github/workflows/release.yml
+      - run: python3 scripts/release/release.py pins .github/workflows/install-from-docs.yml
+      - run: python3 -m unittest -v scripts/ci/test_doc_steps.py
       - run: python3 -m unittest -v scripts/release/test_release.py
 
   rust:
@@ -187,7 +189,10 @@ jobs:
       - run: docker run --rm -e ROLLOUTLAB_NO_LAB=1 rolloutlab/rolloutlab:ci doctor
       - run: |
           cd deploy/compose && mkdir -p secrets && echo ci > secrets/metadata_password && echo ci > secrets/metadata_dsn
+          echo ci > secrets/cas_access_key && echo ci > secrets/cas_secret_key
           docker compose -f compose.yaml config -q
+          docker compose -f compose.yaml -f compose.team.yaml config -q
+      - run: docker build -f deploy/docker/metadata-pitr.Dockerfile -t rolloutlab/metadata-pitr:ci .
       - uses: azure/setup-helm@v4
         with: {version: v3.19.0}
       - run: helm lint deploy/helm/rolloutlab && helm template t deploy/helm/rolloutlab --set operator.enabled=true > /dev/null

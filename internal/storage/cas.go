@@ -96,7 +96,7 @@ func PutBytes(ctx context.Context, c CAS, b []byte) (string, error) {
 }
 
 type verifyingReader struct {
-	f    *os.File
+	f    io.ReadCloser
 	h    io.Writer
 	sum  func() []byte
 	want string
@@ -111,7 +111,7 @@ func (v *verifyingReader) Read(p []byte) (int, error) {
 	if errors.Is(err, io.EOF) && !v.done {
 		v.done = true
 		if got := "sha256:" + hex.EncodeToString(v.sum()); got != v.want {
-			return n, fmt.Errorf("artifact corruption: %s has digest %s", v.want, got)
+			return n, fmt.Errorf("%w: %s has digest %s", errDigestMismatch, v.want, got)
 		}
 	}
 	return n, err

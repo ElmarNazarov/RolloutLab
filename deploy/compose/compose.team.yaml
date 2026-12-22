@@ -1,0 +1,77 @@
+# RolloutLab team profile overlay (RL-NFR-20, RL-NFR-11; Master §13/§17): private S3-compatible CAS
+# and point-in-time recovery of the metadata PostgreSQL. Use it on top of compose.yaml:
+#
+#   scripts/compose-init.sh --team
+#   # or, after creating the secrets (deploy/compose/secrets/README.md):
+#   docker compose -f deploy/compose/compose.yaml -f deploy/compose/compose.team.yaml up -d --build
+#
+# - minio: MinIO server (Chainguard build; upstream MinIO no longer publishes container images),
+#   pinned by digest, reachable only on the control network (no published port).
+# - rolloutlab: evidence goes to the bucket rolloutlab-cas (S3CAS, SHA-256 addressed, verified on read).
+# - metadata: PostgreSQL 17.6 plus rolloutlab-walarchive; every WAL segment is archived to the
+#   bucket rolloutlab-pitr, archive_timeout bounds the unarchived window to 60 s. Take base backups
+#   with scripts/ops/pitr-basebackup.sh; restore with docs/operations/pitr.md.
+#
+# The reference profile uses the MinIO root credentials for RolloutLab. On shared object storage
+# give RolloutLab and the archive their own users limited to their bucket.
+services:
+  minio:
+    image: cgr.dev/chainguard/minio@sha256:bfa661bc333439608b9b8c84e97db9c9129345c03f200de971f75ab80f97f01b
+    command: ["server", "/data", "--address", ":9000"]
+    environment:
+      MINIO_ROOT_USER_FILE: /run/secrets/cas_access_key
+      MINIO_ROOT_PASSWORD_FILE: /run/secrets/cas_secret_key
+      MINIO_BROWSER: "off"
+    secrets: [cas_access_key, cas_secret_key]
+    volumes: [objects:/data]
+    networks: [control]
+    restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+
+  metadata:
+    build: {context: ../.., dockerfile: deploy/docker/metadata-pitr.Dockerfile}
+    image: rolloutlab/metadata-pitr:dev
+    command:
+      - postgres
+      - -c
+      - wal_level=replica
+      - -c
+      - archive_mode=on
+      - -c
+      - archive_timeout=60
+      - -c
+      - archive_command=rolloutlab-walarchive push %p %f
+      - -c
+      - restore_command=rolloutlab-walarchive fetch %f %p
+    environment:
+      ROLLOUTLAB_PITR_S3_ENDPOINT: http://minio:9000
+      ROLLOUTLAB_PITR_S3_BUCKET: rolloutlab-pitr
+      ROLLOUTLAB_PITR_S3_CREATE_BUCKET: "1"
+      ROLLOUTLAB_PITR_S3_ACCESS_KEY_FILE: /run/secrets/cas_access_key
+      ROLLOUTLAB_PITR_S3_SECRET_KEY_FILE: /run/secrets/cas_secret_key
+    secrets: [metadata_password, cas_access_key, cas_secret_key]
+    depends_on: [minio]
+
+  rolloutlab:
+    environment:
+      ROLLOUTLAB_CAS_S3_ENDPOINT: http://minio:9000
+      ROLLOUTLAB_CAS_S3_BUCKET: rolloutlab-cas
+      ROLLOUTLAB_CAS_S3_CREATE_BUCKET: "1"
+      ROLLOUTLAB_CAS_S3_ACCESS_KEY_FILE: /run/secrets/cas_access_key
+      ROLLOUTLAB_CAS_S3_SECRET_KEY_FILE: /run/secrets/cas_secret_key
+    secrets: [metadata_dsn, cas_access_key, cas_secret_key]
+    # The CAS is checked at start-up; restart until MinIO accepts connections.
+    restart: on-failure
+    depends_on:
+      metadata: {condition: service_healthy}
+      minio: {condition: service_started}
+
+volumes:
+  objects: {}
+
+secrets:
+  cas_access_key:
+    file: ./secrets/cas_access_key
+  cas_secret_key:
+    file: ./secrets/cas_secret_key
