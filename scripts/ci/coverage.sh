@@ -6,10 +6,10 @@
 # printed here are statement coverage of each package by its own tests (Docker lab tests skipped
 # unless ROLLOUTLAB_TEST_DOCKER=1). The requirement asks for >= 85 % branch-aware coverage; the
 # floors in coverage-thresholds.txt are the currently met statement-coverage levels (ratchet: raise,
-# never lower), not a claim that 85 % branch coverage is reached.
+# never lower). Branch coverage of every language is measured by scripts/ci/branch-coverage.sh.
 #
-# Rust: when cargo-llvm-cov is installed, the planner crates are measured too (line coverage; branch
-# coverage needs a nightly toolchain and is not measured here). RUST_MIN_LINES sets the Rust floor.
+# Rust: when cargo-llvm-cov is installed, the planner crates are measured too (line coverage on
+# stable; branch coverage is in branch-coverage.sh on a pinned nightly). RUST_MIN_LINES sets the floor.
 #
 # Usage: bash scripts/ci/coverage.sh            (Go, inside the Go toolchain; see scripts/dev/go.sh)
 #        COVERAGE_RUST=1 bash scripts/ci/coverage.sh   (Rust only)

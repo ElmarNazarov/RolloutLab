@@ -35,6 +35,19 @@ test-ts:
     cd sdk/typescript && npm ci --no-audit --no-fund && npx vitest run
     cd apps/web && npm ci --no-audit --no-fund && npx vitest run
 
+# RL-NFR-17: branch coverage of every language against scripts/ci/branch-coverage-thresholds.txt
+# (Go: gobco, Rust: cargo-llvm-cov --branch on the pinned nightly, Python: coverage.py --branch,
+# TypeScript: @vitest/coverage-v8). Go needs ROLLOUTLAB_TEST_PG_DSN for the PostgreSQL-backed tests.
+coverage-branch: build-planner
+    ROLLOUTLAB_PLANNER={{planner}} bash scripts/ci/branch-coverage.sh go
+    rustup toolchain install nightly-2026-12-15 --profile minimal --component llvm-tools-preview
+    bash scripts/ci/branch-coverage.sh rust
+    pip install -q coverage==7.18.0
+    bash scripts/ci/branch-coverage.sh python ai
+    bash scripts/ci/branch-coverage.sh python sdk/python
+    bash scripts/ci/branch-coverage.sh ts sdk/typescript
+    bash scripts/ci/branch-coverage.sh ts apps/web
+
 # Lab tests against the local Docker engine (isolated internal networks, no egress). Lab workers
 # must share the internal lab network, so the tests run inside a container, exactly as in CI
 # (.github/workflows/ci.yml); on the host they could not reach lab services (RL-FR-11, SD-12).

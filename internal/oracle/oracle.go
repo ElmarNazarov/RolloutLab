@@ -9,6 +9,7 @@ import (
 	"math"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/rolloutlab/rolloutlab/internal/fixtures"
@@ -419,7 +420,12 @@ func sqlCount(ctx context.Context, r *Result, o Observations, query, what string
 		r.Status, r.Detail = Inconclusive, fmt.Sprintf("predicate not evaluable: %v", err)
 		return
 	}
-	n := toInt(rows[0][0])
+	n, ok := toInt(rows[0][0])
+	if !ok {
+		// A count that is not a number is no evidence of zero violations.
+		r.Status, r.Detail = Inconclusive, fmt.Sprintf("predicate not evaluable: count %v is not a number", rows[0][0])
+		return
+	}
 	r.Observed = map[string]any{"count": n}
 	r.Evidence = []string{query}
 	if n > 0 {
@@ -448,20 +454,26 @@ func sqlScalar(ctx context.Context, r *Result, args map[string]any, o Observatio
 	r.Status, r.Detail = Pass, "scalar matched"
 }
 
-func toInt(v any) int64 {
+// toInt reads a count in the driver's type: integers, float64, or decimal text (string or []byte,
+// as text-protocol clients return it). ok is false for anything else, including NULL.
+func toInt(v any) (int64, bool) {
 	switch x := v.(type) {
 	case int64:
-		return x
+		return x, true
 	case int32:
-		return int64(x)
+		return int64(x), true
 	case int:
-		return int64(x)
+		return int64(x), true
 	case float64:
-		return int64(x)
+		return int64(x), true
+	case string:
+		n, err := strconv.ParseInt(strings.TrimSpace(x), 10, 64)
+		return n, err == nil
+	case []byte:
+		n, err := strconv.ParseInt(strings.TrimSpace(string(x)), 10, 64)
+		return n, err == nil
 	}
-	var n int64
-	fmt.Sscan(fmt.Sprint(v), &n)
-	return n
+	return 0, false
 }
 
 // Aggregate folds checkpoint results: any FAIL fails; otherwise any INCONCLUSIVE is inconclusive;
