@@ -4,6 +4,8 @@
 //! `ROLLOUTLAB_NFR02_HOST=<label>` to label the host it was measured on. The 5 s p95 target
 //! (RL-NFR-02) is asserted; it is specified for the reference 8 vCPU / 32 GiB host, so a result
 //! measured elsewhere is recorded with its own host label and is not a reference-host claim.
+//! `ROLLOUTLAB_NFR02_SAMPLES=<path>` writes the raw per-call times in run order (the first call of
+//! the process is the cold one) for scripts/bench/reference-host.sh.
 
 use rolloutlab_ir::fixtures::version;
 use rolloutlab_ir::*;
@@ -111,6 +113,7 @@ fn nfr02_planner_p95() {
         times.push(t.elapsed().as_secs_f64());
         last = Some(r);
     }
+    let in_order = times.clone();
     times.sort_by(|a, b| a.partial_cmp(b).unwrap());
     let p95 = times[(times.len() * 95).div_ceil(100) - 1];
     let p50 = times[times.len() / 2];
@@ -134,6 +137,20 @@ fn nfr02_planner_p95() {
         "benchmark model too small"
     );
     assert!(r.stats.edges >= 10_000, "benchmark model too small");
+    if let Ok(out) = std::env::var("ROLLOUTLAB_NFR02_SAMPLES") {
+        let doc = serde_json::json!({
+            "benchmark": "nfr02-planner-samples",
+            "requirement": "RL-NFR-02",
+            "engine": rolloutlab_planner::ENGINE_VERSION,
+            "stats": {"states": r.stats.states_explored, "edges": r.stats.edges,
+                      "truncated": r.stats.truncated, "candidates": r.candidates.len(),
+                      "verdict": format!("{:?}", r.verdict)},
+            "available_parallelism": std::thread::available_parallelism().map(|n| n.get()).unwrap_or(0),
+            "samples_s": in_order,
+        });
+        std::fs::write(&out, serde_json::to_string_pretty(&doc).unwrap() + "\n")
+            .expect("write NFR-02 samples");
+    }
     if let Ok(out) = std::env::var("ROLLOUTLAB_NFR02_OUT") {
         let host = std::env::var("ROLLOUTLAB_NFR02_HOST").unwrap_or_else(|_| "unlabelled".into());
         let doc = serde_json::json!({

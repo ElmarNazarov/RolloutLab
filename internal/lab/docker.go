@@ -27,6 +27,46 @@ import (
 type DockerClient struct {
 	http *http.Client
 	base string
+	// cpuset, when set, pins every container this client creates (HostConfig.CpusetCpus). Only the
+	// reference-host series sets it, to keep the lab on the CPUs of the emulated 8-CPU reference
+	// host (RL-NFR-02, RL-NFR-04); the lab runtime never reads it from its environment.
+	cpuset string
+}
+
+// SetCPUSet pins the containers created from now on to a Linux CPU list ("0-7", "0,2,4-6"); ""
+// removes the pin. A malformed list is rejected and leaves the previous setting.
+func (c *DockerClient) SetCPUSet(v string) error {
+	if v != "" && !validCPUList(v) {
+		return domain.E(domain.CodeInvalidInput, "CPU set %q is not a Linux CPU list such as 0-7", v)
+	}
+	c.cpuset = v
+	return nil
+}
+
+func validCPUList(v string) bool {
+	for _, part := range strings.Split(v, ",") {
+		lo, hi, isRange := strings.Cut(part, "-")
+		if !numeric(lo) || (isRange && !numeric(hi)) {
+			return false
+		}
+		if isRange {
+			a, errA := strconv.Atoi(lo)
+			b, errB := strconv.Atoi(hi)
+			if errA != nil || errB != nil || a > b {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// createRequest is the create body of this client: createBody plus the optional CPU pin.
+func (c *DockerClient) createRequest(s ContainerSpec) map[string]any {
+	body := createBody(s)
+	if c.cpuset != "" {
+		body["HostConfig"].(map[string]any)["CpusetCpus"] = c.cpuset
+	}
+	return body
 }
 
 // APIVersion is the lowest Engine API version RolloutLab relies on.
@@ -336,7 +376,7 @@ func (c *DockerClient) ContainerCreate(ctx context.Context, s ContainerSpec) (st
 	var out struct {
 		ID string `json:"Id"`
 	}
-	err := c.do(ctx, http.MethodPost, "/containers/create", url.Values{"name": {s.Name}}, createBody(s), &out)
+	err := c.do(ctx, http.MethodPost, "/containers/create", url.Values{"name": {s.Name}}, c.createRequest(s), &out)
 	return out.ID, err
 }
 
