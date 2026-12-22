@@ -6,6 +6,7 @@ import argparse
 import os
 import sys
 
+from .metrics import CallStats, MeteredProvider, render, write_textfile
 from .provider import Budget, OffProvider, OpenAICompatibleProvider, Provider, ProviderPolicyError
 from .suggestions import suggest, write_suggestions
 
@@ -22,6 +23,7 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--max-input-tokens", type=int, default=0, help="consented budget; 0 = no model calls")
     s.add_argument("--max-output-tokens", type=int, default=0)
     s.add_argument("--out", help="write suggestions.json and ai-suggested invariant YAML here (never into the registry)")
+    s.add_argument("--metrics-file", help="write Prometheus textfile metrics (model calls, token budget) here, atomically")
     a = ap.parse_args(argv)
     provider: Provider = OffProvider()
     if a.provider == "openai-compatible":
@@ -32,7 +34,11 @@ def main(argv: list[str] | None = None) -> int:
         except ProviderPolicyError as e:
             print(f"error: {e}", file=sys.stderr)
             return 2
-    ss = suggest(a.registry, provider, Budget(a.max_input_tokens, a.max_output_tokens))
+    stats = CallStats()
+    budget = Budget(a.max_input_tokens, a.max_output_tokens)
+    ss = suggest(a.registry, MeteredProvider(provider, stats), budget)
+    if a.metrics_file:
+        write_textfile(a.metrics_file, render(provider.name, stats, budget))
     if a.out:
         for p in write_suggestions(ss, a.out):
             print(p, file=sys.stderr)

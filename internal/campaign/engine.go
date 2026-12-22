@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -19,6 +18,7 @@ import (
 	"github.com/rolloutlab/rolloutlab/internal/domain"
 	"github.com/rolloutlab/rolloutlab/internal/inventory"
 	"github.com/rolloutlab/rolloutlab/internal/lab"
+	"github.com/rolloutlab/rolloutlab/internal/metrics"
 	"github.com/rolloutlab/rolloutlab/internal/policy"
 	"github.com/rolloutlab/rolloutlab/internal/releases"
 	"github.com/rolloutlab/rolloutlab/internal/storage"
@@ -47,8 +47,15 @@ type Engine struct {
 	// context ended before it returns anyway (default 10s).
 	StopGrace time.Duration
 
+	// Metrics receives queue, lease, budget and integrity instruments (nil: none; RL-NFR-08, §13).
+	Metrics *metrics.Campaign
+	// MaxQueuedPerProject bounds a project's backlog of campaigns waiting for a worker; a submission
+	// beyond it is refused with RESOURCE_LIMIT (0: policy.DefaultQueuedCampaigns; RL-NFR-08).
+	MaxQueuedPerProject int
+
 	mu      sync.Mutex
 	running map[string]context.CancelFunc
+	admit   map[string]*sync.Mutex // per-project admission locks (lockAdmission)
 
 	// testHookAfterPending runs in revalidate after pending approvals were computed (tests only).
 	testHookAfterPending func()
@@ -474,16 +481,31 @@ func (e *Engine) Start(ctx context.Context, project, releaseID string, opt Optio
 	if err != nil {
 		return nil, false, err
 	}
+	// Overload returns budget status instead of queueing without bound (RL-NFR-08).
+	unlock := e.lockAdmission(project)
+	if err := e.admitCheck(ctx, project); err != nil {
+		unlock()
+		if opt.IdempotencyKey != "" {
+			// A concurrent request with the same key may have been admitted while this one waited.
+			if _, gerr := e.Store.GetByKey(ctx, storage.KindCampaign, project, opt.IdempotencyKey); gerr == nil {
+				return e.Start(ctx, project, releaseID, opt, by)
+			}
+		}
+		return nil, false, err
+	}
 	now := domain.Now()
 	c := &Campaign{ID: domain.NewID("cmp"), Project: project, Release: rel.ID, State: domain.StateDraft, Verdict: domain.VerdictPending,
 		Mode: modeOf(opt), IdempotencyKey: opt.IdempotencyKey, Replay: opt.Replay, Trial: opt.Trial, CreatedBy: by, Attempt: max(opt.attempt, 1), RetryOf: opt.retryOf,
 		PolicyID: rel.Resolved.Spec.PolicyRef, History: []Transition{}, CreatedAt: now, UpdatedAt: now}
 	rec, err := storage.NewRecord(storage.KindCampaign, project, c.ID, c)
 	if err != nil {
+		unlock()
 		return nil, false, err
 	}
 	rec.Status, rec.Key, rec.Parent = string(c.State), c.IdempotencyKey, c.Release
-	if err := e.Store.Put(ctx, rec); err != nil {
+	err = e.Store.Put(ctx, rec)
+	unlock()
+	if err != nil {
 		if storage.IsConflict(err) && opt.IdempotencyKey != "" {
 			return e.Start(ctx, project, releaseID, opt, by)
 		}
@@ -784,6 +806,10 @@ func (e *Engine) finishWith(ctx context.Context, c *Campaign, state domain.Campa
 	}
 	e.releaseSlot(ctx, out.Project, out.ID)
 	e.revokeUnlinkedBundle(ctx, out)
+	e.Metrics.Finished(out.Project, string(out.State))
+	if ratio, ok := wallBudgetUsed(out, domain.Now()); ok {
+		e.Metrics.BudgetUsed(metrics.ResourceWallClock, ratio)
+	}
 	return out, nil
 }
 
@@ -885,7 +911,9 @@ func (e *Engine) trustedKeys() []string {
 var claimStates = []domain.CampaignState{domain.StateQueued, domain.StateModeling, domain.StatePlanning, domain.StateProvisioning,
 	domain.StateRehearsing, domain.StateRecoveryTesting, domain.StateVerifying, domain.StatePackaging, domain.StateCancelling}
 
-// claim finds a QUEUED campaign (or one whose lease expired mid-run) and leases it. When only is set,
+// claim finds a QUEUED campaign (or one whose lease expired mid-run) and leases it. Projects are tried in
+// fair order (fewest running campaigns first, then the longest-waiting queue; RL-NFR-08) and each
+// project's queue is FIFO by queue entry time. When only is set,
 // just that campaign is considered. Per-project maxConcurrentCampaigns is respected (RL-NFR-01): every
 // campaign with a live lease counts (also a claimed one still QUEUED before its first stage), and the
 // claim reserves a slot in the per-project slot record with compare-and-swap first, so concurrent
@@ -895,29 +923,20 @@ func (e *Engine) claim(ctx context.Context, only *string) (*Campaign, error) {
 	if err != nil {
 		return nil, err
 	}
-	ids := []string{}
-	for _, p := range projects {
-		ids = append(ids, p.ID)
-	}
-	sort.Strings(ids)
 	now := domain.Now()
-nextProject:
-	for _, p := range ids {
-		byState := map[domain.CampaignState][]storage.Record{}
-		live := map[string]bool{}
-		for _, st := range claimStates {
-			recs, _, err := e.Store.List(ctx, storage.KindCampaign, p, storage.ListQuery{Status: string(st), Limit: 200})
-			if err != nil {
-				return nil, err
-			}
-			byState[st] = recs
-			for _, r := range recs {
-				var c Campaign
-				if r.Decode(&c) == nil && c.Lease != nil && c.Lease.Until.After(now) {
-					live[c.ID] = true
-				}
-			}
+	queues := make([]*projectQueue, 0, len(projects))
+	for _, p := range projects {
+		q, err := e.viewProject(ctx, p.ID, now, false)
+		if err != nil {
+			return nil, err
 		}
+		queues = append(queues, q)
+	}
+	// Fair order across projects (RL-NFR-08): fewest running first, then the longest-waiting queue.
+	fairOrder(queues)
+nextProject:
+	for _, q := range queues {
+		byState, live := q.byState, q.live
 		if e.testHookClaimCounted != nil {
 			e.testHookClaimCounted()
 		}
@@ -941,6 +960,11 @@ nextProject:
 				// A lease released by a graceful shutdown is not a crash; an expired one is, also while the
 				// campaign was still QUEUED (the worker died in GetRelease or materialize).
 				crashed := c.Lease != nil && !c.Lease.Released
+				expired := crashed // a crashed worker's lease ran out (not a graceful release)
+				prevWorker := ""
+				if c.Lease != nil {
+					prevWorker = c.Lease.Worker
+				}
 				if st != domain.StateQueued && c.Lease == nil {
 					crashed = true
 				}
@@ -956,6 +980,11 @@ nextProject:
 						fx.event(&c, "finished", map[string]any{"state": c.State, "verdict": c.Verdict, "error": c.Error})
 						if fx.outbox(&c) == nil {
 							if _, err := e.commit(ctx, &c, r.Version, fx); err == nil {
+								if expired {
+									e.Metrics.LeaseExpired()
+								}
+								e.Metrics.Poisoned()
+								e.Metrics.Finished(c.Project, string(c.State))
 								e.releaseSlot(ctx, c.Project, c.ID)
 								if linked != "" {
 									_ = e.revokeBundle(ctx, c.Project, linked, fmt.Sprintf("campaign %s failed (%s); this bundle does not represent it", c.ID, c.Verdict))
@@ -966,6 +995,7 @@ nextProject:
 					}
 					continue
 				}
+				waited := now.Sub(queuedAt(&c))
 				if st != domain.StateQueued {
 					// The previous worker died: retry the campaign from the start (stages are deterministic).
 					c.History = append(c.History, Transition{From: c.State, To: domain.StateRetrying, At: now, Reason: "lease expired"})
@@ -995,6 +1025,23 @@ nextProject:
 					// this project from the listing that is now stale; the next poll re-lists it.
 					e.releaseOwnSlot(ctx, c.Project, c.ID, slotHolder{Worker: e.Worker, Attempt: c.Attempt, Token: token})
 					continue nextProject
+				}
+				switch {
+				case st == domain.StateQueued && prevWorker == "" && !crashed:
+					e.Metrics.LeaseAcquired(metrics.LeaseQueued)
+				case crashed:
+					e.Metrics.LeaseAcquired(metrics.LeaseRequeueExpired)
+				default:
+					e.Metrics.LeaseAcquired(metrics.LeaseRequeueReleased)
+				}
+				if expired {
+					e.Metrics.LeaseExpired()
+					if prevWorker != e.Worker {
+						e.Metrics.LeaseStolen()
+					}
+				}
+				if st == domain.StateQueued {
+					e.Metrics.QueueWait(c.Project, waited)
 				}
 				return &c, nil
 			}
@@ -1051,6 +1098,9 @@ func (e *Engine) heartbeat(ctx context.Context, c *Campaign, cancel context.Canc
 			})
 			switch {
 			case errors.Is(err, errLeaseLost) || storage.IsNotFound(err):
+				if errors.Is(err, errLeaseLost) {
+					e.Metrics.LeaseLost()
+				}
 				cancel()
 				return
 			case err != nil:

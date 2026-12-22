@@ -2,7 +2,6 @@ package storage
 
 import (
 	"context"
-	"errors"
 	"io"
 	"strings"
 	"time"
@@ -139,5 +138,6 @@ func WaitS3ObjectStore(ctx context.Context, cfg S3Config, wait time.Duration) (*
 
 var _ ObjectStore = (*S3ObjectStore)(nil)
 
-// errDigestMismatch marks a blob whose bytes no longer match its content address.
-var errDigestMismatch = errors.New("artifact corruption")
+// errDigestMismatch marks a blob whose bytes no longer match its content address. It is
+// ErrCorrupt so the artifact-integrity metric counts S3 and file CAS corruption alike (RL-NFR-08).
+var errDigestMismatch = ErrCorrupt

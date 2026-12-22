@@ -450,6 +450,9 @@ paths:
   /projects/{project}/releases/{release}/campaigns:
     post:
       summary: Start a rehearsal campaign (lab-only effect)
+      description: A submission beyond the project's backlog limit (campaigns waiting for a worker) is
+        refused with 429 RESOURCE_LIMIT; the problem fields queued, queueLimit, running and
+        retryAfterSeconds report the queue status and a Retry-After header is set (RL-NFR-08).
       tags:
       - campaigns
       x-rolloutlab-effect: lab-job
@@ -460,6 +463,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Campaign'
+        '429':
+          $ref: '#/components/responses/Problem'
         default:
           $ref: '#/components/responses/Problem'
       parameters:

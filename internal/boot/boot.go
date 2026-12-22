@@ -22,7 +22,9 @@ import (
 	"github.com/rolloutlab/rolloutlab/internal/compiler"
 	"github.com/rolloutlab/rolloutlab/internal/domain"
 	"github.com/rolloutlab/rolloutlab/internal/lab"
+	"github.com/rolloutlab/rolloutlab/internal/metrics"
 	"github.com/rolloutlab/rolloutlab/internal/plugins"
+	"github.com/rolloutlab/rolloutlab/internal/policy"
 	"github.com/rolloutlab/rolloutlab/internal/releases"
 	"github.com/rolloutlab/rolloutlab/internal/storage"
 )
@@ -57,6 +59,9 @@ type Config struct {
 	// CASS3 selects the team-profile S3-compatible CAS (ROLLOUTLAB_CAS_S3_*; RL-NFR-20). Nil keeps
 	// the file CAS under DataDir/cas.
 	CASS3 *storage.S3Config
+	// MaxQueuedPerProject bounds a project's backlog of campaigns waiting for a worker (RL-NFR-08);
+	// read from ROLLOUTLAB_MAX_QUEUED_PER_PROJECT, zero uses policy.DefaultQueuedCampaigns.
+	MaxQueuedPerProject int
 
 	// envErr records a configuration error found by FromEnv; Open refuses to start with it.
 	envErr error
@@ -135,6 +140,14 @@ func (c *Config) FromEnv() {
 			c.CASS3 = &s3
 		}
 	}
+	if v := strings.TrimSpace(os.Getenv("ROLLOUTLAB_MAX_QUEUED_PER_PROJECT")); c.MaxQueuedPerProject == 0 && v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n <= 0 || n > policy.HardMaxQueuedCampaigns {
+			c.envErr = domain.E(domain.CodeInvalidInput, "ROLLOUTLAB_MAX_QUEUED_PER_PROJECT must be a number from 1 to %d, got %q", policy.HardMaxQueuedCampaigns, v)
+		} else {
+			c.MaxQueuedPerProject = n
+		}
+	}
 	if c.OIDCIssuer == "" {
 		c.OIDCIssuer = os.Getenv("ROLLOUTLAB_OIDC_ISSUER")
 		c.OIDCClientID = os.Getenv("ROLLOUTLAB_OIDC_CLIENT_ID")
@@ -181,6 +194,9 @@ type Plane struct {
 	Auth   *auth.Service
 	Docker *lab.DockerRuntime // nil when unavailable
 	Kube   *lab.KubeRuntime   // set only with LabMode kube (RL-FR-35)
+	// Metrics is the plane's Prometheus registry (queue, lease, budget and artifact integrity
+	// instruments); serve and worker expose it with --metrics-listen (RL-NFR-08, §13).
+	Metrics *metrics.Registry
 }
 
 // openCAS returns the S3-compatible CAS when ROLLOUTLAB_CAS_S3_ENDPOINT is set (team profile,
@@ -252,10 +268,16 @@ func Open(ctx context.Context, cfg Config) (*Plane, error) {
 			_ = st.Close()
 		}
 	}()
-	cas, err := openCAS(ctx, cfg)
+	baseCAS, err := openCAS(ctx, cfg)
 	if err != nil {
 		return nil, err
 	}
+	// Prometheus instruments (RL-NFR-08, §13): reads that fail their digest check are counted for
+	// either CAS backend (file or S3).
+	reg := metrics.NewRegistry()
+	reg.Gauge("rolloutlab_build_info", "RolloutLab build; the value is always 1.", "version").Set(1, Version)
+	cm := metrics.NewCampaign(reg, 0)
+	cas := storage.ObserveCAS(baseCAS, cm.ArtifactIntegrityFailure)
 	signer, err := bundle.LoadOrCreateSigner(filepath.Join(cfg.DataDir, "signing.key"))
 	if err != nil {
 		return nil, err
@@ -264,7 +286,7 @@ func Open(ctx context.Context, cfg Config) (*Plane, error) {
 	if bin == "" {
 		bin, _ = compiler.FindPlanner()
 	}
-	p := &Plane{Cfg: cfg, Store: st, CAS: cas}
+	p := &Plane{Cfg: cfg, Store: st, CAS: cas, Metrics: reg}
 	p.Auth = &auth.Service{Store: st}
 	if cfg.OIDCIssuer != "" {
 		v, err := auth.NewOIDC(ctx, cfg.OIDCIssuer, cfg.OIDCClientID)
@@ -313,6 +335,17 @@ func Open(ctx context.Context, cfg Config) (*Plane, error) {
 	p.Engine = &campaign.Engine{Store: st, CAS: cas, Planner: &compiler.Planner{Binary: bin, Timeout: 5 * time.Minute}, Signer: signer,
 		Worker: cfg.Worker, LeaseTTL: time.Minute, WorkDir: filepath.Join(cfg.DataDir, "work"), Version: Version}
 	p.Engine.Runtime = p.labRuntime
+	p.Engine.Metrics, p.Engine.MaxQueuedPerProject = cm, cfg.MaxQueuedPerProject
+	cm.SetQueueLimit(p.Engine.QueueLimit())
+	cm.CollectQueue(func() []metrics.QueueSample {
+		qctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		s, err := p.Engine.QueueStats(qctx)
+		if err != nil {
+			return nil // the scrape shows no queue series; alerts on absent series cover a broken store
+		}
+		return s
+	})
 	// Retrying or resuming a replay campaign re-checks the bundle signer against the same trust
 	// anchors as import (RL-FR-27, RL-NFR-14).
 	trustedKeys := slices.Clone(cfg.TrustedKeys)
