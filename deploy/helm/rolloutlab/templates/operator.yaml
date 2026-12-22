@@ -11,10 +11,10 @@ metadata: {name: rolloutlab-operator}
 rules:
   - apiGroups: [rolloutlab.io]
     resources: [rehearsalruns]
-    verbs: [get, list, watch]
+    verbs: [get, list]
   - apiGroups: [rolloutlab.io]
     resources: [rehearsalruns/status]
-    verbs: [get, patch, update]
+    verbs: [patch]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
