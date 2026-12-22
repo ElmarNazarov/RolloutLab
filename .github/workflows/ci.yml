@@ -32,6 +32,8 @@ jobs:
           docker run --rm -v "$PWD:/repo" -w /repo \
             rhysd/actionlint@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667 -color -verbose
       - run: python3 scripts/release/release.py pins .github/workflows/release.yml
+      - run: python3 scripts/release/release.py pins .github/workflows/install-from-docs.yml
+      - run: python3 -m unittest -v scripts/ci/test_doc_steps.py
       - run: python3 -m unittest -v scripts/release/test_release.py
 
   rust:
