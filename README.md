@@ -5,8 +5,8 @@
 <br>
 
 [![CI](https://github.com/ElmarNazarov/RolloutLab/actions/workflows/ci.yml/badge.svg)](https://github.com/ElmarNazarov/RolloutLab/actions/workflows/ci.yml)
-[![Stage](https://img.shields.io/badge/stage-0.1.0-f59e0b)](#project-status)
-[![Requirements](https://img.shields.io/badge/requirements-85%20of%2098%20implemented-2dd4bf)](docs/specifications/traceability.yaml)
+[![Stage](https://img.shields.io/badge/stage-0.1.1-f59e0b)](#project-status)
+[![Requirements](https://img.shields.io/badge/requirements-87%20of%2098%20implemented-2dd4bf)](docs/specifications/traceability.yaml)
 [![License](https://img.shields.io/badge/license-Apache--2.0-3b82f6)](LICENSE)
 
 ![Go](https://img.shields.io/badge/Go-1.27-00ADD8?logo=go&logoColor=white)
@@ -108,16 +108,16 @@ rehearse, export, replay and gate. To install the signed release instead of buil
 
 ## Project status
 
-**Stage: `0.1.0`, first public release, active development.** The core flow works end to end on the reference project.
+**Stage: `0.1.1`, early public release, active development.** The core flow works end to end on the reference project.
 There is no stable (1.0) release yet, and contracts may still change.
 
 | Requirements | Implemented | Open |
 |---|---:|---:|
 | Functional (`RL-FR`) | 35 / 36 | 1 |
-| Non-functional (`RL-NFR`) | 15 / 20 | 5 |
+| Non-functional (`RL-NFR`) | 17 / 20 | 3 |
 | Acceptance tests (`RL-T`) | 28 / 30 | 2 |
 | Process (`SD`) | 7 / 12 | 5 |
-| **Total** | **85 / 98** | **13** |
+| **Total** | **87 / 98** | **11** |
 
 | Area | State |
 |---|---|
@@ -153,7 +153,8 @@ Every requirement, its tests and its known gaps are listed in
 - [x] Lab runner inside a Kubernetes cluster (kind)
 - [x] Real open-source rollout scenarios with a lab go/no-go
 - [ ] Lab runs on a dedicated Kubernetes cluster
-- [ ] Performance measurements on the reference host
+- [x] Performance measurements on the reference host ([results](docs/benchmarks/reference-host.md))
+- [x] RolloutBench lab v1: 74 lab campaigns with a committed holdout ([results](benchmarks/lab/README.md))
 - [ ] Independent security review
 - [x] First signed public release with an SBOM ([v0.1.0](https://github.com/ElmarNazarov/RolloutLab/releases/tag/v0.1.0))
 
