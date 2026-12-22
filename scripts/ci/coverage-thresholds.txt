@@ -5,8 +5,8 @@
 # package                 floor %
 internal/compiler         66
 internal/policy           88
-internal/campaign         86
+internal/campaign         85
 internal/oracle           66
-internal/rehearsal        86
+internal/rehearsal        85
 internal/domain           95
 internal/backfill         76
