@@ -33,6 +33,27 @@ All notable changes are recorded here. The project follows semantic versioning f
 - Support policy with upstream end-of-life dates and security patch timelines (`docs/support-policy.md`).
 - Install guide for the signed release and the `install-from-docs` CI job that runs it on a fresh
   runner (RL-NFR-20, RL-T-30).
+- RFCs 0001–0005 (status Proposed) for the Master deviations (durable campaigns instead of Temporal,
+  built-in finite solver instead of Z3, minimal web stack, operator without controller-runtime) and
+  the SD-01 review packet for the §8.4 irreversibility rule and the §8.2 `enumerationIncomplete` gap;
+  ADR 0009 (SD-01, SD-10).
+- OpenAPI conformance tests in the Python and TypeScript SDKs: every operation covered or excluded
+  with a reason, every SDK type checked against its schema (RL-FR-29, SD-04).
+- Optional MCP App: read-only `view_evidence` tool and `ui://rolloutlab/evidence-viewer.html` (RL-FR-30).
+- Security audit scope and internal review report; CI job `audit` (cargo audit, npm audit,
+  pip-audit) (RL-NFR-19).
+
+### Changed
+- OpenAPI components document Gate, Summary, Approvable, MissingInput, Event and ServiceToken; the
+  campaign result schema documents candidates, recovery, runs, coverage, gate and replay; stored
+  results never serialize those arrays as null (RL-FR-29).
+- Operator Role reduced to get/list on `rehearsalruns` and patch on their status (RL-FR-35).
+
+### Fixed
+- Web UI dependencies: next 15.5.31, react 19.1.10, jsdom 27.4.0, sharp 0.35.6, postcss 8.5.35;
+  vitest 4.1.12 and yaml 2.9.1 in the SDK and web dev dependencies (RL-NFR-19).
+- Plugin files are read through a root-scoped, size-bounded handle (RL-FR-33).
+- Python SDK `Approvable` uses the JSON key `class` (it declared `class_`).
 
 ## [0.1.0] - 2026-12-22
 

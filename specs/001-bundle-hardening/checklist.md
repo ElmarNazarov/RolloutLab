@@ -5,6 +5,6 @@
 - [x] Oversized file never scanned as empty content; reported unknown names path and version.
 - [x] No limit read from imported input; only boot configuration.
 - [x] Windows tests compile with `GOOS=windows go vet` and run only on Windows.
-- [ ] Windows tests green on `windows-latest` (pending the first CI run; the traceability gap stays until then).
+- [x] Windows tests green on `windows-latest` (ci.yml job `windows`, green since CI run 50779651067).
 - [x] Traceability keeps the Windows gap until the windows CI job is green.
 - [x] Docs carry only requirement IDs; CHANGELOG and compatibility updated.
