@@ -1,0 +1,6 @@
+/data/unsafe-oss-token-hash__oss-miniflux.sql:5:0: warning: require-lock-timeout missing `set lock_timeout` before potentially slow `access exclusive` lock operations
+/data/unsafe-oss-token-hash__oss-miniflux.sql:5:0: warning: require-statement-timeout missing `set statement_timeout` before potentially slow operations
+/data/unsafe-oss-token-hash__oss-miniflux.sql:17:45: warning: adding-not-nullable-field setting a column `not null` blocks reads while the table is scanned
+/data/unsafe-oss-token-hash__oss-miniflux.sql:18:0: warning: require-concurrent-index-creation during normal index creation, table updates are blocked, but reads are still allowed
+/data/unsafe-oss-token-hash__oss-miniflux.sql:24:21: warning: ban-drop-column dropping a column may break existing clients
+exit 1

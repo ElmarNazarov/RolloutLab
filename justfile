@@ -119,6 +119,13 @@ spec-extract:
 bench:
     cargo run -q --release --locked -p rolloutlab-planner --bin rolloutbench > benchmarks/results/rolloutbench-model-v0.json
 
+# RolloutBench lab level (needs the Docker socket): builds and pulls the images, lints each
+# PostgreSQL case with squawk, runs every lab campaign plus replays; resumable, writes
+# benchmarks/results/lab/ (benchmarks/lab/README.md). Harness flags pass through, e.g.
+# `just bench-lab -mode dev -case ctl-safe-order/pg17-py`.
+bench-lab *ARGS:
+    bash scripts/bench/lab.sh {{ARGS}}
+
 # NFR-02 planner p95; writes benchmarks/results/nfr02-planner-p95.json (override with
 # ROLLOUTLAB_NFR02_OUT; label the host with ROLLOUTLAB_NFR02_HOST).
 bench-nfr02:

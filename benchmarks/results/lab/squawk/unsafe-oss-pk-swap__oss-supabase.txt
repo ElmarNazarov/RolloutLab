@@ -1,0 +1,6 @@
+/data/unsafe-oss-pk-swap__oss-supabase.sql:16:0: warning: require-lock-timeout missing `set lock_timeout` before potentially slow `access exclusive` lock operations
+/data/unsafe-oss-pk-swap__oss-supabase.sql:16:0: warning: require-statement-timeout missing `set statement_timeout` before potentially slow operations
+/data/unsafe-oss-pk-swap__oss-supabase.sql:17:4: warning: ban-drop-constraint dropping a constraint may remove a guarantee that existing clients assume
+/data/unsafe-oss-pk-swap__oss-supabase.sql:18:45: warning: adding-field-with-default adding a column with a volatile default rewrites the table under an `access exclusive` lock
+/data/unsafe-oss-pk-swap__oss-supabase.sql:18:63: warning: adding-serial-primary-key-field adding a primary key constraint requires an `access exclusive` lock that will block all reads and writes to the table while the primary key index is built
+exit 1

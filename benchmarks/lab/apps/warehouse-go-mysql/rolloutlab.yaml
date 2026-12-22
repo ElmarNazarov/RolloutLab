@@ -1,0 +1,33 @@
+apiVersion: rolloutlab.io/v1
+kind: Project
+id: demo-order-go-mysql
+description: Fictional warehouse orders service (Go net/http API on MySQL 8) moving orders.status to orders.shipping_status. RolloutBench lab reference for compose-mysql.
+sources:
+  - {id: api, kind: localDir, path: app}
+images:
+  # Built locally from app/v1 and app/v2 by scripts/bench/lab.sh; the harness pins the local digests.
+  - {ref: api-v1, image: "rolloutlab-bench/warehouse-go-mysql-api:v1", build: {context: app/v1}}
+  - {ref: api-v2, image: "rolloutlab-bench/warehouse-go-mysql-api:v2", build: {context: app/v2}}
+  - {ref: mysql-8, image: "mysql:8.4.6"}
+topology:
+  id: inventory-go-mysql-001
+  compose: {old: deploy/compose.v1.yaml, new: deploy/compose.v2.yaml}
+  sourcePaths:
+    api: {old: app/v1, new: app/v2}
+database:
+  engine: mysql
+  version: "8"
+  baseline: db/baseline.sql
+  fixtureProfile: db/fixture-profile.yaml
+recipes:
+  # MySQL DDL commits implicitly: the recipes are not transactional.
+  - {id: migration-01, kind: sql, file: migrations/001_expand.sql, transactional: false}
+  - id: migration-02
+    kind: backfill
+    backfill: {table: orders, set: {shipping_status: status}, nullFallback: {shipping_status: legacy-unknown}, key: id, batchSize: 25}
+  - {id: migration-03, kind: sql, file: migrations/003_contract.sql, transactional: false, reversible: migrations/003_contract_down.sql}
+contracts: [contracts/*.yaml]
+workloads: [workloads/*.yaml]
+invariants: [invariants/*.yaml]
+policies: [policies/*.yaml]
+releases: [release.yaml]
