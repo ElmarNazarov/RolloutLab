@@ -30,7 +30,7 @@ import (
 )
 
 // Version is set at build time with -ldflags "-X .../boot.Version=...".
-var Version = "0.1.0"
+var Version = "0.1.1"
 
 // Config is read from flags and ROLLOUTLAB_* environment variables (never from imported inputs).
 type Config struct {

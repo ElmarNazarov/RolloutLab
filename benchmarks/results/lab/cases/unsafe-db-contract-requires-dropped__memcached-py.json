@@ -15,8 +15,8 @@
   },
   "campaign": {
     "status": "OK",
-    "campaignId": "cmp_842b8515d64ac2024dd9ea20",
-    "bundleId": "bdl_edecc4b94377ffec348cc46d",
+    "campaignId": "cmp_b8876cf27708e6da909b7188",
+    "bundleId": "bdl_3519f23eab5ba9a0e5ea00a0",
     "verdict": "MODEL_UNSAFE",
     "gatePassed": false,
     "negativeControl": "DETECTED:pr-author",
@@ -54,16 +54,19 @@
     "coverageGaps": 0,
     "labRuntime": "docker",
     "cold": false,
-    "startedAt": "2026-12-22T11:30:39.094489949Z",
-    "wallSeconds": 6.046121295
+    "startedAt": "2026-12-22T14:33:05.69376752Z",
+    "wallSeconds": 4.071966907
   },
   "replays": [
     {
       "status": "OK",
       "verdict": "MODEL_UNSAFE",
-      "matches": true,
-      "startedAt": "2026-12-22T11:30:45.15329104Z",
-      "wallSeconds": 5.9250309340000005
+      "matches": false,
+      "differences": [
+        "IR digest sha256:a9d4580d6a866238a6870f920279e718b7f490962a7fa70f50932f1524adf342 != bundle sha256:f3c79cbed74dd5f717b80357822919e5ba0acd6ebeeaaada3edf5a800f569b1c"
+      ],
+      "startedAt": "2026-12-22T14:33:09.773363029Z",
+      "wallSeconds": 3.822274099
     }
   ],
   "modelOn": {
@@ -90,5 +93,5 @@
     "flagged": true,
     "breaking": true
   },
-  "updatedAt": "2026-12-22T11:30:51.086621413Z"
+  "updatedAt": "2026-12-22T14:33:13.604222922Z"
 }

@@ -6,7 +6,7 @@
   "label": "alternative",
   "holdout": true,
   "definitionDigest": "sha256:77f369f8dec7f2be4f3b127da9e50b1d5c51b2bca1b3cfbaaf693917477d89ba",
-  "inputDigest": "sha256:a55dc6fc18ee761c53a1de1d0025cbaa222ca1ee2dfcd61da61273ffe14ee5ed",
+  "inputDigest": "sha256:bbc0b4b9c1a144926fca6c273a40680c801f84ba7e321298dbffa6d11813dd78",
   "expected": {
     "label": "alternative",
     "prAuthor": "unsafe",
@@ -23,8 +23,8 @@
   },
   "campaign": {
     "status": "OK",
-    "campaignId": "cmp_db03185d29688ec9aba0387b",
-    "bundleId": "bdl_fc547c51caa2bfd360c57ea1",
+    "campaignId": "cmp_b5eb6af742ae18462ca2be6c",
+    "bundleId": "bdl_71b027ffb2e9ec93405be268",
     "verdict": "TESTED_PASS",
     "gatePassed": true,
     "selected": "cand-01-a42eb63c",
@@ -87,16 +87,16 @@
     "coverageGaps": 0,
     "labRuntime": "docker",
     "cold": false,
-    "startedAt": "2026-12-22T11:51:15.343251701Z",
-    "wallSeconds": 143.317783053
+    "startedAt": "2026-12-22T14:48:50.730702971Z",
+    "wallSeconds": 109.163848001
   },
   "replays": [
     {
       "status": "OK",
       "verdict": "TESTED_PASS",
       "matches": true,
-      "startedAt": "2026-12-22T11:53:38.661439268Z",
-      "wallSeconds": 141.421922054
+      "startedAt": "2026-12-22T14:50:39.896792807Z",
+      "wallSeconds": 109.596583189
     }
   ],
   "modelOn": {
@@ -123,5 +123,5 @@
     "flagged": true,
     "breaking": true
   },
-  "updatedAt": "2026-12-22T11:56:00.089157468Z"
+  "updatedAt": "2026-12-22T14:52:29.495022159Z"
 }

@@ -4,11 +4,25 @@ All notable changes are recorded here. The project follows semantic versioning f
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-22
+
+### Security
+- Container image: the runtime stage moves from `debian:bookworm-slim` to
+  `gcr.io/distroless/cc-debian13:debug-nonroot` pinned by digest (glibc, libgcc, OpenSSL, CA
+  certificates, tzdata and a static busybox for the documented shell steps; no package manager),
+  still running as uid 10001. trivy: 227 findings with 1 critical and 11 high on 0.1.0, 41 with no
+  critical and 1 high (glibc, no Debian fix yet) on 0.1.1; none fixable (RL-NFR-19).
+- Example applications: `github.com/rabbitmq/amqp091-go` 1.10.0 → 1.17.0 in the warehouse-go
+  worker (3 critical, 7 high, 1 medium advisories); `golang.org/x/net` 0.60.0 → 0.65.0 in the gRPC
+  orders example (2 high, 2 medium); NestJS 11.1.6 → 11.2.14 in the four NestJS example apps
+  (multer 2.0.2, path-to-regexp 8.2.0, file-type 21.0.0 and @nestjs/core advisories);
+  `examples/modules.tar.gz` regenerated. Lab fixtures only, not part of the product image.
+
 ### Added
 - Reference-host series for RL-NFR-02 and RL-NFR-04 (`scripts/bench/reference-host.sh`): 8-CPU
   pinned planner p95 (cold and warm) and a 20-run cached lab setup median, with recorded hardware,
   raw samples in `benchmarks/results/reference-host.json` and a generated
-  `docs/benchmarks/reference-host.md`. The lab series is pending its first run.
+  `docs/benchmarks/reference-host.md`: planner p95 0.337 s, cached lab setup median 3.4 s.
 - Dedicated lab nodes for the Kubernetes lab (RL-FR-35, RL-NFR-12): Helm `worker.kube.labTolerations`,
   `requireDedicatedNodes` and `keepControlPlaneOffLabNodes`; every lab, delay proxy and migration
   runner pod carries the lab node selector and tolerations; with dedicated nodes required the worker
@@ -42,18 +56,6 @@ All notable changes are recorded here. The project follows semantic versioning f
 - Optional MCP App: read-only `view_evidence` tool and `ui://rolloutlab/evidence-viewer.html` (RL-FR-30).
 - Security audit scope and internal review report; CI job `audit` (cargo audit, npm audit,
   pip-audit) (RL-NFR-19).
-
-### Changed
-- OpenAPI components document Gate, Summary, Approvable, MissingInput, Event and ServiceToken; the
-  campaign result schema documents candidates, recovery, runs, coverage, gate and replay; stored
-  results never serialize those arrays as null (RL-FR-29).
-- Operator Role reduced to get/list on `rehearsalruns` and patch on their status (RL-FR-35).
-
-### Fixed
-- Web UI dependencies: next 15.5.31, react 19.1.10, jsdom 27.4.0, sharp 0.35.6, postcss 8.5.35;
-  vitest 4.1.12 and yaml 2.9.1 in the SDK and web dev dependencies (RL-NFR-19).
-- Plugin files are read through a root-scoped, size-bounded handle (RL-FR-33).
-- Python SDK `Approvable` uses the JSON key `class` (it declared `class_`).
 - Prometheus metrics on `serve`/`worker --metrics-listen`: queue depth, wait and oldest wait per
   project, running campaigns, admission refusals, finished states, budget exhaustion and use, lease
   acquisitions, expiries, steals and losses, poison campaigns, artifact integrity failures; model
@@ -65,6 +67,10 @@ All notable changes are recorded here. The project follows semantic versioning f
   the Compose install and a fairness step in the kind end-to-end run (RL-NFR-08).
 
 ### Changed
+- OpenAPI components document Gate, Summary, Approvable, MissingInput, Event and ServiceToken; the
+  campaign result schema documents candidates, recovery, runs, coverage, gate and replay; stored
+  results never serialize those arrays as null (RL-FR-29).
+- Operator Role reduced to get/list on `rehearsalruns` and patch on their status (RL-FR-35).
 - Workers claim campaigns fairly across projects (fewest running, least recently served, longest
   wait; FIFO inside a project) instead of in project-id order (RL-NFR-08).
 - Submissions beyond a project's backlog limit (`ROLLOUTLAB_MAX_QUEUED_PER_PROJECT`, default 20) are
@@ -74,13 +80,19 @@ All notable changes are recorded here. The project follows semantic versioning f
   (32 unsafe, 27 alternative, 15 controls) over every certified lab runtime, store and broker; expected
   outcomes and a 24-case stratified holdout committed by SHA-256 in benchmarks/lab/manifest.json;
   squawk, PR-author and model-on (NOT_RUN) arms; replay from signed bundles; resumable per-case
-  results; metrics for false TESTED_PASS, holdout alternatives and replay rate. First run: 74/74 as expected,
-  0 false TESTED_PASS, holdout alternatives 9/9, replay identical 74/74.
+  results; metrics for false TESTED_PASS, holdout alternatives and replay rate. Run on the 0.1.1 catalogue: 74/74 as
+  expected, 0 false TESTED_PASS, holdout alternatives 9/9, replay identical 73/74.
 - MySQL 8 reference project for the compose-mysql lab (benchmarks/lab/apps/warehouse-go-mysql).
 
 ### Fixed
 - Inventory: a MySQL `AUTO_INCREMENT` key counts as database-generated, like a serial or identity
   column, so writers that omit it are no longer reported incompatible with its NOT NULL (RL-FR-13).
+
+### Fixed
+- Web UI dependencies: next 15.5.31, react 19.1.10, jsdom 27.4.0, sharp 0.35.6, postcss 8.5.35;
+  vitest 4.1.12 and yaml 2.9.1 in the SDK and web dev dependencies (RL-NFR-19).
+- Plugin files are read through a root-scoped, size-bounded handle (RL-FR-33).
+- Python SDK `Approvable` uses the JSON key `class` (it declared `class_`).
 
 ## [0.1.0] - 2026-12-22
 
