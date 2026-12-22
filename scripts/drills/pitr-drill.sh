@@ -40,7 +40,7 @@ host() { (cd "$1" && (pwd -W 2>/dev/null || pwd)); }
 trap cleanup EXIT
 now() { date +%s.%N | cut -c1-14; }
 secs() { awk -v a="$1" -v b="$2" 'BEGIN { printf "%.1f", b - a }'; }
-[ -x "$ROOT/bin/rolloutlab-planner" ] || "$ROOT/scripts/dev/build-planner.sh"
+[ -f "$ROOT/bin/rolloutlab-planner" ] || "$ROOT/scripts/dev/build-planner.sh"
 mkdir -p "$WORK/home"
 
 PITR_ENV=(-e ROLLOUTLAB_PITR_S3_ENDPOINT=http://minio:9000 -e ROLLOUTLAB_PITR_S3_BUCKET=rolloutlab-pitr
@@ -66,7 +66,7 @@ run_phase() { # $1 pg container, $2 phase
 PG_FLAGS=(postgres -c wal_level=replica -c "archive_timeout=$ARCHIVE_TIMEOUT" -c "restore_command=rolloutlab-walarchive fetch %f %p")
 
 echo "== build $PG_IMAGE and start MinIO ($MINIO_IMAGE)"
-docker build -q -f "$ROOT/deploy/docker/metadata-pitr.Dockerfile" -t "$PG_IMAGE" "$ROOT" >/dev/null
+docker build -q -f "$(host "$ROOT")/deploy/docker/metadata-pitr.Dockerfile" -t "$PG_IMAGE" "$(host "$ROOT")" >/dev/null
 docker network create "$NET" >/dev/null
 docker run -d --name "rl-pitr-minio-$ID" --network "$NET" --network-alias minio \
   -e MINIO_ROOT_USER="$KEY" -e MINIO_ROOT_PASSWORD="$SECRET" "$MINIO_IMAGE" server /data --address :9000 >/dev/null
