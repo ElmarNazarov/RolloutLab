@@ -25,9 +25,35 @@ func (s *session) dbEngine() string {
 	return lab.EnginePostgres
 }
 
+// DBConnector is implemented by a lab runtime that hands the worker its lab database connection
+// itself (the in-memory lab runtime of tests, package rehearsaltest). It is found behind wrapping
+// runtimes (Unwrap() lab.Runtime) like lab.ProxyStaller. The container runtimes do not implement it:
+// the worker connects to the lab's own database container.
+type DBConnector interface {
+	ConnectDB(ctx context.Context, l *lab.Lab) (labdb.Conn, error)
+}
+
+// dbConnector returns the DBConnector of rt or of a runtime it wraps, or nil.
+func dbConnector(rt lab.Runtime) DBConnector {
+	for rt != nil {
+		if c, ok := rt.(DBConnector); ok {
+			return c
+		}
+		u, ok := rt.(interface{ Unwrap() lab.Runtime })
+		if !ok {
+			return nil
+		}
+		rt = u.Unwrap()
+	}
+	return nil
+}
+
 // connect opens the worker's connection to the lab database: a pgx pool for PostgreSQL, the
 // database's own client (fixed argv, SQL on stdin) for MySQL.
 func (s *session) connect(ctx context.Context) (labdb.Conn, error) {
+	if c := dbConnector(s.env.Runtime); c != nil {
+		return c.ConnectDB(ctx, s.l)
+	}
 	if s.dbEngine() != lab.EngineMySQL {
 		dsn := s.env.DSN
 		if dsn == "" {
