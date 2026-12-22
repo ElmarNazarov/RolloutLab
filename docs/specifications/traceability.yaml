@@ -184,20 +184,19 @@ entries:
     tests: [internal/policy/policy_test.go::TestEffectiveBudgetClamped, internal/campaign/integrity_test.go::TestConcurrentCampaignCap, internal/policy/policy_test.go::TestConcurrentCampaignsClamped, internal/campaign/stale_test.go::TestConcurrentCapCountsClaimedQueued, internal/campaign/stale_test.go::TestConcurrentCapAtomic, internal/campaign/stale_test.go::TestConcurrentCapSameCampaignRace, internal/campaign/stale_test.go::TestReleaseSlotOnlyOwnHolder, internal/campaign/labslots_test.go::TestProjectLabCapAcrossCampaigns]
     notes: Per-project campaign slots are reserved by compare-and-swap before the lease is written; a live holder of another worker or attempt is never taken over and a failed claim releases only its own reservation token, so concurrent workers cannot exceed maxConcurrentCampaigns. maxParallelLabs caps the open labs of the whole project (lab slots reserved by compare-and-swap around every lab Up/Down).
   RL-NFR-02:
-    status: partial
-    artifacts: [crates/planner/tests/nfr02_bench.rs, benchmarks/results/rolloutbench-model-v0.json, benchmarks/results/nfr02-planner-p95.json]
-    tests: [crates/planner/tests/nfr02_bench.rs::nfr02_planner_p95, crates/planner/tests/nfr02_bench.rs::nfr02_reference_model_size]
-    notes: Measured p95 0.232 s (p50 0.187 s, max 0.249 s) on 9261 states / 15092 edges (benchmarks/results/nfr02-planner-p95.json); the timing test is ignored by default.
-    gaps: ["Measured on a 20-thread x86_64 host, not on the reference 8 vCPU / 32 GiB host the requirement names."]
+    status: implemented
+    artifacts: [crates/planner/tests/nfr02_bench.rs, benchmarks/results/rolloutbench-model-v0.json, benchmarks/results/nfr02-planner-p95.json, scripts/bench/reference-host.sh, scripts/bench/hw-probe.sh, scripts/bench/benchstats.py, benchmarks/results/reference-host.json, docs/benchmarks/reference-host.md]
+    tests: [crates/planner/tests/nfr02_bench.rs::nfr02_planner_p95, crates/planner/tests/nfr02_bench.rs::nfr02_reference_model_size, scripts/bench/test_benchstats.py::test_nearest_rank_matches_planner_harness, scripts/bench/test_benchstats.py::test_cold_is_first_sample_of_each_process, scripts/bench/test_benchstats.py::test_target_uses_worst_of_cold_and_all, scripts/bench/test_benchstats.py::test_truncated_or_too_small_model_never_meets_target]
+    notes: "Unpinned 20-CPU run: p95 0.270 s (p50 0.205 s, max 0.436 s) on 9261 states / 15092 edges (benchmarks/results/nfr02-planner-p95.json). Emulated reference host (scripts/bench/reference-host.sh planner): container pinned to 8 CPUs (cpuset 0-7, cpu.max 800000/100000), 20 fresh processes x 20 calls - p95 0.337 s over 400 calls, cold (first call per process) p95 0.402 s, max 0.432 s (benchmarks/results/reference-host.json, docs/benchmarks/reference-host.md). The timing test is ignored by default.
   RL-NFR-03:
     status: implemented
     artifacts: [crates/planner/src/lib.rs, internal/compiler/ir.go]
     tests: [crates/planner/tests/planner_acceptance.rs::rl_t_09_budget_truncation_is_inconclusive_not_pass, internal/compiler/compiler_test.go::TestPlannerTimeout]
   RL-NFR-04:
-    status: partial
-    artifacts: [internal/lab/lab.go]
-    tests: [internal/rehearsal/rehearsal_test.go::TestWarehouseRehearsal]
-    gaps: [Lab setup time is recorded per run but no median over a reference host series has been published.]
+    status: implemented
+    artifacts: [internal/lab/lab.go, internal/lab/docker.go, internal/rehearsal/labsetup_bench_test.go, scripts/bench/reference-host.sh, scripts/bench/hw-probe.sh, scripts/bench/benchstats.py, benchmarks/results/reference-host.json, docs/benchmarks/reference-host.md]
+    tests: [internal/rehearsal/rehearsal_test.go::TestWarehouseRehearsal, internal/rehearsal/labsetup_bench_test.go::TestReferenceLabSetupSeries, internal/lab/cpuset_test.go::TestCPUSetPinsCreatedContainers, internal/lab/cpuset_test.go::TestNoCPUSetByDefault, internal/lab/cpuset_test.go::TestCPUSetRejectsMalformed, scripts/bench/test_benchstats.py::test_median_over_twenty_setups, scripts/bench/test_benchstats.py::test_failed_setups_stay_in_the_denominator, scripts/bench/test_benchstats.py::test_fewer_than_twenty_setups_is_inconclusive]
+    notes: "scripts/bench/reference-host.sh lab runs TestReferenceLabSetupSeries in a container pinned to 8 CPUs with the Docker socket: 20 cached setups of examples/warehouse (release.yaml) through the rehearsal lab launcher, each timed from the request (Env.open) to lab.ready, lab containers pinned to the same CPUs (DockerClient.SetCPUSet, set only by the series). Failed setups stay in the run count and make the result INCONCLUSIVE.
   RL-NFR-05:
     status: partial
     artifacts: [internal/campaign/engine.go, internal/bundle/bundle.go]

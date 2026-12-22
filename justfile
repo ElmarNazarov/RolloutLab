@@ -125,6 +125,10 @@ bench-nfr02:
     ROLLOUTLAB_NFR02_OUT="${ROLLOUTLAB_NFR02_OUT:-{{justfile_directory()}}/benchmarks/results/nfr02-planner-p95.json}" \
         cargo test --release --locked -p rolloutlab-planner --test nfr02_bench -- --ignored --nocapture
 
+# Reference-host series for RL-NFR-02 and RL-NFR-04 (8-CPU pinned; the lab part needs Docker).
+bench-reference-host mode="all":
+    scripts/bench/reference-host.sh {{mode}}
+
 images:
     docker build -f deploy/docker/Dockerfile -t rolloutlab/rolloutlab:dev .
     docker build -t rolloutlab/web:dev apps/web
