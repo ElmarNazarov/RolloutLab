@@ -1,0 +1,22 @@
+# RL-NFR-17 BRANCH-coverage floors (scripts/ci/branch-coverage.sh). Ratchet: raise, never lower.
+# Target: 85 % branch-aware coverage for critical control/policy/planner logic. Floors are the
+# measured levels rounded down (local measurement 2026-12-22, same configuration as CI: Go with a
+# PostgreSQL DSN and without Docker lab tests).
+#   go      gobco v1.3.4 -branch      covered branch directions / all branch directions
+#   rust    cargo-llvm-cov 0.9.4 --branch, nightly-2026-12-15, planner crates (src/bin excluded)
+#   python  coverage.py 7.18.0 --branch, covered / total branch destinations
+#   ts      @vitest/coverage-v8 4.1.12 branches (vitest 4 remaps V8 ranges through the AST, so its
+#           counts differ from 3.x; the TypeScript floors were reset to the 4.1.12 measurement)
+# lang  target                floor %
+go      internal/compiler     91
+go      internal/policy       74
+go      internal/campaign     72
+go      internal/oracle       97
+go      internal/rehearsal    78
+go      internal/domain       95
+go      internal/backfill     85
+rust    crates                75
+python  ai                    75
+python  sdk/python            80
+ts      sdk/typescript        67
+ts      apps/web              74

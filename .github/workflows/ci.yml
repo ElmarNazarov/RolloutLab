@@ -74,11 +74,15 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
-      # RL-NFR-17: line coverage of the planner crates (stable Rust: no branch coverage), floor 85 %.
+      # RL-NFR-17: line coverage of the planner crates on stable, floor 85 %; branch coverage on the
+      # pinned nightly (branch instrumentation is unstable in rustc) against its ratcheted floor.
       - uses: taiki-e/install-action@v2
-        with: {tool: cargo-llvm-cov}
+        with: {tool: cargo-llvm-cov@0.9.4}
       - run: rustup component add llvm-tools-preview
       - run: COVERAGE_RUST=1 RUST_MIN_LINES=85 bash scripts/ci/coverage.sh
+      - run: rustup toolchain install nightly-2026-12-15 --profile minimal --component llvm-tools-preview
+      - name: branch coverage (cargo-llvm-cov --branch, nightly-2026-12-15)
+        run: bash scripts/ci/branch-coverage.sh rust
       - run: cargo run -q --release --locked -p rolloutlab-planner --bin rolloutbench > rolloutbench.json
       - run: cargo build --release --locked -p rolloutlab-planner
       - uses: actions/upload-artifact@v4
@@ -118,6 +122,13 @@ jobs:
           ROLLOUTLAB_PLANNER: ${{ github.workspace }}/bin/rolloutlab-planner
           ROLLOUTLAB_TEST_PG_DSN: postgres://postgres:ci-only@localhost:5432/rolloutlab?sslmode=disable
         run: bash scripts/ci/coverage.sh
+      # RL-NFR-17: branch coverage (gobco v1.3.4 -branch, module hash pinned in the script) of the
+      # critical packages against the ratcheted floors in scripts/ci/branch-coverage-thresholds.txt.
+      - name: critical-logic branch coverage floors
+        env:
+          ROLLOUTLAB_PLANNER: ${{ github.workspace }}/bin/rolloutlab-planner
+          ROLLOUTLAB_TEST_PG_DSN: postgres://postgres:ci-only@localhost:5432/rolloutlab?sslmode=disable
+        run: bash scripts/ci/branch-coverage.sh go
       - name: lab tests (local Docker engine, internal networks only)
         env:
           ROLLOUTLAB_PLANNER: ${{ github.workspace }}/bin/rolloutlab-planner
@@ -218,6 +229,10 @@ jobs:
           pip install -q -e ".[dev]"
           ruff format --check && ruff check && mypy src
           python -m pytest -q
+      # RL-NFR-17: coverage.py --branch against the ratcheted floor.
+      - run: |
+          pip install -q coverage==7.18.0
+          bash scripts/ci/branch-coverage.sh python ${{ matrix.pkg }}
 
   typescript:
     runs-on: ubuntu-24.04
@@ -233,6 +248,8 @@ jobs:
           npm ci --no-audit --no-fund
           npx tsc --noEmit
           npx vitest run
+      # RL-NFR-17: V8 branch coverage (@vitest/coverage-v8, pinned in the lockfile) against its floor.
+      - run: bash scripts/ci/branch-coverage.sh ts ${{ matrix.pkg }}
       - if: matrix.pkg == 'apps/web'
         working-directory: apps/web
         run: npx next build
