@@ -1,0 +1,5 @@
+/data/unsafe-add-not-null-no-default__pg17-nest.sql:2:0: warning: require-lock-timeout missing `set lock_timeout` before potentially slow `access exclusive` lock operations
+/data/unsafe-add-not-null-no-default__pg17-nest.sql:2:0: warning: require-statement-timeout missing `set statement_timeout` before potentially slow operations
+/data/unsafe-add-not-null-no-default__pg17-nest.sql:2:19: warning: adding-required-field adding a new column that is `not null` and has no default value to an existing table effectively makes it required
+/data/unsafe-add-not-null-no-default__pg17-nest.sql:6:19: warning: ban-drop-column dropping a column may break existing clients
+exit 1

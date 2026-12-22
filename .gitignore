@@ -24,6 +24,9 @@ test-results/
 *.tsbuildinfo
 # runtime state
 /.rolloutlab/
+# RolloutBench lab harness state (signing key, CAS, bundles) and model-only dry runs
+/benchmarks/results/lab/.state/
+/benchmarks/results/lab-model-dryrun/
 /var/
 *.log
 # secrets never committed

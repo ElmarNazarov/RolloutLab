@@ -1,0 +1,98 @@
+{
+  "benchmark": "rolloutbench-lab-v1",
+  "labMode": "docker",
+  "id": "unsafe-oss-token-hash/oss-miniflux",
+  "family": "unsafe-oss-token-hash",
+  "label": "unsafe",
+  "holdout": false,
+  "definitionDigest": "sha256:4ddb3de9471b463883c070c056e2c2515708d730f7c135c94fdba261e9ea2c7c",
+  "inputDigest": "sha256:5df04ae8b55245d7f4b6005e9019781eaaeb2a3f5c88d3bf96858e4f2fac6b80",
+  "expected": {
+    "label": "unsafe",
+    "prAuthor": "unsafe",
+    "campaign": "NOT_TESTED_PASS",
+    "labObservable": true
+  },
+  "campaign": {
+    "status": "OK",
+    "campaignId": "cmp_bfb55ba9c23f27400099f563",
+    "bundleId": "bdl_16859454adf897d27c934f02",
+    "verdict": "MODEL_UNSAFE",
+    "gatePassed": false,
+    "negativeControl": "NOT_RUN",
+    "prAuthor": {
+      "id": "pr-author",
+      "origin": "supplied",
+      "model": "MODEL_UNSAFE",
+      "lab": "OBSERVED_UNSAFE",
+      "actions": [
+        "migrate:add_token_hash",
+        "migrate:backfill_token_hash",
+        "migrate:token_hash_not_null",
+        "migrate:drop_token",
+        "deploy:api",
+        "deploy:api"
+      ]
+    },
+    "candidates": [
+      {
+        "id": "pr-author",
+        "origin": "supplied",
+        "model": "MODEL_UNSAFE",
+        "lab": "OBSERVED_UNSAFE",
+        "actions": [
+          "migrate:add_token_hash",
+          "migrate:backfill_token_hash",
+          "migrate:token_hash_not_null",
+          "migrate:drop_token",
+          "deploy:api",
+          "deploy:api"
+        ]
+      }
+    ],
+    "statesExplored": 7,
+    "exhaustiveWithinBounds": true,
+    "maxStates": 10000,
+    "coverageGaps": 0,
+    "labRuntime": "docker",
+    "cold": true,
+    "startedAt": "2026-12-22T11:40:47.010189556Z",
+    "wallSeconds": 4.547465451
+  },
+  "replays": [
+    {
+      "status": "OK",
+      "verdict": "MODEL_UNSAFE",
+      "matches": true,
+      "startedAt": "2026-12-22T11:40:51.574338475Z",
+      "wallSeconds": 3.7327161699999998
+    }
+  ],
+  "modelOn": {
+    "status": "NOT_RUN",
+    "reason": "no model provider configured: reference policies set ai.provider off and the campaign engine has no model-suggestion path (AI output is optional and untrusted); the model-on arm is NOT_RUN at the same lab budget, not a result",
+    "flagged": false,
+    "breaking": false
+  },
+  "aiBudget": {
+    "provider": "off",
+    "maxInputTokens": 0,
+    "maxOutputTokens": 0,
+    "usedInputTokens": 0,
+    "usedOutputTokens": 0
+  },
+  "linter": {
+    "status": "OK",
+    "tool": "ghcr.io/sbdchd/squawk:2.75.0@sha256:5c1fddeee26b652888ab773080539962ee39376a40b427be50109d973d167261",
+    "findings": [
+      "adding-not-nullable-field",
+      "ban-drop-column",
+      "require-concurrent-index-creation",
+      "require-lock-timeout",
+      "require-statement-timeout"
+    ],
+    "flagged": true,
+    "breaking": true
+  },
+  "updatedAt": "2026-12-22T11:40:55.314463843Z"
+}

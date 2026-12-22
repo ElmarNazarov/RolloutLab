@@ -1,0 +1,24 @@
+apiVersion: rolloutlab.io/v1
+kind: ReleaseSpec
+project: demo-order-go-mysql
+old: {commit: "6e3f9a2b5c8d1e4f7a0b3c6d9e2f5a8b1c4d7e0f", imageDigestRef: api-v1}
+new: {commit: "b8d5f2a9c6e3b0d7a4f1c8e5b2d9f6a3c0e7b4d1", imageDigestRef: api-v2}
+topologyRef: inventory-go-mysql-001
+runtime: compose-mysql
+services: [api]
+migrations:
+  - {id: expand_orders, phase: expand, approvedRecipeRef: migration-01}
+  - {id: populate_shipping_status, phase: backfill, approvedRecipeRef: migration-02}
+  - {id: remove_old_status, phase: contract, approvedRecipeRef: migration-03}
+contracts: [orders-api-v1, orders-api-v2]
+workloadRef: warehouse-go-mysql-flow-v1
+invariants: [acknowledged-writes-preserved-v1, no-server-errors-v1, read-after-write-v1, shipping-status-complete-v1]
+policyRef: test-only-v1
+budget: {maxPlans: 20, maxStates: 10000, maxWallSeconds: 1800, parallelLabs: 2, maxCandidateRuns: 2}
+seed: 10482
+candidates:
+  # The order proposed in the pull request: migrate everything, then roll the API.
+  - id: pr-author
+    actions: [migrate:expand_orders, migrate:populate_shipping_status, migrate:remove_old_status, deploy:api, deploy:api]
+recovery:
+  checkpoints: [2, 4]

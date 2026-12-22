@@ -1,0 +1,11 @@
+apiVersion: rolloutlab.io/v1
+kind: FixtureProfile
+id: warehouse-legacy
+description: Synthetic historical orders including legacy rows with NULL status (edge class).
+tables:
+  - name: orders
+    rows: 120
+    columns:
+      sku: {gen: pick, values: [sku-1, sku-2, sku-3, sku-4]}
+      qty: {gen: int, min: 1, max: 9}
+      status: {gen: pick, values: [new, shipped, shipped], nullRatio: 0.05, edgeClass: legacy-null-status}

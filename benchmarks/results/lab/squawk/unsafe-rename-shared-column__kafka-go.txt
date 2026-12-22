@@ -1,0 +1,5 @@
+/data/unsafe-rename-shared-column__kafka-go.sql:2:0: warning: require-lock-timeout missing `set lock_timeout` before potentially slow `access exclusive` lock operations
+/data/unsafe-rename-shared-column__kafka-go.sql:2:0: warning: require-statement-timeout missing `set statement_timeout` before potentially slow operations
+/data/unsafe-rename-shared-column__kafka-go.sql:4:19: warning: renaming-column renaming a column may break existing clients
+/data/unsafe-rename-shared-column__kafka-go.sql:7:19: warning: ban-drop-column dropping a column may break existing clients
+exit 1

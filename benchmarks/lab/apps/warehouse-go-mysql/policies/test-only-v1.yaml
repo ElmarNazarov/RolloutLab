@@ -1,0 +1,11 @@
+apiVersion: rolloutlab.io/v1
+kind: Policy
+id: test-only-v1
+network: {egress: deny}
+runtimes: [compose-mysql]
+gate: {mode: strict, unknownIsFailure: true}
+recovery: {requireRollbackTested: true, allowForwardOnly: false}
+ai: {provider: "off"}
+limits: {maxWallSeconds: 1800, maxParallelLabs: 2, maxCandidateRuns: 2, maxConcurrentCampaigns: 2}
+requiredApprovals: [recipes, invariants]
+retention: {evidenceDays: 30, rawDays: 7, auditDays: 90}

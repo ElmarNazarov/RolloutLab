@@ -1,0 +1,6 @@
+/data/alt-oss-not-null-backfill__oss-umami.sql:6:0: warning: require-lock-timeout missing `set lock_timeout` before potentially slow `access exclusive` lock operations
+/data/alt-oss-not-null-backfill__oss-umami.sql:6:0: warning: require-statement-timeout missing `set statement_timeout` before potentially slow operations
+/data/alt-oss-not-null-backfill__oss-umami.sql:28:52: warning: adding-not-nullable-field setting a column `not null` blocks reads while the table is scanned
+/data/alt-oss-not-null-backfill__oss-umami.sql:31:0: warning: require-concurrent-index-creation during normal index creation, table updates are blocked, but reads are still allowed
+/data/alt-oss-not-null-backfill__oss-umami.sql:34:0: warning: require-concurrent-index-creation during normal index creation, table updates are blocked, but reads are still allowed
+exit 1

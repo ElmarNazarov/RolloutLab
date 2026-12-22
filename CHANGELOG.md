@@ -69,6 +69,18 @@ All notable changes are recorded here. The project follows semantic versioning f
   wait; FIFO inside a project) instead of in project-id order (RL-NFR-08).
 - Submissions beyond a project's backlog limit (`ROLLOUTLAB_MAX_QUEUED_PER_PROJECT`, default 20) are
   refused with 429 `RESOURCE_LIMIT`, the queue status and `Retry-After` (RL-NFR-08).
+- RolloutBench lab level v1 (RL-NFR-05, RL-NFR-06, RL-T-08, RL-T-23): `internal/benchlab`,
+  `cmd/rolloutbench-lab` and `just bench-lab` (scripts/bench/lab.sh). 74 generated lab campaigns
+  (32 unsafe, 27 alternative, 15 controls) over every certified lab runtime, store and broker; expected
+  outcomes and a 24-case stratified holdout committed by SHA-256 in benchmarks/lab/manifest.json;
+  squawk, PR-author and model-on (NOT_RUN) arms; replay from signed bundles; resumable per-case
+  results; metrics for false TESTED_PASS, holdout alternatives and replay rate. First run: 74/74 as expected,
+  0 false TESTED_PASS, holdout alternatives 9/9, replay identical 74/74.
+- MySQL 8 reference project for the compose-mysql lab (benchmarks/lab/apps/warehouse-go-mysql).
+
+### Fixed
+- Inventory: a MySQL `AUTO_INCREMENT` key counts as database-generated, like a serial or identity
+  column, so writers that omit it are no longer reported incompatible with its NOT NULL (RL-FR-13).
 
 ## [0.1.0] - 2026-12-22
 
