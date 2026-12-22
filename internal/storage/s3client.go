@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"strings"
+	"time"
 
 	"github.com/minio/minio-go/v7"
 	"github.com/minio/minio-go/v7/pkg/credentials"
@@ -117,6 +118,23 @@ func (s *S3ObjectStore) List(ctx context.Context, prefix string) ([]string, erro
 		out = append(out, o.Key)
 	}
 	return out, nil
+}
+
+// WaitS3ObjectStore retries NewS3ObjectStore until it succeeds or wait elapses (a server that is
+// still starting, as in the Docker-level tests).
+func WaitS3ObjectStore(ctx context.Context, cfg S3Config, wait time.Duration) (*S3ObjectStore, error) {
+	deadline := time.Now().Add(wait)
+	for {
+		s, err := NewS3ObjectStore(ctx, cfg)
+		if err == nil || time.Now().After(deadline) {
+			return s, err
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(time.Second):
+		}
+	}
 }
 
 var _ ObjectStore = (*S3ObjectStore)(nil)

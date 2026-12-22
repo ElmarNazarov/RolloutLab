@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/rolloutlab/rolloutlab/internal/domain"
 )
@@ -178,15 +179,16 @@ func TestS3CASMinIO(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	missing := cfg
-	missing.Bucket = "rolloutlab-missing-bucket"
-	if _, err := NewS3ObjectStore(ctx, missing); err == nil {
-		t.Fatal("a missing bucket must fail start-up without CREATE_BUCKET")
-	}
 	cfg.CreateBucket = true
-	obj, err := NewS3ObjectStore(ctx, cfg)
+	obj, err := WaitS3ObjectStore(ctx, cfg, 60*time.Second)
 	if err != nil {
 		t.Fatal(err)
+	}
+	missing := cfg
+	missing.Bucket = "rolloutlab-missing-bucket"
+	missing.CreateBucket = false
+	if _, err := NewS3ObjectStore(ctx, missing); err == nil || !strings.Contains(err.Error(), "does not exist") {
+		t.Fatalf("a missing bucket must fail start-up without CREATE_BUCKET: %v", err)
 	}
 	c := NewS3CAS(obj, cfg.Prefix, t.TempDir())
 	payload := bytes.Repeat([]byte("rolloutlab evidence "), 1<<16) // 1.25 MiB
