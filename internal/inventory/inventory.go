@@ -160,6 +160,16 @@ func sortedSet(m map[string]bool) []string {
 	return out
 }
 
+// sortedKeys returns the keys of a map in ascending order.
+func sortedKeys[V any](m map[string]V) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
+}
+
 var hostRe = regexp.MustCompile(`(?:@|//)([a-z0-9][a-z0-9_-]*)(?::\d+)?(?:/|$)`)
 
 // Build constructs the inventory for a resolved release.
@@ -533,7 +543,10 @@ func Build(reg *releases.Registry, spec releases.ReleaseSpec, opt Options) (*Inv
 				scanned[svc.Name+"@"+side.version] = true
 			}
 			approvedDB := false
-			for id, c := range reg.Contracts {
+			// Contracts are visited in id order: the registry holds them in a map, and the order of
+			// provenance and of same-channel declarations is part of the canonical IR (RL-NFR-05).
+			for _, id := range sortedKeys(reg.Contracts) {
+				c := reg.Contracts[id]
 				if c.Service != svc.Name || !versionMatches(c.ServiceVersion, side.version, svc) {
 					continue
 				}
@@ -573,7 +586,8 @@ func Build(reg *releases.Registry, spec releases.ReleaseSpec, opt Options) (*Inv
 				unknown("service:"+svc.Name+"@"+side.version, "dynamic SQL at "+strings.Join(vu.Dynamic, ", ")+": usage unknown until an approved db contract is supplied")
 			}
 			vu.Requires, vu.Forbids, vu.Invalidates = sortedSet(req), sortedSet(forb), sortedSet(inval)
-			sort.Slice(vu.Channels, func(i, j int) bool { return vu.Channels[i].Channel < vu.Channels[j].Channel })
+			// Stable: two approved contracts declaring one channel keep their contract id order.
+			sort.SliceStable(vu.Channels, func(i, j int) bool { return vu.Channels[i].Channel < vu.Channels[j].Channel })
 			inv.Usage = append(inv.Usage, vu)
 		}
 	}
