@@ -65,6 +65,26 @@ worker:
     keepControlPlaneOffLabNodes: true
   nodeSelector: {}
   tolerations: []
+# Prometheus metrics (RL-NFR-08, §13): API and worker pods serve /metrics on metrics.port
+# (queue depth and wait per project, running campaigns, admission refusals, budgets, leases,
+# artifact integrity). The exposition carries project ids and counters, never payloads or secrets.
+metrics:
+  enabled: false
+  port: 9480
+  # Namespaces whose pods may scrape the metrics port (NetworkPolicy ingress), e.g.
+  # {kubernetes.io/metadata.name: monitoring}. Empty: only pods of this release reach it.
+  scraperNamespaceSelector: {}
+  # prometheus-operator resources; they need its CRDs (monitoring.coreos.com/v1).
+  serviceMonitor:
+    enabled: false
+    interval: 30s
+    labels: {}   # e.g. {release: kube-prometheus-stack} to match your Prometheus' selector
+  prometheusRule:
+    enabled: false
+    labels: {}
+# Per-project backlog of campaigns waiting for a worker; beyond it submissions get HTTP 429 with the
+# queue status (RL-NFR-08). Empty: the built-in default (20).
+maxQueuedPerProject: ""
 operator:
   enabled: false
   serverURL: ""   # empty: the in-cluster API (https when api.tls.secretName is set, with its CA)

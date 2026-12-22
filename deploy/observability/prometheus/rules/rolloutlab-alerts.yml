@@ -1,0 +1,100 @@
+# RolloutLab Prometheus alert rules (§13 operations: candidate-run budget, queue lag, model calls,
+# leases, artifact corruption; RL-NFR-08 backlog and overload). Unit tests:
+#   promtool test rules deploy/observability/prometheus/tests/rolloutlab-alerts.test.yml
+# A copy is shipped in the Helm chart (deploy/helm/rolloutlab/files/rolloutlab-alerts.yml) for the
+# PrometheusRule toggle; CI fails when the two differ.
+#
+# Metric sources: the control plane and workers (serve/worker --metrics-listen, rolloutlab_* below)
+# and the AI suggestion helper's textfile (rolloutlab-ai suggest --metrics-file, rolloutlab_model_*),
+# collected for example by a node_exporter textfile collector. Thresholds are starting points for
+# the reference profiles, not measured service levels.
+groups:
+  - name: rolloutlab-queue
+    rules:
+      - alert: RolloutLabQueueBacklogHigh
+        expr: max by (project) (rolloutlab_queue_depth) >= on() group_left() (0.8 * max(rolloutlab_admission_queue_limit))
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: "Project {{ $labels.project }} backlog is above 80% of its admission limit"
+      - alert: RolloutLabAdmissionRejected
+        expr: sum by (project) (increase(rolloutlab_admission_rejected_total[10m])) > 0
+        labels: {severity: warning}
+        annotations:
+          summary: "Submissions to project {{ $labels.project }} are refused with 429 (backlog full)"
+      - alert: RolloutLabQueueStarvation
+        expr: max by (project) (rolloutlab_queue_oldest_wait_seconds) > 1800
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "The oldest queued campaign of project {{ $labels.project }} has waited over 30 minutes"
+      - alert: RolloutLabNoQueueProgress
+        expr: (sum(max by (project) (rolloutlab_queue_depth)) > 0) and on() (sum(max by (project) (rolloutlab_campaigns_running)) == 0)
+        for: 10m
+        labels: {severity: critical}
+        annotations:
+          summary: "Campaigns are queued but no worker holds a lease"
+  - name: rolloutlab-budget
+    rules:
+      - alert: RolloutLabBudgetExhaustion
+        expr: sum by (project, resource) (increase(rolloutlab_budget_exhausted_total[1h])) >= 3
+        labels: {severity: warning}
+        annotations:
+          summary: "Project {{ $labels.project }} exhausted its {{ $labels.resource }} budget 3 or more times in an hour"
+      - alert: RolloutLabWallBudgetNearlyUsed
+        expr: histogram_quantile(0.9, sum by (le) (rate(rolloutlab_campaign_budget_used_ratio_bucket{resource="wall_clock"}[6h]))) > 0.9
+        for: 30m
+        labels: {severity: info}
+        annotations:
+          summary: "Campaigns use over 90% of their wall-clock budget (90th percentile)"
+  - name: rolloutlab-model
+    rules:
+      - alert: RolloutLabModelBudgetExhausted
+        expr: max(rolloutlab_model_budget_exhausted) == 1
+        labels: {severity: warning}
+        annotations:
+          summary: "The AI suggestion helper skipped a model call: consented token budget exhausted"
+      - alert: RolloutLabModelTokenBudgetNearlyUsed
+        expr: max by (direction) (rolloutlab_model_tokens_used / (rolloutlab_model_token_budget > 0)) > 0.9
+        labels: {severity: info}
+        annotations:
+          summary: "The AI suggestion helper used over 90% of its {{ $labels.direction }} token budget"
+      - alert: RolloutLabModelCallErrors
+        expr: max(rolloutlab_model_calls_total{outcome="error"}) > 0
+        labels: {severity: warning}
+        annotations:
+          summary: "The last AI suggestion run had failed model calls"
+  - name: rolloutlab-leases
+    rules:
+      - alert: RolloutLabLeaseExpiryStorm
+        expr: sum(increase(rolloutlab_lease_expired_total[15m])) > 3
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "More than 3 worker leases expired in 15 minutes (workers crashing or stalling)"
+      - alert: RolloutLabLeaseStealStorm
+        expr: (sum(increase(rolloutlab_lease_steals_total[15m])) > 3) or (sum(increase(rolloutlab_lease_lost_total[15m])) > 3)
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "Campaign leases are taken over or lost repeatedly (more than 3 in 15 minutes)"
+      - alert: RolloutLabPoisonCampaign
+        expr: sum(increase(rolloutlab_campaigns_poisoned_total[1h])) > 0
+        labels: {severity: warning}
+        annotations:
+          summary: "A campaign was failed as INFRA_ERROR after its worker lease expired repeatedly"
+  - name: rolloutlab-artifacts
+    rules:
+      - alert: RolloutLabArtifactCorruption
+        expr: sum(increase(rolloutlab_artifact_integrity_failures_total[15m])) > 0
+        labels: {severity: critical}
+        annotations:
+          summary: "Artifact store content no longer matches its digest (corruption)"
+  - name: rolloutlab-health
+    rules:
+      - alert: RolloutLabMetricsDown
+        expr: up{job=~"rolloutlab.*"} == 0
+        for: 5m
+        labels: {severity: critical}
+        annotations:
+          summary: "RolloutLab metrics endpoint {{ $labels.instance }} is down"

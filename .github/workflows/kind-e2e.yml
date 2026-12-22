@@ -6,8 +6,9 @@
 # worker): every lab pod must run on the tainted lab node, rehearsals are refused without the lab
 # label or taint, a node-loss drill (docker stop of the lab node mid-campaign) must end without a pass,
 # leave no live lease and pass on retry after the node returns, and a restore drill of the metadata
-# database and state volume must leave campaigns and evidence intact (RL-NFR-12, RL-T-29). Nothing
-# is published.
+# database and state volume must leave campaigns and evidence intact (RL-NFR-12, RL-T-29).
+# Then the RL-NFR-08 k6 fairness and overload run against the chart (uploaded as the fairness-kind
+# artifact). Nothing is published.
 name: kind-e2e
 on:
   pull_request:
@@ -37,3 +38,10 @@ jobs:
           sudo install -m 0755 kind kubectl /usr/local/bin/
           rm -f kind kubectl
       - run: bash scripts/dev/kind-e2e.sh
+      # RL-NFR-08 cluster evidence: k6 fairness/overload result and the API and worker /metrics snapshots.
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fairness-kind
+          path: benchmarks/results/fairness-kind*
+          if-no-files-found: warn

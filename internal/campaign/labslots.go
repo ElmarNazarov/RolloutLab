@@ -8,6 +8,7 @@ import (
 
 	"github.com/rolloutlab/rolloutlab/internal/domain"
 	"github.com/rolloutlab/rolloutlab/internal/lab"
+	"github.com/rolloutlab/rolloutlab/internal/metrics"
 	"github.com/rolloutlab/rolloutlab/internal/storage"
 )
 
@@ -119,6 +120,7 @@ func (p *projectLabs) Up(ctx context.Context, m lab.Manifest) (*lab.Lab, error) 
 		}
 		select {
 		case <-ctx.Done():
+			p.e.Metrics.BudgetExhausted(p.project, metrics.ResourceParallelLabs)
 			return nil, domain.Wrap(domain.CodeResourceLimit, ctx.Err(), "project %s is at its maxParallelLabs (%d); no lab slot became free", p.project, p.limit)
 		case <-time.After(labSlotWait):
 		}

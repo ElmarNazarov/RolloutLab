@@ -54,6 +54,21 @@ All notable changes are recorded here. The project follows semantic versioning f
   vitest 4.1.12 and yaml 2.9.1 in the SDK and web dev dependencies (RL-NFR-19).
 - Plugin files are read through a root-scoped, size-bounded handle (RL-FR-33).
 - Python SDK `Approvable` uses the JSON key `class` (it declared `class_`).
+- Prometheus metrics on `serve`/`worker --metrics-listen`: queue depth, wait and oldest wait per
+  project, running campaigns, admission refusals, finished states, budget exhaustion and use, lease
+  acquisitions, expiries, steals and losses, poison campaigns, artifact integrity failures; model
+  call and token-budget textfile metrics from `rolloutlab-ai suggest --metrics-file` (RL-NFR-08, §13).
+- `deploy/observability`: pinned Prometheus and Grafana Compose profile, provisioned dashboard,
+  alert rules with promtool unit tests in CI; Helm `metrics.*` toggles for metrics Services,
+  ServiceMonitor and PrometheusRule.
+- k6 fairness and overload script (`benchmarks/load/fairness.js`), `scripts/bench/fairness.sh` for
+  the Compose install and a fairness step in the kind end-to-end run (RL-NFR-08).
+
+### Changed
+- Workers claim campaigns fairly across projects (fewest running, least recently served, longest
+  wait; FIFO inside a project) instead of in project-id order (RL-NFR-08).
+- Submissions beyond a project's backlog limit (`ROLLOUTLAB_MAX_QUEUED_PER_PROJECT`, default 20) are
+  refused with 429 `RESOURCE_LIMIT`, the queue status and `Retry-After` (RL-NFR-08).
 
 ## [0.1.0] - 2026-12-22
 

@@ -23,6 +23,26 @@ Current result (fixed seed 10482, 70 cases, locked holdout of 17 ids listed in t
 * controls correct: **10 / 10**
 * baseline false passes: **9 / 59** (orders that keep migration order but deploy too late)
 
+## RL-NFR-08 — fair queue and overload (`load/fairness.js`)
+
+k6 script (pinned `grafana/k6` image): 20 model-mode campaigns submitted at once, round-robin over 4
+projects, plus a noisy project that bursts 30 submissions beyond its backlog limit. It reports
+per-project queue wait (QUEUED → first stage, from each campaign's history), Jain's fairness index
+over the projects' mean waits, and the overload behaviour (every refusal must be 429
+`RESOURCE_LIMIT` with the queue fields and `Retry-After`). Thresholds: all admitted campaigns
+complete, no failed request, at least one 429 in the burst.
+
+* Compose reference install: `scripts/bench/fairness.sh` → `results/fairness.json` and
+  `results/fairness-metrics.prom` (needs a Docker socket; not yet recorded).
+* kind: last step of `scripts/dev/kind-e2e.sh` → `results/fairness-kind.json` and the API and worker
+  `/metrics` snapshots (CI artifact `fairness-kind`; not yet recorded).
+* Recorded so far, `results/fairness-local-filestore.json` (and its `/metrics` snapshot): one
+  `rolloutlab serve --worker` process on the file store (no PostgreSQL, no lab, one worker) in a
+  Linux container with 20 logical CPUs — **not** the Compose profile and not a cluster:
+  20/20 admitted campaigns completed, mean queue wait 1.6–1.9 s per project (Jain's index 0.995),
+  the noisy project's 21 admitted campaigns waited 3.8 s on average, and 9 of its 30 burst
+  submissions were refused with 429, every refusal carrying the queue status.
+
 ## RL-NFR-02 — planner latency (`results/nfr02-planner-p95.json`)
 
 `just bench-nfr02` (or `cargo test --release -p rolloutlab-planner --test nfr02_bench -- --ignored --nocapture`;
