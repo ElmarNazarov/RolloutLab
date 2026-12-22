@@ -4,6 +4,19 @@ All notable changes are recorded here. The project follows semantic versioning f
 
 ## [Unreleased]
 
+### Added
+- RL-NFR-08 fairness results on the Compose reference install (`benchmarks/results/fairness.json`)
+  and on the kind cluster (`benchmarks/results/fairness-kind.json`): 20/20 campaigns completed, Jain's
+  index 0.997 and 0.995 over the fair projects, 9 of 30 burst submissions refused with 429.
+
+### Fixed
+- The IR digest no longer depends on Go map order when several approved contracts apply to one
+  service version; conflicting channel shapes from two approved contracts are an UNKNOWN instead of
+  a silent last-wins choice (RL-NFR-05, RL-FR-10).
+- `scripts/compose-init.sh`, `compose-smoke.sh` and `bench/fairness.sh` on Git Bash for Windows: the
+  health probe no longer uses `curl -o /dev/null`, which fails under `MSYS_NO_PATHCONV=1`, and the
+  fairness output directory is mounted by its Windows path.
+
 ## [0.1.1] - 2026-12-22
 
 ### Security

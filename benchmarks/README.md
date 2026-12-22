@@ -33,10 +33,16 @@ over the projects' mean waits, and the overload behaviour (every refusal must be
 complete, no failed request, at least one 429 in the burst.
 
 * Compose reference install: `scripts/bench/fairness.sh` → `results/fairness.json` and
-  `results/fairness-metrics.prom` (needs a Docker socket; not yet recorded).
+  `results/fairness-metrics.prom`. Run `compose-20261222T162743Z` (PostgreSQL metadata, one in-process
+  worker, 20 logical CPUs): 20/20 admitted campaigns completed, mean queue wait 0.64–0.74 s per fair
+  project (Jain's index 0.997, max/min 1.16), the noisy project's 21 admitted campaigns waited 1.2 s on
+  average, 9 of its 30 burst submissions were refused with 429, every refusal carrying the queue status.
 * kind: last step of `scripts/dev/kind-e2e.sh` → `results/fairness-kind.json` and the API and worker
-  `/metrics` snapshots (CI artifact `fairness-kind`; not yet recorded).
-* Recorded so far, `results/fairness-local-filestore.json` (and its `/metrics` snapshot): one
+  `/metrics` snapshots (CI artifact `fairness-kind` of workflow run 51043144428, run
+  `kind-20261222T112735Z`: Helm chart, 3 nodes, 1 API and 1 worker pod): 20/20 completed, mean queue
+  wait 0.29–0.34 s per fair project (Jain's index 0.995, max/min 1.19), 9 of 30 burst submissions
+  refused with 429 carrying the queue status.
+* Earlier, `results/fairness-local-filestore.json` (and its `/metrics` snapshot): one
   `rolloutlab serve --worker` process on the file store (no PostgreSQL, no lab, one worker) in a
   Linux container with 20 logical CPUs — **not** the Compose profile and not a cluster:
   20/20 admitted campaigns completed, mean queue wait 1.6–1.9 s per project (Jain's index 0.995),
