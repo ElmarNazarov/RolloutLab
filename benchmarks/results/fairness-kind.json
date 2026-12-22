@@ -1,0 +1,121 @@
+{
+  "requirement": "RL-NFR-08",
+  "profile": "kind cluster rolloutlab-e2e (Helm chart, PostgreSQL metadata, 1 API pod, 1 worker pod, model-mode campaigns); nodes: rolloutlab-e2e-control-plane(4 cpu, 16366600Ki) rolloutlab-e2e-worker(4 cpu, 16366600Ki) rolloutlab-e2e-worker2(4 cpu, 16366600Ki) ; host: Linux 7.0.0-1024-azure x86_64",
+  "runId": "kind-20261222T112735Z",
+  "generatedAt": "2026-12-22T11:27:41.912Z",
+  "startedAt": "2026-12-22T11:27:39.591Z",
+  "mode": "model",
+  "projects": 4,
+  "campaigns": 20,
+  "admitted": 20,
+  "completed": 20,
+  "notCompleted": 0,
+  "perProject": [
+    {
+      "project": "fair-p0",
+      "noisy": false,
+      "measuredCampaigns": 5,
+      "queueWaitMs": {
+        "avg": 286.6,
+        "med": 296,
+        "p95": 463.79999999999995,
+        "max": 483
+      },
+      "endToEndMs": {
+        "avg": 329.4,
+        "med": 341,
+        "p95": 504.2,
+        "max": 523
+      }
+    },
+    {
+      "project": "fair-p1",
+      "noisy": false,
+      "measuredCampaigns": 5,
+      "queueWaitMs": {
+        "avg": 307.6,
+        "med": 311,
+        "p95": 473.2,
+        "max": 489
+      },
+      "endToEndMs": {
+        "avg": 352.4,
+        "med": 361,
+        "p95": 521.4,
+        "max": 540
+      }
+    },
+    {
+      "project": "fair-p2",
+      "noisy": false,
+      "measuredCampaigns": 5,
+      "queueWaitMs": {
+        "avg": 337.8,
+        "med": 340,
+        "p95": 504.4,
+        "max": 523
+      },
+      "endToEndMs": {
+        "avg": 377.2,
+        "med": 385,
+        "p95": 541.2,
+        "max": 559
+      }
+    },
+    {
+      "project": "fair-p3",
+      "noisy": false,
+      "measuredCampaigns": 5,
+      "queueWaitMs": {
+        "avg": 341.4,
+        "med": 342,
+        "p95": 511.4,
+        "max": 530
+      },
+      "endToEndMs": {
+        "avg": 384.2,
+        "med": 380,
+        "p95": 547.6,
+        "max": 566
+      }
+    },
+    {
+      "project": "fair-noisy",
+      "noisy": true,
+      "measuredCampaigns": 21,
+      "queueWaitMs": {
+        "avg": 625.3809523809524,
+        "med": 656,
+        "p95": 803,
+        "max": 815
+      },
+      "endToEndMs": {
+        "avg": 658.7619047619048,
+        "med": 681,
+        "p95": 826,
+        "max": 838
+      }
+    }
+  ],
+  "fairness": {
+    "metric": "Jain's index over per-project mean queue wait (1 = equal waits)",
+    "jainIndexFairProjects": 0.9950095002671937,
+    "jainIndexAllProjects": 0.9030112039786301,
+    "maxToMinMeanWaitFairProjects": 1.1912072575017445
+  },
+  "overload": {
+    "project": "fair-noisy",
+    "burst": 30,
+    "admitted": 21,
+    "rejected429": 9,
+    "admittedCompleted": 21,
+    "refusalsWithoutQueueStatus": 0,
+    "otherStatuses": 0
+  },
+  "http": {
+    "requests": 188,
+    "failedRate": 0
+  },
+  "checksPassRate": 1,
+  "thresholdsOk": true
+}

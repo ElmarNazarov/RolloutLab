@@ -45,11 +45,12 @@ echo "Docker socket group inside containers: $DOCKER_GID"
 
 docker compose "${files[@]}" up -d --build
 # Wait for the API/worker container to be running and serving before checking the lab, so a slow
-# start is not misreported as a Docker socket group problem.
+# start is not misreported as a Docker socket group problem. The body goes to the shell's /dev/null:
+# with MSYS_NO_PATHCONV=1 (Git Bash on Windows) `curl -o /dev/null` cannot write and always fails.
 ready=""
 for _ in $(seq 1 60); do
   if [ -n "$(docker compose "${files[@]}" ps --status running -q rolloutlab 2>/dev/null)" ] &&
-    { ! command -v curl >/dev/null || curl -fsS -o /dev/null http://127.0.0.1:8480/healthz 2>/dev/null; }; then
+    { ! command -v curl >/dev/null || curl -fsS http://127.0.0.1:8480/healthz >/dev/null 2>&1; }; then
     ready=1
     break
   fi
