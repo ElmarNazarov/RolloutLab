@@ -23,7 +23,7 @@ root on that host. Use it only on your own machine with repositories you trust.
 
 <!-- ci:run -->
 ```sh
-VERSION=0.1.0
+VERSION=0.1.1
 BASE="https://github.com/ElmarNazarov/RolloutLab/releases/download/v$VERSION"
 IDENTITY="https://github.com/ElmarNazarov/RolloutLab/.github/workflows/release.yml@refs/tags/v$VERSION"
 ISSUER="https://token.actions.githubusercontent.com"
@@ -85,7 +85,7 @@ the example's Docker builds in step 6.
 ```sh
 curl -fsSL "https://github.com/ElmarNazarov/RolloutLab/archive/refs/tags/v$VERSION.tar.gz" | tar -xz
 cd "RolloutLab-$VERSION/deploy/compose"
-# The 0.1.0 Compose file names the control-plane image rolloutlab/rolloutlab:dev.
+# The Compose file names the control-plane image rolloutlab/rolloutlab:dev by default.
 docker tag "$IMAGE" rolloutlab/rolloutlab:dev
 mkdir -p secrets registries
 chmod 700 secrets
