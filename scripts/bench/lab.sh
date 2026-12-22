@@ -59,9 +59,11 @@ done
 echo "== lab campaigns (resumable)"
 docker_version=$(docker version --format '{{.Server.Version}}' 2>/dev/null || true)
 IFS='|' read -r docker_cpus docker_mem docker_os < <(docker info --format '{{.NCPU}}|{{.MemTotal}}|{{.OperatingSystem}}' 2>/dev/null || echo "||")
-gorun -v /var/run/docker.sock:/var/run/docker.sock \
+# Engine state (CAS, signing key, bundles for replays after a restart) lives in a named volume, on
+# a Linux filesystem, so a resumed run can still replay earlier campaigns.
+gorun -v /var/run/docker.sock:/var/run/docker.sock -v rl-bench-lab-state:/state \
   -e ROLLOUTLAB_PLANNER=/src/bin/linux/rolloutlab-planner -e ROLLOUTLAB_LABPROXY=/src/bin/linux/rolloutlab-labproxy \
   -e ROLLOUTLAB_BENCH_DOCKER_VERSION="$docker_version" -e ROLLOUTLAB_BENCH_DOCKER_CPUS="$docker_cpus" \
   -e ROLLOUTLAB_BENCH_DOCKER_MEMORY="$docker_mem" -e ROLLOUTLAB_BENCH_DOCKER_OS="$docker_os" \
   -e ROLLOUTLAB_BENCH_SETUP_SECONDS="$setup_seconds" -e ROLLOUTLAB_BENCH_GIT_COMMIT="$(git rev-parse HEAD 2>/dev/null || true)" \
-  "$GO_IMAGE" sh -c 'go build -trimpath -o bin/linux/rolloutlab-labproxy ./cmd/labproxy && exec go run ./cmd/rolloutbench-lab -out '"$OUT"' -replays '"${REPLAYS:-1}"' -campaign-timeout '"${CAMPAIGN_TIMEOUT:-45}"' "$@"' sh "$@"
+  "$GO_IMAGE" sh -c 'go build -trimpath -o bin/linux/rolloutlab-labproxy ./cmd/labproxy && exec go run ./cmd/rolloutbench-lab -out '"$OUT"' -state /state -replays '"${REPLAYS:-1}"' -campaign-timeout '"${CAMPAIGN_TIMEOUT:-45}"' "$@"' sh "$@"

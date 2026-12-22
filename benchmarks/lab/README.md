@@ -136,4 +136,6 @@ CPUs/memory), git commit, replays per campaign and the AI budget fields.
 - `scripts/bench/lab.sh` — the entry point (`just bench-lab`)
 - `benchmarks/lab/manifest.json` — expected outcomes and holdout commitment
 - `benchmarks/lab/apps/warehouse-go-mysql/` — the MySQL reference project (Go, `database/sql`)
-- `benchmarks/results/lab/` — results (`cases/`, `sql/`, `squawk/`, summary); `.state/` is local only
+- `benchmarks/results/lab/` — results (`cases/`, `sql/`, `squawk/`, summary)
+- Docker volume `rl-bench-lab-state` — engine state of the run (CAS, signing key, bundles); remove it
+  together with `benchmarks/results/lab/cases/` to start from scratch
