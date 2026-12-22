@@ -1,0 +1,13 @@
+# Prometheus configuration of the observability Compose profile (RL-NFR-08, §13).
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+rule_files:
+  - /etc/prometheus/rules/*.yml
+scrape_configs:
+  # Control plane with its in-process worker (serve --metrics-listen 0.0.0.0:9480, control network only).
+  - job_name: rolloutlab
+    static_configs:
+      - targets: ["rolloutlab:9480"]
+  # The AI suggestion helper writes rolloutlab_model_* to a textfile (rolloutlab-ai suggest
+  # --metrics-file); collect it with a node_exporter textfile collector and add that target here.

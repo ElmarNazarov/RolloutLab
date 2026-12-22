@@ -32,10 +32,14 @@ services:
     build: {context: ../.., dockerfile: deploy/docker/Dockerfile}
     # ROLLOUTLAB_IMAGE runs a verified release image by digest instead (docs/guides/install.md).
     image: ${ROLLOUTLAB_IMAGE:-rolloutlab/rolloutlab:dev}
-    command: ["serve", "--listen", "0.0.0.0:8480", "--plaintext-behind-proxy", "--worker"]
+    # /metrics on 9480 is reachable on the control network only (not published); the observability
+    # profile (deploy/observability/compose.yaml) scrapes it (RL-NFR-08, §13).
+    command: ["serve", "--listen", "0.0.0.0:8480", "--plaintext-behind-proxy", "--worker", "--metrics-listen", "0.0.0.0:9480"]
     environment:
       ROLLOUTLAB_DATABASE_URL_FILE: /run/secrets/metadata_dsn
       ROLLOUTLAB_REGISTRY_ROOTS: /registries:/opt/rolloutlab/examples
+      # Per-project backlog of campaigns waiting for a worker; beyond it submissions get 429 (RL-NFR-08).
+      ROLLOUTLAB_MAX_QUEUED_PER_PROJECT: ${ROLLOUTLAB_MAX_QUEUED_PER_PROJECT:-20}
     secrets: [metadata_dsn]
     # uid 10001 joins the group owning the Docker socket (set by scripts/compose-init.sh). The
     # gid-0 fallback only matches Docker Desktop; on Linux hosts set DOCKER_GID explicitly.
