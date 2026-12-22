@@ -65,12 +65,28 @@ helm upgrade --install rolloutlab deploy/helm/rolloutlab -n rolloutlab --create-
   through the RoleBinding it creates in each lab namespace. A ValidatingAdmissionPolicy denies this
   account any namespace that is not `rl-*` with restricted Pod Security and any other RoleBinding.
   `worker.kube.apiServerCIDRs` (required) opens worker egress to the API server endpoints only;
-  `worker.kube.labNodeSelector` keeps lab pods on dedicated lab nodes; `worker.kube.imageUsers`
+  `worker.kube.labNodeSelector` keeps lab pods on dedicated lab nodes (see *Dedicated lab nodes*
+  below); `worker.kube.imageUsers`
   sets the numeric user per infrastructure image (default 999:999). Use a dedicated lab cluster or
   lab nodes, never a production cluster. Delay faults use the lab delay proxy (ADR 0007) as a
   restricted pod running `rolloutlab-labproxy` from the RolloutLab image (`ROLLOUTLAB_KUBE_PROXY_IMAGE`,
   set by the chart); stall faults are `UNSUPPORTED` on the kube lab (the Kubernetes API cannot pause a
   pod); timeouts (partition) and kills are supported.
+* Dedicated lab nodes (specification sections 11 and 13: a Kubernetes namespace alone is not a
+  security boundary). Label and taint a pool of sandbox nodes
+  (`kubectl label node <n> rolloutlab.io/lab=true`, `kubectl taint node <n> rolloutlab.io/lab=true:NoSchedule`)
+  and set `worker.kube.labNodeSelector`, `worker.kube.labTolerations` (a key is required) and
+  `worker.kube.requireDedicatedNodes: true` (`deploy/kind/values-lab-nodes.yaml` is the kind
+  example). Every lab, delay proxy and migration runner pod then carries the selector and
+  tolerations; the worker refuses a lab before creating anything when no node carries the labels,
+  when a labelled node is not tainted for the lab, or when no lab node is Ready, and refuses a lab pod
+  the scheduler bound elsewhere. Refusals are recorded as infrastructure errors (`INFRA_ERROR`), never
+  as a pass. `worker.kube.keepControlPlaneOffLabNodes` (default true) gives the API, worker,
+  operator and web pods a required anti-affinity to the lab nodes. The worker reads nodes (get, list)
+  and the kubelet heartbeat leases in `kube-node-lease` (get) to check lab nodes and detect a lost
+  lab node: lab pods tolerate a lost node for 30 s, an exec into a pod whose node is not Ready ends,
+  and a failed run on a lost node is `INFRA_ERROR`. After the node returns, `rolloutlab retry
+  <campaign>` re-runs an `INFRA_ERROR` campaign as a new attempt with the same inputs.
 * TLS: `api.tls.secretName` names a `kubernetes.io/tls` Secret; the API then serves HTTPS itself
   (`--tls-cert/--tls-key`, HTTPS probes). The in-cluster web UI and operator then use
   `https://rolloutlab-api:8480` and trust the CA in key `api.tls.caKey` of that Secret (default

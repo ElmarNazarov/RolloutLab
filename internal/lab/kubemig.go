@@ -51,13 +51,7 @@ func kubeRunnerPod(m Manifest, job ToolJob, name string, o KubeOptions) obj {
 			{"name": "tmp", "emptyDir": obj{"medium": "Memory", "sizeLimit": fmt.Sprintf("%dMi", DefaultTmpfsMB/4)}},
 			{"name": "work", "emptyDir": obj{"medium": "Memory", "sizeLimit": fmt.Sprintf("%dMi", DefaultTmpfsMB)}},
 		}}
-	if len(o.NodeSelector) > 0 {
-		sel := obj{}
-		for k, v := range o.NodeSelector {
-			sel[k] = v
-		}
-		spec["nodeSelector"] = sel
-	}
+	o.placePod(spec)
 	return obj{"apiVersion": "v1", "kind": "Pod",
 		"metadata": obj{"name": name, "namespace": KubeNamespace(m.LabID), "annotations": obj{LabelLab: m.LabID},
 			"labels": obj{LabelLab: kubeLabelValue(m.LabID), LabelRole: "migration", LabelPod: name}},

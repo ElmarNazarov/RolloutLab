@@ -3,6 +3,7 @@ package lab
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"regexp"
@@ -72,6 +73,19 @@ func KubeOptionsFromEnv(getenv func(string) string) (KubeOptions, error) {
 	}
 	if o.NodeSelector, err = parseLabels("ROLLOUTLAB_KUBE_NODE_SELECTOR", getenv("ROLLOUTLAB_KUBE_NODE_SELECTOR")); err != nil {
 		return o, err
+	}
+	if o.Tolerations, err = ParseTolerations(getenv("ROLLOUTLAB_KUBE_NODE_TOLERATIONS")); err != nil {
+		return o, err
+	}
+	switch v := getenv("ROLLOUTLAB_KUBE_REQUIRE_DEDICATED_NODES"); v {
+	case "", "0", "false":
+	case "1", "true":
+		o.RequireDedicatedNodes = true
+		if len(o.NodeSelector) == 0 || len(o.Tolerations) == 0 {
+			return o, domain.E(domain.CodeInvalidInput, "ROLLOUTLAB_KUBE_REQUIRE_DEDICATED_NODES needs ROLLOUTLAB_KUBE_NODE_SELECTOR and ROLLOUTLAB_KUBE_NODE_TOLERATIONS")
+		}
+	default:
+		return o, domain.E(domain.CodeInvalidInput, "ROLLOUTLAB_KUBE_REQUIRE_DEDICATED_NODES %q: want true or false", v)
 	}
 	if o.RunnerRole != "" {
 		ns, name, ok := strings.Cut(o.RunnerServiceAccount, "/")
@@ -243,6 +257,10 @@ func (k *KubeRuntime) Up(ctx context.Context, m Manifest) (*Lab, error) {
 		} else {
 			l.ProxyImage = k.Opts.ProxyImage
 		}
+	}
+	// A profile that requires dedicated sandbox nodes refuses before anything is created.
+	if err := k.checkDedicatedNodes(ctx); err != nil {
+		return nil, err
 	}
 	// Leftovers of an earlier lab with this ID are removed only once their lease expired; a live
 	// lease means another attempt may own the lab (RL-NFR-10, RL-FR-34).
@@ -445,6 +463,9 @@ func (k *KubeRuntime) waitRunning(ctx context.Context, l *Lab, name string) (str
 			return "", domain.E(domain.CodeInternal, "%s: %v%s", name, err, k.logTail(ctx, l.Network, name))
 		}
 		if p.Status.Phase == corev1.PodRunning && p.Status.PodIP != "" {
+			if err := k.checkPlacement(ctx, p); err != nil {
+				return "", err
+			}
 			return p.Status.PodIP, nil
 		}
 		if time.Now().After(deadline) {
@@ -610,7 +631,51 @@ func (k *KubeRuntime) Exec(ctx context.Context, l *Lab, in *Instance, argv []str
 	if !strings.HasPrefix(l.Network, "rl-") {
 		return nil, domain.E(domain.CodePolicyDenied, "refusing exec outside a lab namespace")
 	}
-	return k.Executor.Exec(ctx, l.Network, in.ID, "main", argv, stdin)
+	// A pod on a node that stops reporting never answers: the exec stream would hang until TCP gives
+	// up. The exec is watched and ended as an infrastructure error once the pod or its node is lost
+	// (RL-T-29).
+	ectx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	go k.watchExec(ectx, cancel, l.Network, in.ID)
+	r, err := k.Executor.Exec(ectx, l.Network, in.ID, "main", argv, stdin)
+	if cause := context.Cause(ectx); err != nil && ctx.Err() == nil && cause != nil && !errors.Is(cause, context.Canceled) {
+		return nil, cause
+	}
+	return r, err
+}
+
+// execWatchInterval is how often a running exec checks that its pod and the pod's node are alive.
+var execWatchInterval = 5 * time.Second
+
+// watchExec cancels an exec when its pod is gone, stopped running or its node is not Ready.
+func (k *KubeRuntime) watchExec(ctx context.Context, cancel context.CancelCauseFunc, ns, pod string) {
+	t := time.NewTicker(execWatchInterval)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+		p, err := k.Client.CoreV1().Pods(ns).Get(ctx, pod, metav1.GetOptions{})
+		switch {
+		case apierrors.IsNotFound(err):
+			cancel(domain.E(domain.CodeInconclusive, "lab pod %s lost during exec (pod gone)", pod))
+			return
+		case err != nil:
+			continue
+		case p.DeletionTimestamp != nil || p.Status.Phase != corev1.PodRunning:
+			cancel(domain.E(domain.CodeInconclusive, "lab pod %s lost during exec (phase %s%s)", pod, p.Status.Phase, statusReason(p)))
+			return
+		case p.Spec.NodeName == "":
+			continue
+		}
+		n, err := k.Client.CoreV1().Nodes().Get(ctx, p.Spec.NodeName, metav1.GetOptions{})
+		if err == nil && !nodeHealthy(n) {
+			cancel(domain.E(domain.CodeInconclusive, "lab pod %s lost during exec (node %s not Ready)", pod, n.Name))
+			return
+		}
+	}
 }
 
 func (k *KubeRuntime) podLogs(ctx context.Context, ns, pod string, lines int64) (string, error) {

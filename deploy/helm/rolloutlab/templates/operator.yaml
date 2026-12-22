@@ -34,6 +34,7 @@ spec:
     metadata: {labels: {app.kubernetes.io/name: rolloutlab-operator, app.kubernetes.io/part-of: rolloutlab}}
     spec:
       serviceAccountName: rolloutlab-operator
+      {{- include "rl.avoidLabNodes" . | nindent 6 }}
       containers:
         - name: operator
           image: {{ include "rl.image" . }}

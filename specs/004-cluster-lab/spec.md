@@ -31,6 +31,24 @@
    apache/kafka broker, Memcached and delay and stall faults on the API
    (`deploy/kind/rehearsal-faults`), requiring `TESTED_PASS`, both proxy modes in the traces and at
    least one proxy pod.
+9. **Dedicated lab nodes.** Helm `worker.kube.labNodeSelector`, `labTolerations` and
+   `requireDedicatedNodes` keep every lab pod (lab, delay proxy and migration runner pods) on a pool
+   of labelled and tainted sandbox nodes (`rolloutlab.io/lab=true`, taint `rolloutlab.io/lab=true:NoSchedule`);
+   API, worker, operator and web pods get a required anti-affinity to those nodes
+   (`keepControlPlaneOffLabNodes`). The kind cluster (`deploy/kind/kind-config.yaml`) has a control
+   plane, one such lab node and one general worker; `kind-e2e.sh` fails unless every lab pod of the
+   kind tests and rehearsals ran on the lab node and no control-plane pod did.
+10. **Node loss (RL-T-29).** Lab pods tolerate a lost node for only 30 s; an exec into a pod whose node
+    is not Ready ends as an infrastructure error; when a trace did not pass, the session checks the
+    lab (pods gone, stopped or on a node that is not Ready, kubelet heartbeat lease stale for 40 s) and
+    records the loss as an infrastructure error, so a failure caused by a lost node is `INFRA_ERROR`,
+    never a finding or a pass. `kind-e2e.sh` stops the lab node container mid-campaign, requires a
+    non-pass outcome naming the lost node and no live lease, restarts the node, requires the lab
+    namespaces to be cleaned up and `rolloutlab retry` of the campaign to end `TESTED_PASS`.
+11. **Restore drill on kind.** `kind-e2e.sh` backs up the metadata database (`pg_dump -Fc`) and the
+    state volume (CAS, signing key), deletes the database and empties the volume, restores both,
+    restarts the control plane and requires the campaigns, verdicts, matrix and bundle to be identical
+    and the pre-disaster bundle to be valid and trusted.
 
 ## Deny and edge cases
 
@@ -61,10 +79,20 @@
 - The worker service account cannot create a namespace outside `rl-*` or without restricted Pod
   Security, nor bind any other role (admission policy); cluster-wide it holds no pod or exec rights.
 - The Helm chart refuses `worker.labMode: kube` without `worker.kube.apiServerCIDRs` or with 0.0.0.0/0.
+- A Kubernetes namespace alone is not a security boundary (specification section 11). With
+  `requireDedicatedNodes` the runner refuses a lab before creating anything (`UNSUPPORTED`) when no
+  node carries the lab labels, when a labelled node has no NoSchedule/NoExecute taint the lab tolerates
+  (other workloads could share it), or when the selector or tolerations are not configured; it is
+  `INCONCLUSIVE` when no dedicated node is Ready. A lab pod the scheduler binds to any other node is
+  refused and removed and the lab torn down. Each refusal is an infrastructure outcome of the run, never
+  a pass. The chart refuses `requireDedicatedNodes` without selector and tolerations and a toleration
+  without a key (it would tolerate every taint).
 
 ## Non-goals
 
-- Dedicated (non-kind) cluster certification; node loss drills (RL-T-29 gap).
+- Dedicated (non-kind) cluster certification: placement, node loss and restore are proved on a
+  multi-node kind cluster only (RL-T-29 gap for a real cluster: other CNIs, cloud node pools, real node
+  failure modes and production-sized restores).
 - Pausing pods (stall goes through the proxy instead); discovering image VOLUMEs through the Kubernetes
   API (they come from the pin); `noexec` lab volumes; migration runners (Alembic, Flyway) in the kube
   lab.

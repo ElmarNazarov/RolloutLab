@@ -24,4 +24,7 @@
 | T13 | Helm kube profile | ci.yml job `deploy-config` (helm template, refusal without API CIDRs) |
 | T14b | Result records the lab runtime; kind e2e requires kube and a created/deleted lab namespace | internal/campaign/labruntime_test.go::TestResultRecordsLabRuntime, scripts/dev/kind-e2e.sh |
 | T14 | Kind end-to-end, TESTED_PASS | scripts/dev/kind-e2e.sh, workflow `kind-e2e` |
+| T16 | Dedicated lab nodes: tolerations, placement on every pod, refusal without dedicated nodes, refusal of a pod on a shared node, env and Helm profile | internal/lab/labnodes_test.go::TestParseTolerations, internal/lab/labnodes_test.go::TestKubeOptionsDedicatedNodesFromEnv, internal/lab/labnodes_test.go::TestKubeLabPodsCarryPlacement, internal/lab/labnodes_test.go::TestKubeRuntimeRequiresDedicatedNodes, internal/lab/labnodes_test.go::TestKubeRuntimeRefusesPodOnSharedNode, ci.yml job `deploy-config` |
+| T17 | Lost lab pods: detection, exec watch, infrastructure error in the trace, retry command | internal/lab/labnodes_test.go::TestKubeRuntimeLabLost, internal/lab/labnodes_test.go::TestKubeExecEndsWhenNodeLost, internal/rehearsal/lablost_test.go::TestSessionCloseRecordsLostLab, internal/cli/retry_test.go::TestRetryOnlyFailedCampaigns |
+| T18 | Multi-node kind: placement, refusals, node-loss drill, restore drill | internal/lab/kind_test.go::TestKindDedicatedLabNodes, scripts/dev/kind-e2e.sh, workflow `kind-e2e` |
 | T15 | Docs and traceability | scripts/spec/check.py |
