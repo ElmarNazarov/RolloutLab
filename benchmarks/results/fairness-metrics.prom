@@ -1,0 +1,137 @@
+# HELP rolloutlab_admission_queue_limit Per-project backlog limit (queued campaigns) enforced at submission.
+# TYPE rolloutlab_admission_queue_limit gauge
+rolloutlab_admission_queue_limit 20
+# HELP rolloutlab_admission_rejected_total Campaign submissions refused with RESOURCE_LIMIT (HTTP 429) because the project backlog is full.
+# TYPE rolloutlab_admission_rejected_total counter
+rolloutlab_admission_rejected_total{project="fair-noisy",reason="queue_full"} 9
+# HELP rolloutlab_artifact_integrity_failures_total Artifact store reads whose content no longer matched its digest (corruption).
+# TYPE rolloutlab_artifact_integrity_failures_total counter
+rolloutlab_artifact_integrity_failures_total{op="get"} 0
+# HELP rolloutlab_budget_exhausted_total Campaign budget exhaustions by resource (wall_clock ends the campaign BUDGET_EXHAUSTED; parallel_labs: no lab slot became free).
+# TYPE rolloutlab_budget_exhausted_total counter
+# HELP rolloutlab_build_info RolloutLab build; the value is always 1.
+# TYPE rolloutlab_build_info gauge
+rolloutlab_build_info{version="0.1.1"} 1
+# HELP rolloutlab_campaign_budget_used_ratio Share of a campaign's budget used when it ended (1 = all of it).
+# TYPE rolloutlab_campaign_budget_used_ratio histogram
+rolloutlab_campaign_budget_used_ratio_bucket{resource="wall_clock",le="0.1"} 46
+rolloutlab_campaign_budget_used_ratio_bucket{resource="wall_clock",le="0.25"} 46
+rolloutlab_campaign_budget_used_ratio_bucket{resource="wall_clock",le="0.5"} 46
+rolloutlab_campaign_budget_used_ratio_bucket{resource="wall_clock",le="0.75"} 46
+rolloutlab_campaign_budget_used_ratio_bucket{resource="wall_clock",le="0.9"} 46
+rolloutlab_campaign_budget_used_ratio_bucket{resource="wall_clock",le="1"} 46
+rolloutlab_campaign_budget_used_ratio_bucket{resource="wall_clock",le="+Inf"} 46
+rolloutlab_campaign_budget_used_ratio_sum{resource="wall_clock"} 0.0005372634394444444
+rolloutlab_campaign_budget_used_ratio_count{resource="wall_clock"} 46
+# HELP rolloutlab_campaigns_finished_total Campaigns that reached a terminal state.
+# TYPE rolloutlab_campaigns_finished_total counter
+rolloutlab_campaigns_finished_total{project="fair-noisy",state="COMPLETED"} 22
+rolloutlab_campaigns_finished_total{project="fair-p0",state="COMPLETED"} 6
+rolloutlab_campaigns_finished_total{project="fair-p1",state="COMPLETED"} 6
+rolloutlab_campaigns_finished_total{project="fair-p2",state="COMPLETED"} 6
+rolloutlab_campaigns_finished_total{project="fair-p3",state="COMPLETED"} 6
+# HELP rolloutlab_campaigns_poisoned_total Campaigns failed as INFRA_ERROR after their worker lease expired too often.
+# TYPE rolloutlab_campaigns_poisoned_total counter
+rolloutlab_campaigns_poisoned_total 0
+# HELP rolloutlab_campaigns_running Campaigns per project holding a live worker lease.
+# TYPE rolloutlab_campaigns_running gauge
+rolloutlab_campaigns_running{project="fair-noisy"} 0
+rolloutlab_campaigns_running{project="fair-p0"} 0
+rolloutlab_campaigns_running{project="fair-p1"} 0
+rolloutlab_campaigns_running{project="fair-p2"} 0
+rolloutlab_campaigns_running{project="fair-p3"} 0
+# HELP rolloutlab_lease_acquired_total Campaign leases taken by this worker.
+# TYPE rolloutlab_lease_acquired_total counter
+rolloutlab_lease_acquired_total{reason="queued"} 46
+rolloutlab_lease_acquired_total{reason="requeue_expired"} 0
+rolloutlab_lease_acquired_total{reason="requeue_released"} 0
+# HELP rolloutlab_lease_expired_total Expired leases of crashed workers found when claiming (each counts toward the poison cap).
+# TYPE rolloutlab_lease_expired_total counter
+rolloutlab_lease_expired_total 0
+# HELP rolloutlab_lease_lost_total Runs of this worker cancelled because their lease was lost to another worker or attempt.
+# TYPE rolloutlab_lease_lost_total counter
+rolloutlab_lease_lost_total 0
+# HELP rolloutlab_lease_steals_total Leases taken over from another worker after that worker's lease expired.
+# TYPE rolloutlab_lease_steals_total counter
+rolloutlab_lease_steals_total 0
+# HELP rolloutlab_queue_depth QUEUED campaigns per project waiting for a worker.
+# TYPE rolloutlab_queue_depth gauge
+rolloutlab_queue_depth{project="fair-noisy"} 0
+rolloutlab_queue_depth{project="fair-p0"} 0
+rolloutlab_queue_depth{project="fair-p1"} 0
+rolloutlab_queue_depth{project="fair-p2"} 0
+rolloutlab_queue_depth{project="fair-p3"} 0
+# HELP rolloutlab_queue_oldest_wait_seconds Age of the oldest queued campaign per project (starvation signal).
+# TYPE rolloutlab_queue_oldest_wait_seconds gauge
+rolloutlab_queue_oldest_wait_seconds{project="fair-noisy"} 0
+rolloutlab_queue_oldest_wait_seconds{project="fair-p0"} 0
+rolloutlab_queue_oldest_wait_seconds{project="fair-p1"} 0
+rolloutlab_queue_oldest_wait_seconds{project="fair-p2"} 0
+rolloutlab_queue_oldest_wait_seconds{project="fair-p3"} 0
+# HELP rolloutlab_queue_wait_seconds Time a campaign waited in QUEUED before a worker leased it.
+# TYPE rolloutlab_queue_wait_seconds histogram
+rolloutlab_queue_wait_seconds_bucket{project="fair-noisy",le="1"} 5
+rolloutlab_queue_wait_seconds_bucket{project="fair-noisy",le="5"} 22
+rolloutlab_queue_wait_seconds_bucket{project="fair-noisy",le="15"} 22
+rolloutlab_queue_wait_seconds_bucket{project="fair-noisy",le="30"} 22
+rolloutlab_queue_wait_seconds_bucket{project="fair-noisy",le="60"} 22
+rolloutlab_queue_wait_seconds_bucket{project="fair-noisy",le="120"} 22
+rolloutlab_queue_wait_seconds_bucket{project="fair-noisy",le="300"} 22
+rolloutlab_queue_wait_seconds_bucket{project="fair-noisy",le="600"} 22
+rolloutlab_queue_wait_seconds_bucket{project="fair-noisy",le="1800"} 22
+rolloutlab_queue_wait_seconds_bucket{project="fair-noisy",le="3600"} 22
+rolloutlab_queue_wait_seconds_bucket{project="fair-noisy",le="+Inf"} 22
+rolloutlab_queue_wait_seconds_sum{project="fair-noisy"} 25.727852717999998
+rolloutlab_queue_wait_seconds_count{project="fair-noisy"} 22
+rolloutlab_queue_wait_seconds_bucket{project="fair-p0",le="1"} 6
+rolloutlab_queue_wait_seconds_bucket{project="fair-p0",le="5"} 6
+rolloutlab_queue_wait_seconds_bucket{project="fair-p0",le="15"} 6
+rolloutlab_queue_wait_seconds_bucket{project="fair-p0",le="30"} 6
+rolloutlab_queue_wait_seconds_bucket{project="fair-p0",le="60"} 6
+rolloutlab_queue_wait_seconds_bucket{project="fair-p0",le="120"} 6
+rolloutlab_queue_wait_seconds_bucket{project="fair-p0",le="300"} 6
+rolloutlab_queue_wait_seconds_bucket{project="fair-p0",le="600"} 6
+rolloutlab_queue_wait_seconds_bucket{project="fair-p0",le="1800"} 6
+rolloutlab_queue_wait_seconds_bucket{project="fair-p0",le="3600"} 6
+rolloutlab_queue_wait_seconds_bucket{project="fair-p0",le="+Inf"} 6
+rolloutlab_queue_wait_seconds_sum{project="fair-p0"} 3.2591934420000004
+rolloutlab_queue_wait_seconds_count{project="fair-p0"} 6
+rolloutlab_queue_wait_seconds_bucket{project="fair-p1",le="1"} 6
+rolloutlab_queue_wait_seconds_bucket{project="fair-p1",le="5"} 6
+rolloutlab_queue_wait_seconds_bucket{project="fair-p1",le="15"} 6
+rolloutlab_queue_wait_seconds_bucket{project="fair-p1",le="30"} 6
+rolloutlab_queue_wait_seconds_bucket{project="fair-p1",le="60"} 6
+rolloutlab_queue_wait_seconds_bucket{project="fair-p1",le="120"} 6
+rolloutlab_queue_wait_seconds_bucket{project="fair-p1",le="300"} 6
+rolloutlab_queue_wait_seconds_bucket{project="fair-p1",le="600"} 6
+rolloutlab_queue_wait_seconds_bucket{project="fair-p1",le="1800"} 6
+rolloutlab_queue_wait_seconds_bucket{project="fair-p1",le="3600"} 6
+rolloutlab_queue_wait_seconds_bucket{project="fair-p1",le="+Inf"} 6
+rolloutlab_queue_wait_seconds_sum{project="fair-p1"} 4.207997123
+rolloutlab_queue_wait_seconds_count{project="fair-p1"} 6
+rolloutlab_queue_wait_seconds_bucket{project="fair-p2",le="1"} 5
+rolloutlab_queue_wait_seconds_bucket{project="fair-p2",le="5"} 6
+rolloutlab_queue_wait_seconds_bucket{project="fair-p2",le="15"} 6
+rolloutlab_queue_wait_seconds_bucket{project="fair-p2",le="30"} 6
+rolloutlab_queue_wait_seconds_bucket{project="fair-p2",le="60"} 6
+rolloutlab_queue_wait_seconds_bucket{project="fair-p2",le="120"} 6
+rolloutlab_queue_wait_seconds_bucket{project="fair-p2",le="300"} 6
+rolloutlab_queue_wait_seconds_bucket{project="fair-p2",le="600"} 6
+rolloutlab_queue_wait_seconds_bucket{project="fair-p2",le="1800"} 6
+rolloutlab_queue_wait_seconds_bucket{project="fair-p2",le="3600"} 6
+rolloutlab_queue_wait_seconds_bucket{project="fair-p2",le="+Inf"} 6
+rolloutlab_queue_wait_seconds_sum{project="fair-p2"} 4.166922086
+rolloutlab_queue_wait_seconds_count{project="fair-p2"} 6
+rolloutlab_queue_wait_seconds_bucket{project="fair-p3",le="1"} 5
+rolloutlab_queue_wait_seconds_bucket{project="fair-p3",le="5"} 6
+rolloutlab_queue_wait_seconds_bucket{project="fair-p3",le="15"} 6
+rolloutlab_queue_wait_seconds_bucket{project="fair-p3",le="30"} 6
+rolloutlab_queue_wait_seconds_bucket{project="fair-p3",le="60"} 6
+rolloutlab_queue_wait_seconds_bucket{project="fair-p3",le="120"} 6
+rolloutlab_queue_wait_seconds_bucket{project="fair-p3",le="300"} 6
+rolloutlab_queue_wait_seconds_bucket{project="fair-p3",le="600"} 6
+rolloutlab_queue_wait_seconds_bucket{project="fair-p3",le="1800"} 6
+rolloutlab_queue_wait_seconds_bucket{project="fair-p3",le="3600"} 6
+rolloutlab_queue_wait_seconds_bucket{project="fair-p3",le="+Inf"} 6
+rolloutlab_queue_wait_seconds_sum{project="fair-p3"} 4.125934935
+rolloutlab_queue_wait_seconds_count{project="fair-p3"} 6

@@ -24,7 +24,7 @@ bash "$ROOT/scripts/compose-init.sh"
 
 healthy=""
 for _ in $(seq 1 30); do
-  if curl -fsS -o /dev/null http://127.0.0.1:8480/healthz; then
+  if curl -fsS http://127.0.0.1:8480/healthz >/dev/null; then
     healthy=1
     break
   fi
@@ -37,7 +37,7 @@ echo "$doctor"
 # No Python or jq needed on the host: collapse the JSON and match the metadata-store check.
 flat="$(printf '%s' "$doctor" | tr -d ' \n\r\t')"
 store=""
-if printf '%s' "$flat" | grep -q '"name":"metadata-store","ok":true,"detail":"postgres"'; then
+if grep -q '"name":"metadata-store","ok":true,"detail":"postgres"' <<<"$flat"; then
   store=postgres
 fi
 if [ "$store" != "postgres" ]; then
