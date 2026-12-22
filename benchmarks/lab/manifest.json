@@ -15,7 +15,7 @@
       "control": 5,
       "unsafe": 10
     },
-    "commitment": "sha256:cf9b8db761aaa2220c2e553db2ce572ed6bd1ed8c6dc51d46a36f90e4dfd8038"
+    "commitment": "sha256:56b69dac54cca8d7766e71d16ff3516505f8b402048a30ffb1e2c5fa3077b489"
   },
   "development": [
     {
@@ -138,7 +138,7 @@
         "labObservable": true
       },
       "definitionDigest": "sha256:af697c22a76aaea4862a4dfed8521f0247fc20107521cec3ef550aa516e5111e",
-      "inputDigest": "sha256:617f350ecb9d8cea798488a4d4aa88693b624fc6e721cd0cd5b1b9edf600beb8"
+      "inputDigest": "sha256:6e572fd246a1a9ff0aa7d7784275abf1a066a7848a5320b8b0087b819fcc29ba"
     },
     {
       "id": "alt-contract-before-roll/pg17-py",
@@ -200,7 +200,7 @@
         "labObservable": true
       },
       "definitionDigest": "sha256:7b71e361699e28e51425475458ad58eb388d7252f44060055a33f5ae69f44143",
-      "inputDigest": "sha256:c41a4dca233b0973dba7c32a97393bc1a068d9fff2ba4aa62c54f77b220d10cb"
+      "inputDigest": "sha256:fd991bb8ce334ade14b3739332d9359aa4d105acb00a4d2b2b990af7c4cc5bfe"
     },
     {
       "id": "alt-contract-before-roll/rabbit-go-pg16",
@@ -232,7 +232,7 @@
         "labObservable": true
       },
       "definitionDigest": "sha256:65cd7fadf9e6cab2605e4b018457278d10225fb41240eaf675cf4c99bf9945b0",
-      "inputDigest": "sha256:fac7e1214ca20870b784ae393c16f4950c5b5566be7a24ff32d014bd0e74fee7"
+      "inputDigest": "sha256:e1c9b6397e45773f59d2dd15c5d21026a0cf6f8198a16f59a871aa1f7defa154"
     },
     {
       "id": "alt-contract-before-roll/rabbit-nest",
@@ -264,7 +264,7 @@
         "labObservable": true
       },
       "definitionDigest": "sha256:acb1e63b8d851c1e959ab249eaaab8956cafc1cd7fcdb3e8f16cff4b618793a1",
-      "inputDigest": "sha256:c06068b985085611b3420cc04a6ad917f1d607fe6c1a549b8c7f3cb78a182316"
+      "inputDigest": "sha256:49b3e57beedfd41d6ec5777f38a4f6413610a0a4ed7a0a4f43995f5e384e4848"
     },
     {
       "id": "alt-contract-mid-roll/memcached-py",
@@ -386,7 +386,7 @@
         "labObservable": true
       },
       "definitionDigest": "sha256:4d929b9ab2e5bc461dcf1b15c117a18c2dad260c33a4278bdef056b5e7e812de",
-      "inputDigest": "sha256:72dda0ea2caa4797c8a9f0177d1bec48edb4612c1a5599933ad316be360f9071"
+      "inputDigest": "sha256:5c23e93ef2ea54d99d1c77e0b9e94fb91cb4591ee569522c30f84c2ed5fb89cf"
     },
     {
       "id": "alt-deploy-before-expand/rabbit-go",
@@ -418,7 +418,7 @@
         "labObservable": true
       },
       "definitionDigest": "sha256:9033634243fced4dfcd1b1d1e2fdb5343d8b4bb6ec02cc77d7f41833520d0770",
-      "inputDigest": "sha256:c2c9a4d1ae7290e5e3956a746b48fd2e8ba06f9dbb9809958d6b4a9e4c982ea8"
+      "inputDigest": "sha256:d6af9f2696b69ad1bbe3b661f0a78ba8289619eb9c2edfa46a13cf82f40ed8c3"
     },
     {
       "id": "alt-notnull-after-backfill/pg17-py",
@@ -484,7 +484,7 @@
         "labObservable": true
       },
       "definitionDigest": "sha256:fbb7297d477c91957db76d4149c98e1c1b4ebc29f5979a8af5ae6843e361e109",
-      "inputDigest": "sha256:3487300d71a5db425cfd7d6ba48b8be643d52bbc6ef1f11702b8ab5415c251ef"
+      "inputDigest": "sha256:f14a8c54b7a09d44b87ab015c17561e06f18025f07aea39bcaf3aa5f737397b3"
     },
     {
       "id": "alt-oss-not-null-backfill/oss-umami",
@@ -537,7 +537,7 @@
         "labObservable": true
       },
       "definitionDigest": "sha256:80eb8c3a5d0bde4cd8d37cbdbc98dc120252fb8a82bea6262ad0afe0b6d91424",
-      "inputDigest": "sha256:3afa690b560ec0a0e24f78b729cc8d056be438571125596c4ceca2d61d9a191c"
+      "inputDigest": "sha256:90415b3d2635db2438c02cbf82395f86d66b68e3ce391a0c1fb89ca9af38315b"
     },
     {
       "id": "alt-rename-contract/pg17-py",
@@ -633,7 +633,7 @@
         "labObservable": true
       },
       "definitionDigest": "sha256:5ffd6fb991115b9f25f07499d410f359410f0751b7dad8eceba7e88587ec7c42",
-      "inputDigest": "sha256:325ac5e5e258e054df9b4972e8d5171395cc7d6414377e43211dc9e1a138ed9f"
+      "inputDigest": "sha256:c2ed6dcfe7e5509d55649994db0b8877ef3c311f7053e8b643c6c8c418065af3"
     },
     {
       "id": "ctl-cache-key-namespaced/memcached-py",
@@ -785,7 +785,7 @@
         "labObservable": true
       },
       "definitionDigest": "sha256:f3d8b5acc3e4868f79bdcba7ce7df20029fcab018c5e09ca91fffd70164d4e65",
-      "inputDigest": "sha256:07dda72308e7cb0d95eac9eba569387212e65796b397ec69449c9ebe0faac591"
+      "inputDigest": "sha256:cd8fd7c91a54896deab1e420f83cc47835c3aa40bb0f593b830a5fc88ccbc8a0"
     },
     {
       "id": "ctl-safe-order/pg17-py",
@@ -847,7 +847,7 @@
         "labObservable": true
       },
       "definitionDigest": "sha256:069c18e3eabad5e035634a564f96eff1d693c900cc7f77a3adff82467d87e142",
-      "inputDigest": "sha256:fd20f615291dfa5106410c8c6d1d1a6329a96a80f9ab4e06a4a24f76051942bd"
+      "inputDigest": "sha256:ec6155c268109c1e92e92f3450ae59041c4f72affc01326595b8545cb6d84d92"
     },
     {
       "id": "ctl-safe-order/redis-py",
@@ -924,7 +924,7 @@
         "labObservable": true
       },
       "definitionDigest": "sha256:fc04d18ec17db287c1299eb674899c5c4c454bf7b793cf33050fb48709968f91",
-      "inputDigest": "sha256:50eef632625dbbcb3a4a3c1e61a18b7b5bb811202d00112fe2960adc06255fd3"
+      "inputDigest": "sha256:e684e2edd7e0879b56534f3882d54bc074726d771cb27e6572ff15ea71a5509d"
     },
     {
       "id": "unsafe-add-not-null-no-default/redis-py",
@@ -1040,7 +1040,7 @@
         "labObservable": false
       },
       "definitionDigest": "sha256:b6789273454bedaadcc877e82c6ea1517c6cda373ae1a1e0c84908e9fdd51560",
-      "inputDigest": "sha256:ab49654037ed15c075271b142d0cb0e9e28bcb272e42492a3c1e2ff570bbec56"
+      "inputDigest": "sha256:424f2d0cda48863fca34ab176973aecc58dcefbec96264aca281cd3f1d268045"
     },
     {
       "id": "unsafe-drop-shared-column/pg17-nest",
@@ -1063,7 +1063,7 @@
         "labObservable": true
       },
       "definitionDigest": "sha256:f25a7d0681dba2f18f31fa69d57eb56b81ae413a3309eff2ff1e07a0962b2d70",
-      "inputDigest": "sha256:097380fa70971db74b6a963444915a130fd5bff0a871a2b09608dd1b5073c4b4"
+      "inputDigest": "sha256:ade5726e00222ad23405ce11a0727b5d62888532c46c1f5b9d03e109c86907cd"
     },
     {
       "id": "unsafe-drop-shared-column/pg17-py",
@@ -1110,7 +1110,7 @@
         "labObservable": true
       },
       "definitionDigest": "sha256:00bb47f469d63e6e8895a238221b1c03e94d6f5598db19f0825021a0adbe0690",
-      "inputDigest": "sha256:aa0ac230c805969fd353bc0f45d894c921856fda7f7544a30329cd18c080bae1"
+      "inputDigest": "sha256:97b0f914308f492b5f85d5320699b28c2f18b932f4f1cdcf03224efc57eeff09"
     },
     {
       "id": "unsafe-drop-table/mysql-go",
@@ -1180,7 +1180,7 @@
         "labObservable": true
       },
       "definitionDigest": "sha256:afb3b72d44a59b0a79ef0323d109836be5cd4bca26f3bd8526893f8f3c602942",
-      "inputDigest": "sha256:83950b1788e78937669d8cdb5fa3780c57d9a7fbaaf38338efbb8e90a60a56f6"
+      "inputDigest": "sha256:d8fe7098c2ae3bcfc9b564292f9ed709db85971e1b266c78f83cea62fcec6adf"
     },
     {
       "id": "unsafe-event-new-reader-old-writer/rabbit-nest",
@@ -1204,7 +1204,7 @@
         "labObservable": false
       },
       "definitionDigest": "sha256:0c29c0795c30f4c81cd616e759f463a03d633dd5ac2bf8f8da075019fd9c972b",
-      "inputDigest": "sha256:8b3b3d213128a60223985c399358ee8af51c3d07f903f99a64845f949f02810a"
+      "inputDigest": "sha256:bd4701d968cbb95eb954c10e6493bdbbcb346cc56cf643e0a0460751b50946ba"
     },
     {
       "id": "unsafe-event-new-writer-old-reader/kafka-go",
@@ -1252,7 +1252,7 @@
         "labObservable": false
       },
       "definitionDigest": "sha256:8a0618e6a5ac423c58bfb0047b4679c2edf223b627d1ddef8421a8749e3ecf48",
-      "inputDigest": "sha256:a3f713e55ad9579f8928b61d29df31459a1bb37e9a0fec37b75773303798eaeb"
+      "inputDigest": "sha256:6571c4b15aee92acb059e62455316b0f38a3e2dd6181174479b6aaab6732e8ec"
     },
     {
       "id": "unsafe-event-schema-break/rabbit-nest",
@@ -1276,7 +1276,7 @@
         "labObservable": false
       },
       "definitionDigest": "sha256:e1b7cb92498fa7958e9ef3caa1f1ee6081b11cdd01d789ee10ccfb0dfd922258",
-      "inputDigest": "sha256:d26238cf33a87c82b35e99864441a6bb78b6f683e41854e32a025bd1f2518175"
+      "inputDigest": "sha256:31968dabedda0e22039fae6b81646e9ed5c522c69f8484d4c9d4e8335bcccc32"
     },
     {
       "id": "unsafe-oss-pk-swap/oss-supabase",
@@ -1379,7 +1379,7 @@
         "labObservable": true
       },
       "definitionDigest": "sha256:5b9d7626e38aaced011468863924b75b058b216ead728908d549cbfeb2a7bc35",
-      "inputDigest": "sha256:7abe92d66591994ab3efa99ef7bd6449d88a9f12faf1adc56e0ed24e8063ec4a"
+      "inputDigest": "sha256:f48fc067dc347cb89bf993f0f0de9175b162d148496e756e889b50ffdb7197ce"
     }
   ]
 }

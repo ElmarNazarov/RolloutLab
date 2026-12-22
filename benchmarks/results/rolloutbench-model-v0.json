@@ -2,8 +2,8 @@
   "benchmark": "rolloutbench-model-v0",
   "cases": 70,
   "distinct_orders_all_variants": 180,
-  "elapsed_ms": 7,
-  "engine": "0.1.0",
+  "elapsed_ms": 8,
+  "engine": "0.1.1",
   "families": {
     "A_supplied_orders": 60,
     "C_controls": 10
