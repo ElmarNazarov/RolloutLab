@@ -57,6 +57,14 @@ type Problem struct {
 	Fields    map[string]string `json:"fields,omitempty"`
 }
 
+// ProblemStatus is the HTTP status of a problem document with this code (docs/reference/api.md).
+func ProblemStatus(code domain.Code) int { return status(code) }
+
+// ProblemType is the RFC 9457 type URI of a problem document with this code.
+func ProblemType(code domain.Code) string {
+	return "https://rolloutlab.io/problems/" + strings.ToLower(string(code))
+}
+
 func status(code domain.Code) int {
 	switch code {
 	case domain.CodeInvalidInput:
@@ -86,7 +94,7 @@ func (s *Server) problem(w http.ResponseWriter, r *http.Request, err error) {
 	if code == "" {
 		code = domain.CodeInternal
 	}
-	p := Problem{Type: "https://rolloutlab.io/problems/" + strings.ToLower(string(code)), Title: string(code), Status: status(code),
+	p := Problem{Type: ProblemType(code), Title: string(code), Status: status(code),
 		Code: code, Detail: err.Error(), RequestID: reqID(r)}
 	var de *domain.Error
 	if errors.As(err, &de) {

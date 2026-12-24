@@ -113,6 +113,9 @@ jobs:
       - run: chmod +x bin/rolloutlab-planner
       - run: test -z "$(gofmt -l cmd internal schemas examples)"
       - run: go vet ./...
+      # RL-NFR-20: docs/reference is generated from the code and must be current (just docs-reference).
+      - name: docs-reference is current
+        run: go run ./internal/docgen/gen -check
       - name: unit and contract tests
         env:
           ROLLOUTLAB_PLANNER: ${{ github.workspace }}/bin/rolloutlab-planner

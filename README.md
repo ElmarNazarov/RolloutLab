@@ -83,17 +83,21 @@ flowchart LR
 
 ## Quick start
 
-You need Docker and Git.
+You need Docker and Git. This runs the signed `0.1.1` release image against the fictional warehouse
+example: the planned order earns `TESTED_PASS` and the order the pull request proposes is
+`OBSERVED_UNSAFE`.
 
+<!-- ci:run expect="Verdict TESTED_PASS" expect="OBSERVED_UNSAFE" -->
 ```bash
-git clone https://github.com/ElmarNazarov/RolloutLab.git && cd RolloutLab
+VERSION=0.1.1
+git clone --depth 1 --branch "v$VERSION" https://github.com/ElmarNazarov/RolloutLab.git && cd RolloutLab
 
-docker build -f deploy/docker/Dockerfile -t rolloutlab/rolloutlab:dev .
+docker pull "ghcr.io/elmarnazarov/rolloutlab:$VERSION"
 docker build -t rolloutlab-example/warehouse-api:v1 examples/warehouse/app/v1
 docker build -t rolloutlab-example/warehouse-api:v2 examples/warehouse/app/v2
 docker pull postgres:17.6-bookworm
 
-docker run --rm --user 0 -v /var/run/docker.sock:/var/run/docker.sock --entrypoint sh rolloutlab/rolloutlab:dev -c '
+docker run --rm --user 0 -v /var/run/docker.sock:/var/run/docker.sock --entrypoint sh "ghcr.io/elmarnazarov/rolloutlab:$VERSION" -c '
   cd /tmp && rolloutlab init wh && rolloutlab release pin --dir wh &&
   rolloutlab rehearse --dir wh --spec release.yaml --approve'
 ```
@@ -102,9 +106,12 @@ docker run --rm --user 0 -v /var/run/docker.sock:/var/run/docker.sock --entrypoi
 > Mounting the Docker socket is equivalent to root access. Do this only on your own machine and
 > with repositories you trust.
 
+To check the image signature before you run it, follow [Install from a release](docs/guides/install.md).
+To build the image from source instead, run
+`docker build -f deploy/docker/Dockerfile -t rolloutlab/rolloutlab:dev .` and use that tag.
 The [quick start guide](docs/guides/quickstart.md) covers each step: inspect, plan, approve,
-rehearse, export, replay and gate. To install the signed release instead of building, follow
-[Install from a release](docs/guides/install.md); CI re-runs that guide on a fresh runner.
+rehearse, export, replay and gate. CI runs this block, the install guide and the quick start guide
+on a fresh runner against the published release ([install-from-docs](.github/workflows/install-from-docs.yml)).
 
 ## Project status
 
@@ -162,8 +169,8 @@ Every requirement, its tests and its known gaps are listed in
 
 | Interface | What it offers |
 |---|---|
-| **CLI** | `rolloutlab` with [documented exit codes](docs/guides/ci-integration.md) |
-| **REST** | `/v1` with an [OpenAPI document](internal/api/openapi.yaml), idempotency keys and SSE events |
+| **CLI** | `rolloutlab` with a [command reference](docs/reference/cli.md) and [documented exit codes](docs/reference/exit-codes.md) |
+| **REST** | `/v1` with an [OpenAPI document](internal/api/openapi.yaml) ([reference](docs/reference/api.md)), idempotency keys and SSE events |
 | **Web UI** | Evidence, recovery lab, bundles, settings and operations in [`apps/web`](apps/web) |
 | **MCP** | Ten scoped tools plus a read-only evidence viewer (MCP App) over stdio or HTTP; [approval stays with people](docs/guides/mcp.md) |
 | **CI** | GitHub and GitLab webhooks and a [strict gate](docs/guides/ci-integration.md) |
@@ -211,6 +218,7 @@ Without native toolchains, use the pinned containers in `scripts/dev/`.
 | [Operations](docs/guides/operations.md) | [Benchmarks](benchmarks/README.md) | [Changelog](CHANGELOG.md) |
 | [Upgrades and rollback](docs/operations/upgrade.md) | [Compatibility](docs/compatibility.md) | |
 | [Point-in-time recovery](docs/operations/pitr.md) | [Support policy and EOL dates](docs/support-policy.md) | |
+| [Reference: CLI, API, configuration, exit codes](docs/reference/README.md) | [Glossary](docs/reference/glossary.md) | |
 
 ## License
 
