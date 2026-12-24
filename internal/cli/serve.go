@@ -196,12 +196,13 @@ func workerCmd(g *globals) *cobra.Command {
 			}
 			defer p.Close()
 			log := logger()
-			if err != nil {
-				return &ExitError{ExitInfra, err}
-			}
-			// Team profile: a local Docker socket or plain tcp lab engine stops the worker (§17.3).
+			// Team profile: a local Docker socket or plain tcp lab engine stops the worker (§17.3),
+			// whatever else failed to open: the refusal is the reason the operator must act on.
 			if perr := p.ProfileErr(); perr != nil {
 				return perr
+			}
+			if err != nil {
+				return &ExitError{ExitInfra, err}
 			}
 			ok, detail := p.LabStatus()
 			transport, _ := p.LabTransport()
