@@ -4,6 +4,11 @@ All notable changes are recorded here. The project follows semantic versioning f
 
 ## [Unreleased]
 
+### Changed
+- README, install guide and quick start use the 0.1.2 release; traceability records the verified
+  build provenance of the 0.1.2 archives (RL-FR-36) and the passing CI run of the mTLS lab-host test
+  (RL-NFR-12).
+
 ### Fixed
 - The release workflow refuses a tag that already has a published release before building
   anything: re-pushing the v0.1.0 and v0.1.1 tags after the history rewrite rebuilt and moved

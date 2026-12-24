@@ -126,13 +126,13 @@ The full list with exit codes is in [exit codes and verdicts](docs/reference/exi
 
 ## Quick start
 
-You need Docker and Git. This runs the signed `0.1.1` release image against the fictional warehouse
+You need Docker and Git. This runs the signed `0.1.2` release image against the fictional warehouse
 example: the planned order earns `TESTED_PASS` and the order the pull request proposes is
 `OBSERVED_UNSAFE`.
 
 <!-- ci:run expect="Verdict TESTED_PASS" expect="OBSERVED_UNSAFE" -->
 ```bash
-VERSION=0.1.1
+VERSION=0.1.2
 git clone --depth 1 --branch "v$VERSION" https://github.com/ElmarNazarov/RolloutLab.git && cd RolloutLab
 
 docker pull "ghcr.io/elmarnazarov/rolloutlab:$VERSION"
@@ -307,8 +307,8 @@ and the Kubernetes lab runtime is not part of the benchmark.
 - Every release is built by [`release.yml`](.github/workflows/release.yml) and signed **keyless** with
   Sigstore cosign; signatures are in the public Rekor log. The container image is signed by digest.
 - Each release ships SPDX SBOMs for every archive, the source tree and the image, plus `SHA256SUMS`.
-- SLSA build provenance is attached to the image (BuildKit) and, from the first release after 0.1.1, to
-  every archive. How to check all of this: [verifying a release](docs/guides/verify-release.md).
+- SLSA build provenance is attached to the image (BuildKit) and, from 0.1.2 on, to every archive and
+  `SHA256SUMS` (`gh attestation verify`). How to check all of this: [verifying a release](docs/guides/verify-release.md).
 - CI runs secret scanning, a licence audit and SBOM checks ([supply-chain](.github/workflows/supply-chain.yml));
   actions are pinned by commit SHA. Third-party licences: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 - Labs run on internal networks without egress; secrets can be read from files and rotated
@@ -330,7 +330,7 @@ Without native toolchains, use the pinned containers in `scripts/dev/`.
 
 ## Project status
 
-**Stage: `0.1.1`, early public release, active development.** The core flow works end to end on the
+**Stage: `0.1.2`, early public release, active development.** The core flow works end to end on the
 reference project and on real open-source scenarios. There is no stable 1.0 release yet, and contracts may
 still change.
 
@@ -344,10 +344,10 @@ needs a recorded approval ([docs/approvals](docs/approvals/README.md)), and none
 |---|---|
 | ✅ Planner, invariant checker and counterexamples | 🟡 Labs on a dedicated Kubernetes cluster (passing on kind in CI, including multi-node and node-loss drills) |
 | ✅ Docker lab with PostgreSQL 16/17, MySQL 8, Kafka, RabbitMQ, Redis, Memcached, faults and recovery trials | 🟡 Independent security review (internal scans and triage only: [report](docs/security/internal-review-2026-12.md)) |
-| ✅ SQL, Liquibase, Flyway and Alembic migrations; OpenAPI and gRPC contracts | 🟡 Build provenance on a published release archive (wired in, arrives with the next release) |
-| ✅ CLI, REST API, web UI (English and Russian), MCP, webhooks, SDKs, plugins | 🟡 Owner approvals: no requirement is `accepted` yet |
-| ✅ Team profile: PostgreSQL with point-in-time recovery, S3-compatible storage, Helm, lab host over mTLS | 🟡 Lab v1 replay determinism: 73 / 74 identical |
-| ✅ Signed releases with SBOMs; CI gate on Linux and Windows | |
+| ✅ SQL, Liquibase, Flyway and Alembic migrations; OpenAPI and gRPC contracts | 🟡 Owner approvals: no requirement is `accepted` yet |
+| ✅ CLI, REST API, web UI (English and Russian), MCP, webhooks, SDKs, plugins | 🟡 Lab v1 replay determinism: 73 / 74 identical (the cause is fixed; the lab run is not repeated yet) |
+| ✅ Team profile: PostgreSQL with point-in-time recovery, S3-compatible storage, Helm, lab host over mTLS | |
+| ✅ Signed releases with SBOMs and build provenance on every archive (since 0.1.2); CI gate on Linux and Windows | |
 
 Changes per release are in the [changelog](CHANGELOG.md).
 

@@ -20,7 +20,7 @@ you verified as `IMAGE`.
 
 <!-- ci:run expect="[ok  ] lab-runtime" -->
 ```bash
-VERSION=0.1.1
+VERSION=0.1.2
 IMAGE="ghcr.io/elmarnazarov/rolloutlab:$VERSION"
 docker pull "$IMAGE"
 rolloutlab() {
