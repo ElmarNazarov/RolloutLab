@@ -106,9 +106,11 @@ func serveCmd(g *globals) *cobra.Command {
 			// Campaign endings reach the integrations that started them through the outbox (RL-NFR-09).
 			p.Engine.Sinks = append(p.Engine.Sinks, &integrations.Notifier{Store: p.Store})
 			// Load shedding (RL-NFR-08): a bound on concurrently served requests over the whole mux
-			// (API, /mcp, webhooks; /healthz exempt) answers 503 with Retry-After beyond it.
+			// (API, /mcp, webhooks; /healthz and SSE streams exempt) answers 503 with Retry-After
+			// beyond it; reading a request body is bounded so slow clients cannot hold the slots.
 			srv := &api.Server{App: p.App, Log: log, Webhook: hooks.Handler(),
-				MaxInFlight: p.Cfg.MaxInFlightRequests, OnShed: p.Engine.Metrics.RequestShed}
+				MaxInFlight: p.Cfg.MaxInFlightRequests, OnShed: p.Engine.Metrics.RequestShed,
+				BodyReadTimeout: time.Duration(p.Cfg.RequestBodyTimeoutSeconds) * time.Second}
 			mux := http.NewServeMux()
 			mux.Handle("/mcp", mcpserver.HTTPHandler(p.App, boot.Version))
 			mux.Handle("/", srv.Handler())

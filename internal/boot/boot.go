@@ -68,6 +68,10 @@ type Config struct {
 	// MaxInFlightRequests bounds the requests the API serves at the same time (RL-NFR-08 load
 	// shedding); read from ROLLOUTLAB_MAX_INFLIGHT_REQUESTS, zero uses api.DefaultMaxInFlight.
 	MaxInFlightRequests int
+	// RequestBodyTimeoutSeconds bounds reading one request body (RL-NFR-08: a slow client cannot
+	// hold an in-flight slot); read from ROLLOUTLAB_REQUEST_BODY_TIMEOUT_SECONDS, zero uses
+	// api.DefaultBodyReadTimeout.
+	RequestBodyTimeoutSeconds int
 	// Engine is the deployment profile (ROLLOUTLAB_PROFILE) and the Docker lab transport (DOCKER_HOST,
 	// DOCKER_TLS_VERIFY, DOCKER_CERT_PATH, ROLLOUTLAB_LAB_TLS_*_FILE). The team profile refuses any
 	// local Docker socket (Master §17.3; docs/guides/lab-host.md). An empty Profile reads the env.
@@ -165,6 +169,7 @@ func (c *Config) FromEnv() {
 	}
 	c.intLimitFromEnv("ROLLOUTLAB_MAX_QUEUED_GLOBAL", policy.HardMaxQueuedCampaignsGlobal, &c.MaxQueuedGlobal)
 	c.intLimitFromEnv("ROLLOUTLAB_MAX_INFLIGHT_REQUESTS", MaxInFlightRequestsCeiling, &c.MaxInFlightRequests)
+	c.intLimitFromEnv("ROLLOUTLAB_REQUEST_BODY_TIMEOUT_SECONDS", RequestBodyTimeoutCeiling, &c.RequestBodyTimeoutSeconds)
 	if c.SigningKeyFile == "" {
 		c.SigningKeyFile = strings.TrimSpace(os.Getenv("ROLLOUTLAB_SIGNING_KEY_FILE"))
 	}
@@ -186,6 +191,9 @@ func (c *Config) FromEnv() {
 
 // MaxInFlightRequestsCeiling is the largest accepted ROLLOUTLAB_MAX_INFLIGHT_REQUESTS.
 const MaxInFlightRequestsCeiling = 65_536
+
+// RequestBodyTimeoutCeiling is the largest accepted ROLLOUTLAB_REQUEST_BODY_TIMEOUT_SECONDS (1 hour).
+const RequestBodyTimeoutCeiling = 3600
 
 // intLimitFromEnv fills an unset limit from the named variable; a value that is not a number from 1
 // to ceiling is a configuration error, never silently ignored.
