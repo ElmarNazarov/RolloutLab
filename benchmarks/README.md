@@ -78,8 +78,9 @@ records the hardware the containers see, keeps the raw samples and renders
   **0.402 s** (20 processes), max 0.432 s. Memory was capped at
   16 767 426 560 bytes (15.6 GiB, the Docker VM maximum), below the reference 32 GiB.
 * lab (RL-NFR-04): 20 cached setups of `examples/warehouse` through the rehearsal lab launcher,
-  timed from the request to `lab.ready` (`TestReferenceLabSetupSeries`). Needs the Docker socket;
-  **pending** — not run yet.
+  timed from the request to `lab.ready` (`TestReferenceLabSetupSeries`). Needs the Docker socket.
+  Measured 2026-12-22: 20 runs, 0 failed, median **3.365 s** (p95 6.674 s, max 7.927 s), target
+  median ≤ 5 min met.
 
 ## Lab level
 

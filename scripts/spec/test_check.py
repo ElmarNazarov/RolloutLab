@@ -1,16 +1,26 @@
-"""Tests for the spec gate (SD-07, SD-02). Run: python -m unittest scripts/spec/test_check.py"""
+"""Tests for the spec gate (SD-02, SD-07, SD-09, SD-12). Run: python -m unittest scripts/spec/test_check.py
+
+Needs the pinned jsonschema of scripts/spec/requirements.txt (the rl-spec image and CI install it)."""
 
 from __future__ import annotations
 
 import json
 import os
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import check  # noqa: E402
+
+# Tests build temporary repositories: a GIT_DIR/GIT_WORK_TREE pointing at the real checkout (as in
+# the containerised spec run of a worktree) would make git answer for the wrong repository.
+for _var in ("GIT_DIR", "GIT_WORK_TREE"):
+    os.environ.pop(_var, None)
 
 
 class TestDeclared(unittest.TestCase):
@@ -31,11 +41,20 @@ class TestDeclared(unittest.TestCase):
         self.assertTrue(check.test_declared(Path("u.test.tsx"), "renders a table, with headers", ts))
         self.assertFalse(check.test_declared(Path("u.test.tsx"), "renders a table", ts))
 
+    # A notes string missing its closing quote parsed silently before; it is now an error.
+    def test_unterminated_quote_rejected(self) -> None:
+        text = 'entries:\n  RL-FR-01:\n    notes: "open\n    review: "closed"\n    gaps: ["a, b", c]\n'
+        errs = check.check_quoting(text)
+        self.assertEqual(len(errs), 1, errs)
+        self.assertIn("RL-FR-01", errs[0])
+        self.assertEqual(check.check_quoting('entries:\n  SD-01:\n    gaps: ["x", "y]\n'), ["SD-01: gaps has an unterminated double quote"])
+
     def test_flow_list_quotes(self) -> None:
         self.assertEqual(check.split_flow('a::b, "c::d, e"'), ["a::b", " c::d, e"])
 
 
 class TestMetaCheck(unittest.TestCase):
+    # SD-07: full Draft 2020-12 meta validation (jsonschema) plus lints the meta-schema allows.
     base = {"$schema": check.META_2020_12, "$id": "https://x/s.json"}
 
     def test_valid(self) -> None:
@@ -59,10 +78,36 @@ class TestMetaCheck(unittest.TestCase):
                 self.assertNotEqual(check.meta_check(dict(self.base, **c)), [])
         self.assertNotEqual(check.meta_check({"$id": "x", "type": "object"}), [])
 
+    # Cases the former stdlib approximation accepted: the real meta-schema rejects them.
+    def test_full_meta_validation(self) -> None:
+        cases = [
+            {"properties": {"a": {"minimum": "1"}}},
+            {"dependentRequired": {"a": [1]}},
+            {"$defs": {"x": {"items": [{"type": "string"}]}}},
+            {"format": 5},
+            {"if": 3},
+        ]
+        for c in cases:
+            with self.subTest(c=c):
+                self.assertNotEqual(check.meta_check(dict(self.base, **c)), [])
+
     def test_external_ref(self) -> None:
         doc = dict(self.base, properties={"a": {"$ref": "other.json"}})
-        self.assertNotEqual(check.meta_check(doc, {"https://x/s.json"}), [])
-        self.assertEqual(check.meta_check(doc, {"https://x/s.json", "https://x/other.json"}), [])
+        reg = check.referencing.Registry().with_resource(
+            "https://x/s.json", check.referencing.Resource.from_contents(doc, default_specification=check.referencing.jsonschema.DRAFT202012))
+        self.assertNotEqual(check.meta_check(doc, reg), [])
+        other = {"$schema": check.META_2020_12, "$id": "https://x/other.json", "type": "string"}
+        reg = reg.with_resource("https://x/other.json", check.referencing.Resource.from_contents(other))
+        self.assertEqual(check.meta_check(doc, reg), [])
+
+    # SD-07: without the pinned package the gate fails with an instruction, never passes silently.
+    def test_missing_jsonschema_is_a_clear_error(self) -> None:
+        with mock.patch.object(check, "jsonschema", None):
+            errs: list[str] = []
+            check.check_schemas(errs)
+            self.assertEqual(len(errs), 1)
+            self.assertIn("pip install --require-hashes -r scripts/spec/requirements.txt", errs[0])
+            self.assertIn("jsonschema", check.meta_check({})[0])
 
 
 class TestStale(unittest.TestCase):
@@ -143,6 +188,343 @@ class TestStale(unittest.TestCase):
                 self.assertTrue(any("stale" in e and "just bench-nfr02" in e for e in errs), errs)
             finally:
                 check.ROOT = old_root
+
+
+class TempRoot:
+    """A temporary repository root for check.ROOT (restored on exit)."""
+
+    def __enter__(self) -> Path:
+        self._d = tempfile.TemporaryDirectory()
+        self.root = Path(self._d.name)
+        self._old = check.ROOT
+        check.ROOT = self.root
+        return self.root
+
+    def __exit__(self, *exc: object) -> None:
+        check.ROOT = self._old
+        self._d.cleanup()
+
+
+class TestLifecycle(unittest.TestCase):
+    # SD-09, Master §16.3: planned, specified, ready, implemented, verified, accepted, blocked.
+    def test_unknown_status_rejected(self) -> None:
+        for st in ("partial", "awaiting-owner", "done", ""):
+            with self.subTest(st=st):
+                errs = check.check_lifecycle("RL-FR-01", {"status": st, "tests": ["a::b"]})
+                self.assertTrue(any("invalid status" in e for e in errs), errs)
+
+    def test_verified_needs_tests_and_no_gaps(self) -> None:
+        self.assertEqual(check.check_lifecycle("RL-FR-01", {"status": "verified", "tests": ["a::b"]}), [])
+        self.assertTrue(check.check_lifecycle("SD-06", {"status": "verified", "artifacts": ["x"]}))
+        self.assertTrue(check.check_lifecycle("RL-FR-01", {"status": "verified", "tests": ["a::b"], "gaps": ["g"]}))
+        self.assertTrue(check.check_lifecycle("RL-FR-01", {"status": "accepted", "tests": ["a::b"], "gaps": ["g"]}))
+
+    def test_open_statuses_list_gaps(self) -> None:
+        for st in ("planned", "specified", "ready", "blocked"):
+            with self.subTest(st=st):
+                self.assertTrue(check.check_lifecycle("SD-08", {"status": st}))
+                self.assertEqual(check.check_lifecycle("SD-08", {"status": st, "gaps": ["why"]}), [])
+        self.assertEqual(check.check_lifecycle("SD-03", {"status": "implemented", "gaps": ["g"]}), [])
+        self.assertEqual(check.check_lifecycle("SD-03", {"status": "implemented"}), [])
+
+
+class TestLinks(unittest.TestCase):
+    # SD-02, Master §16.3: ID -> feature -> task -> test -> PR -> release.
+    def setUp(self) -> None:
+        self._tmp = TempRoot()
+        self.root = self._tmp.__enter__()
+        f = self.root / "specs" / "004-cluster-lab"
+        f.mkdir(parents=True)
+        (f / "tasks.md").write_text("| # | Task | Tests |\n|---|---|---|\n| T1 | a | x |\n| T5b | b | y |\n", encoding="utf-8")
+        g = self.root / "specs" / "008-oss"
+        g.mkdir()
+        (g / "tasks.md").write_text("- [x] T3 model expectations\n- [ ] T7 interviews\n", encoding="utf-8")
+
+    def tearDown(self) -> None:
+        self._tmp.__exit__()
+
+    def links(self, e: dict[str, object], tags: set[str] | None = None) -> list[str]:
+        return check.check_links("RL-FR-35", e, check.feature_dirs(), {"v0.1.0", "v0.1.1"} if tags is None else tags)
+
+    def test_valid_links(self) -> None:
+        e = {"features": ["004-cluster-lab", "008-oss"], "tasks": ["T-004-01", "T-004-05b", "T-008-03"],
+             "prs": ["21", "31"], "releases": ["v0.1.1"]}
+        self.assertEqual(self.links(e), [])
+
+    def test_invalid_links(self) -> None:
+        cases = [
+            ({"features": ["009-missing"]}, "not a specs/NNN-name folder"),
+            ({"features": ["004-cluster-lab"], "tasks": ["T-004-09"]}, "not in specs/004-cluster-lab/tasks.md"),
+            ({"features": ["004-cluster-lab"], "tasks": ["T-008-03"]}, "does not list"),
+            ({"features": ["004-cluster-lab"], "tasks": ["T5b"]}, "must be T-NNN-XX"),
+            ({"prs": ["#21"]}, "positive integer"),
+            ({"prs": ["0"]}, "positive integer"),
+            ({"releases": ["v9.9.9"]}, "not a git tag"),
+        ]
+        for e, msg in cases:
+            with self.subTest(e=e):
+                errs = self.links(e)
+                self.assertTrue(any(msg in x for x in errs), errs)
+
+    # Feature folders written later (another branch) are accepted as soon as they exist.
+    def test_feature_added_later(self) -> None:
+        e = {"features": ["009-sdd-lifecycle"], "tasks": ["T-009-01"]}
+        self.assertTrue(self.links(e))
+        f = self.root / "specs" / "009-sdd-lifecycle"
+        f.mkdir()
+        (f / "tasks.md").write_text("| T-009-01 | lifecycle | t |\n", encoding="utf-8")
+        self.assertEqual(self.links(e), [])
+
+    def test_task_ref_and_set_fields(self) -> None:
+        self.assertEqual(check.task_ref("004-cluster-lab", "T5b"), "T-004-05b")
+        self.assertEqual(check.task_ref("004-cluster-lab", "T12"), "T-004-12")
+        text = "entries:\n  RL-FR-01:\n    status: verified\n    tests: [a::b]\n  RL-FR-02:\n    status: implemented\n"
+        out = check.set_entry_fields(text, "RL-FR-01", {"prs": [3, 12], "releases": ["v0.1.0"], "tasks": []})
+        e = check.parse_traceability(out)
+        self.assertEqual(e["RL-FR-01"]["prs"], ["3", "12"])
+        self.assertEqual(e["RL-FR-01"]["releases"], ["v0.1.0"])
+        self.assertNotIn("tasks", e["RL-FR-01"])
+        self.assertEqual(e["RL-FR-02"], {"status": "implemented"})
+        again = check.set_entry_fields(out, "RL-FR-01", {"prs": [3]})
+        self.assertEqual(check.parse_traceability(again)["RL-FR-01"]["prs"], ["3"])
+
+
+SCHEMA = Path(__file__).resolve().parents[2] / "docs" / "approvals" / "approval.schema.json"
+
+
+class TestApprovals(unittest.TestCase):
+    # SD-07, SD-12: approval records, unapproved changes, accepted entries need a matching record.
+    def setUp(self) -> None:
+        self._tmp = TempRoot()
+        self.root = self._tmp.__enter__()
+        (self.root / ".specify" / "memory").mkdir(parents=True)
+        (self.root / ".specify" / "memory" / "constitution.md").write_text("# Constitution\n", encoding="utf-8")
+        (self.root / "docs" / "specifications").mkdir(parents=True)
+        (self.root / "docs" / "specifications" / "technical-specification.md").write_text("# Master\n", encoding="utf-8")
+        (self.root / "docs" / "rfcs").mkdir(parents=True)
+        (self.root / "docs" / "rfcs" / "0001-x.md").write_text("# RFC\n\n- Status: Proposed\n", encoding="utf-8")
+        (self.root / "docs" / "approvals").mkdir(parents=True)
+        shutil.copy(SCHEMA, self.root / "docs" / "approvals" / "approval.schema.json")
+        self.tr = {"RL-FR-01": {"status": "verified", "tests": ["a::b"]}}
+
+    def tearDown(self) -> None:
+        self._tmp.__exit__()
+
+    def record(self, rid: str, subject: str, revision: str, **kw: str) -> None:
+        fields = {"id": rid, "subject": f"[{subject}]", "revision": revision, "approver": "owner-login",
+                  "role": "owner", "decision": "approved", "date": "2026-12-24", **kw}
+        text = "".join(f"{k}: {v}\n" for k, v in fields.items())
+        (self.root / "docs" / "approvals" / f"{rid}.yaml").write_text(text, encoding="utf-8")
+
+    def run_check(self) -> tuple[list[str], list[str]]:
+        recs, errs = check.load_approvals()
+        a_errs, warns = check.check_approvals(recs, self.tr)
+        return errs + a_errs, warns
+
+    def test_no_records_warns_only(self) -> None:
+        errs, warns = self.run_check()
+        self.assertEqual(errs, [])
+        self.assertEqual(len(warns), 3)
+        self.assertEqual(sum("awaiting approval" in w for w in warns), 2, warns)
+        self.assertTrue(any("rfc-0001" in w and "proposed" in w for w in warns), warns)
+
+    def test_approved_document_then_changed(self) -> None:
+        digest = check.current_digest("constitution", self.tr)
+        self.record("APR-0001", "constitution", digest)
+        errs, warns = self.run_check()
+        self.assertEqual(errs, [])
+        self.assertEqual(len(warns), 2)  # master still awaiting, RFC proposed
+        (self.root / ".specify" / "memory" / "constitution.md").write_text("# Constitution\nchanged\n", encoding="utf-8")
+        errs, _ = self.run_check()
+        self.assertTrue(any("unapproved change" in e and "constitution" in e for e in errs), errs)
+
+    def test_line_endings_do_not_change_the_digest(self) -> None:
+        digest = check.current_digest("master", self.tr)
+        (self.root / "docs" / "specifications" / "technical-specification.md").write_bytes(b"# Master\r\n")
+        self.assertEqual(check.current_digest("master", self.tr), digest)
+
+    def test_rejected_and_owner_only(self) -> None:
+        self.record("APR-0001", "master", check.current_digest("master", self.tr), decision="rejected")
+        self.record("APR-0002", "constitution", check.current_digest("constitution", self.tr), role="maintainer")
+        errs, warns = self.run_check()
+        self.assertTrue(any("only be approved by the owner" in e for e in errs), errs)
+        self.assertTrue(any("rejected" in w for w in warns), warns)
+
+    def test_accepted_entry_needs_matching_record(self) -> None:
+        self.tr["RL-FR-01"]["status"] = "accepted"
+        errs, _ = self.run_check()
+        self.assertTrue(any("RL-FR-01" in e and "awaiting approval" in e for e in errs), errs)
+        self.record("APR-0001", "RL-FR-01", check.entry_digest(self.tr["RL-FR-01"]), role="maintainer")
+        errs, _ = self.run_check()
+        self.assertEqual(errs, [])
+        self.tr["RL-FR-01"]["tests"] = ["a::b", "c::d"]
+        errs, _ = self.run_check()
+        self.assertTrue(any("RL-FR-01" in e and "unapproved change" in e for e in errs), errs)
+
+    def test_status_change_keeps_entry_digest(self) -> None:
+        d = check.entry_digest({"status": "verified", "tests": ["a::b"]})
+        self.assertEqual(d, check.entry_digest({"status": "accepted", "tests": ["a::b"]}))
+        self.assertNotEqual(d, check.entry_digest({"status": "accepted", "tests": ["a::c"]}))
+
+    def test_rfc_marked_accepted_needs_record(self) -> None:
+        (self.root / "docs" / "rfcs" / "0001-x.md").write_text("# RFC\n\n- Status: Accepted\n", encoding="utf-8")
+        errs, _ = self.run_check()
+        self.assertTrue(any("rfc-0001" in e for e in errs), errs)
+        self.record("APR-0001", "rfc-0001", check.current_digest("rfc-0001", self.tr))
+        errs, _ = self.run_check()
+        self.assertEqual(errs, [])
+
+    def test_invalid_records(self) -> None:
+        good = check.current_digest("master", self.tr)
+        cases = [
+            ("APR-0001", {"decision": "maybe"}),
+            ("APR-0001", {"approver": "-bad-"}),
+            ("APR-0001", {"revision": "sha256:abc"}),
+            ("APR-0001", {"date": "24.12.2026"}),
+            ("APR-0001", {"extra": "x"}),
+            ("APR-0009", {"id": "APR-0001"}),
+            ("APR-0001", {"signature": "docs/approvals/missing.sig"}),
+        ]
+        for name, kw in cases:
+            with self.subTest(kw=kw):
+                for f in (self.root / "docs" / "approvals").glob("*.yaml"):
+                    f.unlink()
+                fields = {"id": name, **{k: v for k, v in kw.items() if k == "id"}}
+                self.record(name, "master", kw.get("revision", good), **{k: v for k, v in kw.items() if k not in ("id", "revision")})
+                if "id" in kw:
+                    p = self.root / "docs" / "approvals" / f"{name}.yaml"
+                    p.write_text(p.read_text(encoding="utf-8").replace(f"id: {name}", f"id: {fields['id']}"), encoding="utf-8")
+                _, errs = check.load_approvals()
+                self.assertTrue(errs, kw)
+        for f in (self.root / "docs" / "approvals").glob("*.yaml"):
+            f.unlink()
+        self.record("APR-0001", "master, constitution", good)
+        _, errs = check.load_approvals()
+        self.assertTrue(any("exactly one subject" in e for e in errs), errs)
+
+    # A commit revision approves the subject's content at that commit.
+    def test_commit_revision(self) -> None:
+        env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        with mock.patch.dict(os.environ, env, clear=True):
+            def git(*a: str) -> str:
+                return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *a], cwd=self.root,
+                                      capture_output=True, text=True, check=True).stdout
+            try:
+                git("init", "-q")
+                git("add", "-A")
+                git("commit", "-q", "-m", "x")
+            except (OSError, subprocess.CalledProcessError):
+                self.skipTest("git unavailable")
+            sha = git("rev-parse", "HEAD").strip()
+            self.record("APR-0001", "master, constitution", f"commit:{sha}")
+            errs, warns = self.run_check()
+            self.assertEqual(errs, [])
+            self.assertFalse([w for w in warns if "awaiting approval" in w], warns)
+            (self.root / "docs" / "specifications" / "technical-specification.md").write_text("# Master v2\n", encoding="utf-8")
+            errs, _ = self.run_check()
+            self.assertTrue(any("master" in e and "unapproved change" in e for e in errs), errs)
+            self.record("APR-0001", "master", "commit:" + "0" * 40)
+            errs, _ = self.run_check()
+            self.assertTrue(any("cannot verify" in e for e in errs), errs)
+
+
+class TestEvidenceWarnings(unittest.TestCase):
+    # SD-07: every evidence file named in traceability is compared with its producing harness.
+    def test_stale_evidence_listed_as_warning(self) -> None:
+        with TempRoot() as root:
+            (root / "docs" / "benchmarks").mkdir(parents=True)
+            ev = root / "docs" / "benchmarks" / "drill.md"
+            ev.write_text("RTO 3 min\n", encoding="utf-8")
+            (root / "scripts").mkdir()
+            prod = root / "scripts" / "drill.sh"
+            prod.write_text("echo > docs/benchmarks/drill.md\n", encoding="utf-8")
+            os.utime(prod, (1000, 1000))
+            os.utime(ev, (2000, 2000))
+            tr = {"RL-NFR-11": {"status": "implemented", "notes": "Drill in docs/benchmarks/drill.md."},
+                  "RL-NFR-07": {"status": "implemented", "artifacts": ["docs/benchmarks/orphan.md"]}}
+            (root / "docs" / "benchmarks" / "orphan.md").write_text("x\n", encoding="utf-8")
+            files = ["scripts/drill.sh", "docs/benchmarks/drill.md", "docs/benchmarks/orphan.md"]
+            with mock.patch.object(check, "_dirty", return_value=None):
+                warns = check.stale_evidence_warnings(tr, files)
+                self.assertEqual(len(warns), 1, warns)
+                self.assertIn("no producing harness", warns[0])
+                os.utime(prod, (3000, 3000))
+                warns = check.stale_evidence_warnings(tr, files)
+                self.assertTrue(any("drill.md" in w and "possibly stale" in w and "scripts/drill.sh" in w for w in warns), warns)
+
+
+class TestBackfill(unittest.TestCase):
+    # SD-02: PR and release links come from the squash commits on main; feature and task links from
+    # the feature folders.
+    def test_pr_commits_and_links(self) -> None:
+        import backfill_prs
+
+        log = ("a1\tdocs: thing (RL-FR-35, SD-09) (#11)\n"
+               "b2\tfeat(lab): runner (RL-FR-35) (#6)\n"
+               "c3\tdocs(specs): no PR number (RL-FR-27)\n"
+               "d4\tci: unrelated (#4)\n")
+        tags = {"a1": "", "b2": "v0.1.0\nv0.1.1\n", "d4": "v0.1.0\n"}
+
+        def fake_git(*a: str) -> str:
+            return log if a[0] == "log" else tags[a[-1]]
+
+        with mock.patch.object(check, "git", fake_git):
+            commits = backfill_prs.pr_commits("HEAD")
+            self.assertEqual(commits, [("a1", 11, ["RL-FR-35", "SD-09"]), ("b2", 6, ["RL-FR-35"]), ("d4", 4, [])])
+            found = backfill_prs.links("HEAD")
+        self.assertEqual(found["RL-FR-35"], ({6, 11}, {"v0.1.0", "v0.1.1"}))
+        self.assertEqual(found["SD-09"], ({11}, set()))
+        self.assertNotIn("RL-FR-27", found)
+        text = "entries:\n  RL-FR-35:\n    status: implemented\n    prs: [99]\n  SD-09:\n    status: implemented\n"
+        out = check.parse_traceability(backfill_prs.backfill(text, found))
+        self.assertEqual(out["RL-FR-35"]["prs"], ["6", "11", "99"])
+        self.assertEqual(out["RL-FR-35"]["releases"], ["v0.1.0", "v0.1.1"])
+        self.assertEqual(out["SD-09"]["prs"], ["11"])
+        self.assertNotIn("releases", out["SD-09"])
+
+    def test_feature_and_task_links(self) -> None:
+        import backfill_features
+
+        with TempRoot() as root:
+            f = root / "specs" / "004-cluster-lab"
+            f.mkdir(parents=True)
+            (f / "spec.md").write_text("# 004 Cluster lab (RL-FR-35)\n\nAlso mentions RL-NFR-12.\n", encoding="utf-8")
+            (f / "tasks.md").write_text("| # | Task | Tests |\n|---|---|---|\n"
+                                        "| T5b | pods | internal/lab/k_test.go::TestKubePods |\n"
+                                        "| T6 | docs | none |\n", encoding="utf-8")
+            g = root / "specs" / "008-oss"
+            g.mkdir()
+            (g / "tasks.md").write_text("- [x] T3 expectations — TestOSSModel (RL-NFR-06)\n", encoding="utf-8")
+            text = ("entries:\n  RL-FR-35:\n    status: implemented\n    tests: [internal/lab/k_test.go::TestKubePods]\n"
+                    "  RL-NFR-06:\n    status: implemented\n  RL-NFR-12:\n    status: implemented\n    tests: [x/y_test.go::TestOSSModel]\n")
+            out = check.parse_traceability(backfill_features.backfill(text))
+        self.assertEqual(out["RL-FR-35"]["features"], ["004-cluster-lab"])
+        self.assertEqual(out["RL-FR-35"]["tasks"], ["T-004-05b"])
+        self.assertEqual(out["RL-NFR-06"]["tasks"], ["T-008-03"])
+        self.assertEqual(out["RL-NFR-12"]["features"], ["008-oss"])  # by test name; the title names only RL-FR-35
+        self.assertEqual(out["RL-NFR-12"]["tasks"], ["T-008-03"])
+
+    # Spec Kit task tables: ID, Status, Task, Requirements, Files, Tests (";"-separated), PR.
+    def test_task_table_columns(self) -> None:
+        import backfill_features
+
+        with TempRoot() as root:
+            f = root / "specs" / "012-observability"
+            f.mkdir(parents=True)
+            (f / "spec.md").write_text("# 012 Metrics (RL-NFR-08)\n", encoding="utf-8")
+            (f / "tasks.md").write_text(
+                "| ID | Status | Task | Requirements | Files | Tests | PR |\n|---|---|---|---|---|---|---|\n"
+                "| T-012-04 | done | Metrics, not RL-FR-01 | RL-FR-34; RL-NFR-08 | a.go | m_test.go::TestA; x_test.go::TestB | #23 |\n",
+                encoding="utf-8")
+            text = ("entries:\n  RL-FR-01:\n    status: verified\n  RL-FR-34:\n    status: verified\n"
+                    "  RL-NFR-08:\n    status: implemented\n  RL-NFR-17:\n    status: verified\n    tests: [x_test.go::TestB]\n")
+            out = check.parse_traceability(backfill_features.backfill(text))
+            links = check.check_links("RL-FR-34", out["RL-FR-34"], check.feature_dirs(), set())
+        self.assertEqual(links, [])
+        self.assertEqual(out["RL-FR-34"]["tasks"], ["T-012-04"])
+        self.assertEqual(out["RL-NFR-08"]["features"], ["012-observability"])
+        self.assertEqual(out["RL-NFR-17"]["tasks"], ["T-012-04"])  # by the second test of the cell
+        self.assertNotIn("tasks", out["RL-FR-01"])  # named in the task text only, not in Requirements
 
 
 if __name__ == "__main__":

@@ -1,0 +1,70 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rolloutlab.io/schemas/approvals/approval-record.v1.schema.json",
+  "title": "RolloutLab approval record (SD-07, SD-12)",
+  "description": "One owner or maintainer decision about a document or requirement entries at an exact revision. Records live in docs/approvals/APR-NNNN.yaml and are added only by the approver's own pull request.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "id",
+    "subject",
+    "revision",
+    "approver",
+    "role",
+    "decision",
+    "date"
+  ],
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^APR-[0-9]{4}$",
+      "description": "Unique record id; equals the file name without .yaml."
+    },
+    "subject": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "description": "What is decided: requirement IDs, constitution, master (the technical specification) or rfc-NNNN.",
+      "items": {
+        "type": "string",
+        "pattern": "^(RL-(FR|NFR|T)-[0-9]{2}|SD-[0-9]{2}|constitution|master|rfc-[0-9]{4})$"
+      }
+    },
+    "revision": {
+      "type": "string",
+      "pattern": "^(sha256:[0-9a-f]{64}|commit:[0-9a-f]{40})$",
+      "description": "sha256:<hex> from `python3 scripts/spec/check.py --digest SUBJECT` (exactly one subject), or commit:<full sha> whose content of every subject is approved."
+    },
+    "approver": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$",
+      "description": "GitHub login of the person deciding; the record's pull request must be authored by this login."
+    },
+    "role": {
+      "enum": [
+        "owner",
+        "maintainer"
+      ],
+      "description": "Constitution, Master and RFCs need the owner; requirement acceptance may be recorded by a maintainer."
+    },
+    "decision": {
+      "enum": [
+        "approved",
+        "rejected"
+      ]
+    },
+    "date": {
+      "type": "string",
+      "format": "date",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+    },
+    "signature": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Optional detached signature of this record file (repository path or URL), e.g. an SSH or GPG signature."
+    },
+    "notes": {
+      "type": "string"
+    }
+  }
+}
