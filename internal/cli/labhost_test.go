@@ -8,7 +8,24 @@ import (
 	"testing"
 
 	"github.com/rolloutlab/rolloutlab/internal/compiler"
+	"github.com/rolloutlab/rolloutlab/internal/lab"
 )
+
+// socketsAt makes the local-socket probe see exactly these paths, so the tests do not depend on
+// whether the host (a CI runner, a developer machine) has a Docker socket.
+func socketsAt(t *testing.T, paths ...string) {
+	t.Helper()
+	prev := lab.SocketProbe
+	lab.SocketProbe = func(p string) bool {
+		for _, s := range paths {
+			if s == p {
+				return true
+			}
+		}
+		return false
+	}
+	t.Cleanup(func() { lab.SocketProbe = prev })
+}
 
 type doctorCheck struct {
 	Name   string `json:"name"`
@@ -55,6 +72,7 @@ func TestDoctorTeamProfileFailsOnSocket(t *testing.T) {
 	if _, err := compiler.FindPlanner(); err != nil {
 		t.Skip("planner binary not built")
 	}
+	socketsAt(t)
 	t.Setenv("ROLLOUTLAB_DATABASE_URL", "")
 	t.Setenv("ROLLOUTLAB_DATABASE_URL_FILE", "")
 	t.Setenv("ROLLOUTLAB_PROFILE", "team")
@@ -92,6 +110,7 @@ func TestDoctorTeamProfileFailsOnSocket(t *testing.T) {
 // RL-NFR-12 (§17.3): serve and worker refuse to start in the team profile with a local socket,
 // with the UNSUPPORTED reason (exit 4), before binding any port or claiming any campaign.
 func TestServeAndWorkerRefuseSocketInTeamProfile(t *testing.T) {
+	socketsAt(t)
 	t.Setenv("ROLLOUTLAB_DATABASE_URL", "")
 	t.Setenv("ROLLOUTLAB_DATABASE_URL_FILE", "")
 	t.Setenv("ROLLOUTLAB_PROFILE", "team")
@@ -101,5 +120,43 @@ func TestServeAndWorkerRefuseSocketInTeamProfile(t *testing.T) {
 		if code != ExitInconclusive {
 			t.Fatalf("%v in the team profile with a socket must exit 4 (UNSUPPORTED), got %d %s", args, code, out)
 		}
+	}
+}
+
+// RL-NFR-12: on a host where a Docker socket exists (as on CI runners), the team-profile doctor
+// reports every reason in a fixed order (the transport first, then the mounted socket), and an
+// mTLS configuration is still refused because of the socket. The personal profile is unaffected.
+func TestDoctorTeamProfileOnHostWithSocket(t *testing.T) {
+	if _, err := compiler.FindPlanner(); err != nil {
+		t.Skip("planner binary not built")
+	}
+	socketsAt(t, "/var/run/docker.sock")
+	t.Setenv("ROLLOUTLAB_DATABASE_URL", "")
+	t.Setenv("ROLLOUTLAB_DATABASE_URL_FILE", "")
+	t.Setenv("ROLLOUTLAB_PROFILE", "team")
+	t.Setenv("DOCKER_HOST", "tcp://labhost:2375")
+	code, out := runWithLab(t, t.TempDir(), "-o", "json", "doctor")
+	lt := doctorChecks(t, out)["lab-transport"]
+	tls, sock := strings.Index(lt.Detail, "without TLS"), strings.Index(lt.Detail, "a Docker socket is mounted at /var/run/docker.sock")
+	if code != ExitInfra || lt.OK || tls < 0 || sock < 0 || tls > sock {
+		t.Fatalf("plain tcp with a socket present: %d %+v", code, lt)
+	}
+
+	t.Setenv("DOCKER_HOST", "tcp://labhost:2376")
+	t.Setenv("DOCKER_TLS_VERIFY", "1")
+	t.Setenv("DOCKER_CERT_PATH", t.TempDir())
+	code, out = runWithLab(t, t.TempDir(), "-o", "json", "doctor")
+	lt = doctorChecks(t, out)["lab-transport"]
+	if code != ExitInfra || lt.OK || !strings.Contains(lt.Detail, "tcp+mTLS labhost:2376") || !strings.Contains(lt.Detail, "mounted at /var/run/docker.sock") || strings.Contains(lt.Detail, "without TLS") {
+		t.Fatalf("mTLS with a socket present: %d %+v", code, lt)
+	}
+
+	t.Setenv("ROLLOUTLAB_PROFILE", "personal")
+	t.Setenv("DOCKER_HOST", "")
+	t.Setenv("DOCKER_TLS_VERIFY", "")
+	t.Setenv("DOCKER_CERT_PATH", "")
+	code, out = runWithLab(t, t.TempDir(), "-o", "json", "doctor")
+	if lt := doctorChecks(t, out)["lab-transport"]; code != 0 || !lt.OK {
+		t.Fatalf("personal profile with the local socket: %d %+v", code, lt)
 	}
 }

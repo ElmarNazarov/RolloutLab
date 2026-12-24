@@ -172,7 +172,7 @@ func (c *Config) FromEnv() {
 		c.RetiredKeysFile = strings.TrimSpace(os.Getenv("ROLLOUTLAB_SIGNING_RETIRED_KEYS_FILE"))
 	}
 	if c.Engine.Profile == "" {
-		ec, err := lab.EngineConfigFromEnv(os.Getenv, lab.PathExists)
+		ec, err := lab.EngineConfigFromEnv(os.Getenv, lab.SocketProbe)
 		if err != nil {
 			c.envErr = err
 		}

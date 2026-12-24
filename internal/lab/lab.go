@@ -299,7 +299,7 @@ func SelfContainer() string {
 // NewDockerRuntime builds the Docker lab runtime from the server environment (EngineConfigFromEnv):
 // the local socket in the personal profile, or a lab host engine over tcp with mutual TLS.
 func NewDockerRuntime() (*DockerRuntime, error) {
-	c, err := EngineConfigFromEnv(os.Getenv, PathExists)
+	c, err := EngineConfigFromEnv(os.Getenv, SocketProbe)
 	if err != nil {
 		return nil, err
 	}

@@ -158,6 +158,16 @@ class Client:
         """Revokes a project service token at once (open event streams and downloads included). Idempotent."""
         self._request("DELETE", self._url(f"/tokens/{quote(principal_id, safe='')}", project))
 
+    def rotate_service_token(self, principal_id: str, grace_seconds: int = 0, project: str | None = None) -> dict[str, Any]:
+        """Rotates a project service token (RL-FR-01, RL-FR-28): returns ``{"token", "principal", "note"}``
+        with the new token, shown once. The old token is revoked at once (``grace_seconds`` 0) or stays
+        valid for ``grace_seconds`` (at most 7 days, never past its own expiry) while CI picks up the new
+        one. Requires member.manage; a revoked or expired token is ``CONFLICT``."""
+        if not 0 <= grace_seconds <= 7 * 24 * 3600:
+            raise ValueError("grace_seconds must be between 0 and 604800 (7 days)")
+        url = self._url(f"/tokens/{quote(principal_id, safe='')}/rotate", project)
+        return cast(dict[str, Any], json.loads(self._request("POST", url, {"graceSeconds": int(grace_seconds)})))
+
 
 # Operations of internal/api/openapi.yaml this client covers (checked by tests/test_openapi.py).
 COVERED = {
@@ -181,4 +191,5 @@ COVERED = {
     ("post", "/projects/{project}/bundles:replay"),
     ("get", "/projects/{project}/tokens"),
     ("delete", "/projects/{project}/tokens/{principal}"),
+    ("post", "/projects/{project}/tokens/{principal}/rotate"),
 }

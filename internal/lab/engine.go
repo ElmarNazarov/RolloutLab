@@ -24,6 +24,10 @@ const (
 	ProfileTeam     = "team"
 )
 
+// SocketProbe reports whether a local engine socket path exists. It is a variable so tests stay
+// hermetic on hosts (CI runners) that have a Docker socket; production code never changes it.
+var SocketProbe = PathExists
+
 // LocalSockets are the well-known paths of a local Docker engine socket. In the team profile a
 // socket at any of them is refused, even when DOCKER_HOST names a remote engine.
 var LocalSockets = []string{"/var/run/docker.sock", "/run/docker.sock"}
@@ -85,7 +89,7 @@ func (c EngineConfig) host() string {
 	return c.Host
 }
 
-func socketRefusal(where string) error {
+func socketRefusal(where string) *domain.Error {
 	return domain.E(domain.CodeUnsupported,
 		"%s: the local Docker socket is for the personal profile only; the team profile runs labs on a dedicated lab host reached over tcp:// with mutual TLS (DOCKER_HOST=tcp://labhost:2376, DOCKER_TLS_VERIFY=1, DOCKER_CERT_PATH; docs/guides/lab-host.md)", where)
 }
@@ -94,15 +98,39 @@ func socketRefusal(where string) error {
 // docker without a runtime plugin). In the team profile a mounted local socket is refused in every
 // role, also on a model-only control plane. Plain tcp (no TLS, or TLS without a client certificate)
 // is refused in every profile: whoever reaches an unauthenticated engine port owns the host.
+//
+// Every reason is reported, in a fixed order: the transport reason first (DOCKER_HOST), then each
+// mounted socket; the error carries the code of the first reason.
 func (c EngineConfig) Validate(dockerLab bool) error {
-	if c.Profile == ProfileTeam {
-		for _, s := range c.MountedSockets {
-			return socketRefusal("a Docker socket is mounted at " + s)
+	var reasons []*domain.Error
+	if dockerLab {
+		if err := c.validateTransport(); err != nil {
+			reasons = append(reasons, err)
 		}
 	}
-	if !dockerLab {
-		return nil
+	if c.Profile == ProfileTeam {
+		for _, s := range c.MountedSockets {
+			if dockerLab && c.host() == "unix://"+s {
+				continue // the transport reason already names this socket
+			}
+			reasons = append(reasons, socketRefusal("a Docker socket is mounted at "+s))
+		}
 	}
+	switch len(reasons) {
+	case 0:
+		return nil
+	case 1:
+		return reasons[0]
+	}
+	msgs := make([]string, len(reasons))
+	for i, r := range reasons {
+		msgs[i] = r.Message
+	}
+	return domain.E(reasons[0].Code, "%s", strings.Join(msgs, "; also: "))
+}
+
+// validateTransport checks DOCKER_HOST and its TLS settings.
+func (c EngineConfig) validateTransport() *domain.Error {
 	u, err := url.Parse(c.host())
 	if err != nil {
 		return domain.Wrap(domain.CodeInvalidInput, err, "DOCKER_HOST")

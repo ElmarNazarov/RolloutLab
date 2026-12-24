@@ -244,3 +244,23 @@ func TestExecOverMutualTLS(t *testing.T) {
 		t.Fatalf("exec over mTLS: %v %+v", err, r)
 	}
 }
+
+// RL-NFR-12: several refusals are all reported, transport first, with the first reason's code.
+func TestEngineConfigReportsAllReasonsInOrder(t *testing.T) {
+	c := EngineConfig{Profile: ProfileTeam, Host: "tcp://labhost:2375", MountedSockets: []string{"/var/run/docker.sock", "/run/docker.sock"}}
+	err := c.Validate(true)
+	msg := err.Error()
+	a, b, d := strings.Index(msg, "without TLS"), strings.Index(msg, "mounted at /var/run/docker.sock"), strings.Index(msg, "mounted at /run/docker.sock")
+	if domain.CodeOf(err) != domain.CodeUnsupported || a < 0 || b < a || d < b {
+		t.Fatalf("reasons: %v", err)
+	}
+	// A unix DOCKER_HOST naming the mounted socket is reported once.
+	c = EngineConfig{Profile: ProfileTeam, Host: "unix:///var/run/docker.sock", MountedSockets: []string{"/var/run/docker.sock"}}
+	if err := c.Validate(true); strings.Count(err.Error(), "personal profile only") != 1 {
+		t.Fatalf("one reason per socket: %v", err)
+	}
+	// Without a Docker lab only the mounted socket matters.
+	if err := c.Validate(false); err == nil || !strings.Contains(err.Error(), "mounted at /var/run/docker.sock") {
+		t.Fatalf("model-only team plane: %v", err)
+	}
+}

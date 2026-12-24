@@ -88,7 +88,10 @@ All notable changes are recorded here. The project follows semantic versioning f
   `NAME_PREVIOUS[_FILE]` stays valid until `NAME_PREVIOUS_UNTIL` (at most 30 days ahead).
 - Service token rotation (RL-FR-01): `rolloutlab token rotate --project p <id> [--grace 1h]` and
   `POST /v1/projects/{p}/tokens/{principal}/rotate`; the old token is revoked at once or expires
-  after a grace window of at most 7 days.
+  after a grace window of at most 7 days. The SDKs wrap it: Python
+  `Client.rotate_service_token(principal_id, grace_seconds=0)` and TypeScript
+  `rotateServiceToken(principalId, { graceSeconds })` (both refuse a grace outside 0 to 7 days
+  before sending).
 - Helm: `secrets.signingKey`, `secrets.webhooks` (with rotation) and `secrets.csi` values mount
   secrets as files; External Secrets Operator and CSI secret store examples under
   `deploy/helm/rolloutlab/examples/`; `docs/guides/secrets.md` lists every secret and its rotation.
