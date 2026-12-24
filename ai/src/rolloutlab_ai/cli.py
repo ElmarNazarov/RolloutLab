@@ -11,6 +11,23 @@ from .provider import Budget, OffProvider, OpenAICompatibleProvider, Provider, P
 from .suggestions import suggest, write_suggestions
 
 
+class SecretFileError(RuntimeError):
+    """A secret named by NAME_FILE cannot be read (the message names the file, never the value)."""
+
+
+def secret_from_env(name: str) -> str:
+    """Return NAME_FILE's content (a mounted secret, preferred) or NAME (§17.3: secrets come from a
+    secret manager, not from command-line arguments). A named but unreadable file is an error."""
+    path = os.environ.get(name + "_FILE", "").strip()
+    if path:
+        try:
+            with open(path, encoding="utf-8") as f:
+                return f.read().strip()
+        except OSError as e:
+            raise SecretFileError(f"{name}_FILE {path} cannot be read ({e.strerror})") from None
+    return os.environ.get(name, "")
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="rolloutlab-ai", description=__doc__)
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -29,9 +46,9 @@ def main(argv: list[str] | None = None) -> int:
     if a.provider == "openai-compatible":
         try:
             provider = OpenAICompatibleProvider(
-                endpoint=a.endpoint, model=a.model, api_key=os.environ.get("ROLLOUTLAB_AI_API_KEY", ""), allow_external=a.allow_external
+                endpoint=a.endpoint, model=a.model, api_key=secret_from_env("ROLLOUTLAB_AI_API_KEY"), allow_external=a.allow_external
             )
-        except ProviderPolicyError as e:
+        except (ProviderPolicyError, SecretFileError) as e:
             print(f"error: {e}", file=sys.stderr)
             return 2
     stats = CallStats()

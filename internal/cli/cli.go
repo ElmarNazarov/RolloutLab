@@ -83,8 +83,10 @@ type globals struct {
 	project string
 	server  string
 	token   string
-	noLab   bool
-	out     io.Writer
+	// tokenFile names a file holding the remote API token (--token-file); see remoteToken.
+	tokenFile string
+	noLab     bool
+	out       io.Writer
 }
 
 func (g *globals) json() bool { return g.output == "json" }
@@ -132,10 +134,12 @@ func NewRoot(out io.Writer) *cobra.Command {
 	pf.StringVar(&g.dataDir, "data-dir", "", "local data directory (default $ROLLOUTLAB_HOME or ~/.rolloutlab)")
 	pf.StringVarP(&g.project, "project", "p", "", "project id (defaults to the registry's project or a unique match)")
 	pf.StringVar(&g.server, "server", os.Getenv("ROLLOUTLAB_SERVER"), "API server URL for remote mode; only status, matrix, gate, recover-check, report, cancel, export and token use it (other commands, retry included, always use the local data dir)")
-	pf.StringVar(&g.token, "token", "", "API token for remote mode (default $ROLLOUTLAB_TOKEN)")
+	pf.StringVar(&g.token, "token", "", "API token for remote mode (deprecated: visible in the process list; use --token-file or ROLLOUTLAB_TOKEN_FILE)")
+	pf.StringVar(&g.tokenFile, "token-file", "", "file holding the API token for remote mode (default $ROLLOUTLAB_TOKEN_FILE, then $ROLLOUTLAB_TOKEN)")
+	_ = pf.MarkDeprecated("token", "a token on the command line is visible to every local user in the process list; use --token-file or ROLLOUTLAB_TOKEN_FILE")
 	pf.BoolVar(&g.noLab, "no-lab", false, "never use a container runtime (model-only)")
 	root.AddCommand(initCmd(g), doctorCmd(g), releaseCmd(g), planCmd(g), rehearseCmd(g), approveCmd(g), statusCmd(g), matrixCmd(g),
-		recoverCheckCmd(g), recoveryTrialsCmd(g), retryCmd(g), cancelCmd(g), artifactsCmd(g), exportCmd(g), inspectCmd(g), replayCmd(g), gateCmd(g), serveCmd(g), workerCmd(g), mcpCmd(g), tokenCmd(g), reportCmd(g), pluginCmd(g), dbCmd(g))
+		recoverCheckCmd(g), recoveryTrialsCmd(g), retryCmd(g), cancelCmd(g), artifactsCmd(g), exportCmd(g), inspectCmd(g), replayCmd(g), gateCmd(g), serveCmd(g), workerCmd(g), mcpCmd(g), tokenCmd(g), keysCmd(g), reportCmd(g), pluginCmd(g), dbCmd(g))
 	return root
 }
 
@@ -350,6 +354,20 @@ func doctorCmd(g *globals) *cobra.Command {
 				v, err := p.Engine.Planner.Version(ctx)
 				checks = append(checks, check{"planner", err == nil, strings.TrimSpace(v + errText(err)), true})
 			}
+			// Master §17.3: the team profile never uses a local Docker socket; the lab transport check
+			// is fatal there (and with --require-lab), a warning in the personal profile.
+			team := p.Cfg.Engine.Profile == lab.ProfileTeam
+			checks = append(checks, check{"profile", true, p.Cfg.Engine.Profile, false})
+			tr, terr := p.LabTransport()
+			switch {
+			case terr != nil:
+				tr += ": " + terr.Error()
+			case p.Docker != nil:
+				if info, err := p.Docker.C.Info(ctx); err == nil {
+					tr += map[bool]string{true: " (rootless engine ", false: " (rootful engine "}[info.Rootless()] + info.ServerVersion + ")"
+				}
+			}
+			checks = append(checks, check{"lab-transport", terr == nil, tr, team || requireLab})
 			ok, detail := p.LabStatus()
 			checks = append(checks, check{"lab-runtime", ok, detail, requireLab})
 			if dir != "" {
@@ -1259,7 +1277,7 @@ func (g *globals) trusted(ctx context.Context) []string {
 	}
 	defer p.Close()
 	keys := append([]string{}, p.Cfg.TrustedKeys...)
-	return append(keys, bundle.KeyID(p.Engine.Signer.Pub))
+	return append(keys, p.Engine.Signer.VerifyKeyIDs()...)
 }
 
 func inspectCmd(g *globals) *cobra.Command {
@@ -1567,15 +1585,27 @@ func gateCmd(g *globals) *cobra.Command {
 	return c
 }
 
+// emitRotated prints a rotated token once, with what happens to the old one (RL-FR-01).
+func (g *globals) emitRotated(tok any, old string, grace time.Duration) {
+	note := "the old token " + old + " is revoked"
+	if grace > 0 {
+		note = "the old token " + old + " keeps working for " + grace.String()
+	}
+	g.emit(map[string]any{"token": tok, "rotated": old, "graceSeconds": int(grace.Seconds()), "note": note}, func(w io.Writer) {
+		fmt.Fprintf(w, "%v\n(%s; store the new token in your CI secret manager; it is not shown again)\n", tok, note)
+	})
+}
+
 func tokenCmd(g *globals) *cobra.Command {
 	var name string
 	var scopes []string
 	var ttl time.Duration
 	var user bool
-	const usage = "usage: rolloutlab token create|list|revoke --project p [principal-id]  |  token list|revoke --user [principal-id]"
+	var grace time.Duration
+	const usage = "usage: rolloutlab token create|list|revoke|rotate --project p [principal-id]  |  token list|revoke --user [principal-id]"
 	c := &cobra.Command{
-		Use:   "token create|list|revoke [principal-id]",
-		Short: "Create (shown once), list or revoke project-bound service tokens for CI, or (--user) list and revoke user tokens such as the bootstrap admin token (local data dir, or the server with --server)",
+		Use:   "token create|list|revoke|rotate [principal-id]",
+		Short: "Create (shown once), list, revoke or rotate project-bound service tokens for CI, or (--user) list and revoke user tokens such as the bootstrap admin token (local data dir, or the server with --server)",
 		Args:  cobra.RangeArgs(1, 2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			sub := args[0]
@@ -1587,9 +1617,9 @@ func tokenCmd(g *globals) *cobra.Command {
 				if len(args) != 1 {
 					return exitf(ExitPolicy, "%s", usage)
 				}
-			case sub == "revoke":
+			case sub == "revoke" || sub == "rotate":
 				if len(args) != 2 || strings.TrimSpace(args[1]) == "" {
-					return exitf(ExitPolicy, "usage: rolloutlab token revoke --project p <principal-id>")
+					return exitf(ExitPolicy, "usage: rolloutlab token %s --project p <principal-id>", sub)
 				}
 			default:
 				return exitf(ExitPolicy, "%s", usage)
@@ -1624,6 +1654,12 @@ func tokenCmd(g *globals) *cobra.Command {
 						return err
 					}
 					g.emitRevoked(args[1])
+				case "rotate":
+					var out map[string]any
+					if err := rc.post("/tokens/"+url.PathEscape(args[1])+"/rotate", map[string]any{"graceSeconds": int(grace.Seconds())}, &out); err != nil {
+						return err
+					}
+					g.emitRotated(out["token"], args[1], grace)
 				}
 				return nil
 			}
@@ -1652,10 +1688,17 @@ func tokenCmd(g *globals) *cobra.Command {
 					return err
 				}
 				g.emitRevoked(args[1])
+			case "rotate":
+				tok, _, err := p.App.RotateServiceToken(ctx, g.project, args[1], grace)
+				if err != nil {
+					return err
+				}
+				g.emitRotated(tok, args[1], grace)
 			}
 			return nil
 		},
 	}
+	c.Flags().DurationVar(&grace, "grace", 0, "rotate: how long the old token keeps working (0: revoked at once; at most 168h)")
 	c.Flags().StringVar(&name, "name", "ci", "token name (create)")
 	c.Flags().StringSliceVar(&scopes, "scope", []string{"read", "start"}, "scopes: read,start,webhook (create)")
 	c.Flags().DurationVar(&ttl, "ttl", 30*24*time.Hour, "lifetime (create)")

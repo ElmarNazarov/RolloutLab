@@ -12,9 +12,9 @@ CAS. Loopback only unless TLS (`--tls-cert/--tls-key`) or `--plaintext-behind-pr
   `--server`) on the same `ROLLOUTLAB_HOME` fails with `CONFLICT` "data dir ... is in use by
   another rolloutlab process". Only `status`, `matrix`, `gate`, `recover-check`, `report`, `cancel`,
   `export` and `token` honour `--server`; send those to the running server with
-  `--server http://127.0.0.1:8480 --token "$(cat $ROLLOUTLAB_HOME/bootstrap-token)"` (the bootstrap
-  admin token that the first `serve` prints and stores 0600 in the data dir, or a token from
-  `token create --server`). `plan`, `rehearse`, `approve`, `release`, `replay` and `inspect`
+  `--server http://127.0.0.1:8480 --token-file $ROLLOUTLAB_HOME/bootstrap-token` (the bootstrap
+  admin token that the first `serve` stores 0600 in the data dir, or a token from
+  `token create --server`; release 0.1.1 and earlier take `--token "$(cat …)"` instead). `plan`, `rehearse`, `approve`, `release`, `replay` and `inspect`
   always open the local data dir: use the web UI, REST API or SDK for them while the
   server runs, stop the server, or use PostgreSQL (`ROLLOUTLAB_DATABASE_URL`) for several processes. A filesystem that cannot lock
   (some network shares) fails closed with `INTERNAL` "cannot lock data dir". On platforms other
@@ -58,6 +58,15 @@ The reference overlay uses the MinIO root credentials (`secrets/cas_access_key`,
 `secrets/cas_secret_key`); with shared object storage, give RolloutLab and the archive their own
 bucket-scoped users. To use another S3-compatible service, set the `ROLLOUTLAB_CAS_S3_*` and
 `ROLLOUTLAB_PITR_S3_*` variables below instead of running MinIO.
+
+### Team Compose profile with a dedicated lab host (no Docker socket)
+
+The socket mount above is acceptable only on your own workstation (Master §17.3). For a team, add
+`deploy/compose/compose.labhost.yaml` on the control host (no socket, no in-process worker,
+`ROLLOUTLAB_PROFILE=team`) and run `deploy/compose/compose.labhost-worker.yaml` on a dedicated Linux
+lab host, where the worker drives the host's Docker Engine over tcp with mutual TLS (rootless Docker
+supported). In the team profile `serve`, `worker` and `doctor` refuse any local socket. Step by step:
+[lab-host.md](lab-host.md). Secrets and their rotation: [secrets.md](secrets.md).
 
 ## Team: Helm
 
@@ -167,10 +176,13 @@ worker's kube lab and fails unless the verdict is `TESTED_PASS`; the cluster is 
 | `ROLLOUTLAB_MAX_QUEUED_GLOBAL` | campaigns of all projects waiting for a worker (default 200, at most 10000); beyond it 503 `RESOURCE_LIMIT` (scope server) |
 | `ROLLOUTLAB_MAX_INFLIGHT_REQUESTS` | requests one API process serves at once (default 256, at most 65536); beyond it 503 with `Retry-After`; `/healthz` exempt |
 | `ROLLOUTLAB_OIDC_ISSUER`, `ROLLOUTLAB_OIDC_CLIENT_ID` | OIDC sign-in |
-| `ROLLOUTLAB_SERVER`, `ROLLOUTLAB_TOKEN` | remote CLI (`--server`, `--token`) |
-| `ROLLOUTLAB_SERVER`, `ROLLOUTLAB_TOKEN_FILE` | operator (token read from a mounted secret file; the CLI does not read `_FILE`) |
+| `ROLLOUTLAB_SERVER`, `ROLLOUTLAB_TOKEN_FILE`, `ROLLOUTLAB_TOKEN` | remote CLI (`--server`, `--token-file`; the token file is preferred, `--token` is deprecated because the process list shows it) and the operator (token file) |
+| `ROLLOUTLAB_PROFILE` | `personal` (default) or `team`: the team profile refuses any local Docker socket and runtime-plugin sockets ([lab-host.md](lab-host.md)) |
+| `DOCKER_HOST`, `DOCKER_TLS_VERIFY`, `DOCKER_CERT_PATH` | lab engine: `unix://` socket (personal profile) or `tcp://host:2376` with mutual TLS; plain tcp is refused |
+| `ROLLOUTLAB_LAB_TLS_CA_FILE`, `_CERT_FILE`, `_KEY_FILE` | lab engine CA, client certificate and key as individual secret files |
+| `ROLLOUTLAB_SIGNING_KEY_FILE`, `ROLLOUTLAB_SIGNING_RETIRED_KEYS_FILE` | bundle signing key from a secret mount (never created) and the retired keys that still verify ([secrets.md](secrets.md)) |
 | `DOCKER_GID` | Compose only: group owning the Docker socket inside containers |
-| `ROLLOUTLAB_WEBHOOK_SECRET_*` | webhook secrets referenced by integrations |
+| `ROLLOUTLAB_WEBHOOK_SECRET_*` | webhook secrets referenced by integrations; each also reads `_FILE` and, while rotating, `_PREVIOUS`/`_PREVIOUS_FILE` until `_PREVIOUS_UNTIL` |
 
 ## Signing key and data directory permissions
 
@@ -181,6 +193,11 @@ when the existing key has any group or other permission bits. Therefore:
 
 * Helm/Kubernetes: do not set the pod `securityContext.fsGroup` on the data PVC (it adds group bits).
 * Docker: do not bind-mount `ROLLOUTLAB_HOME` from a filesystem that adds group or other bits.
+* A key from a secret manager (`ROLLOUTLAB_SIGNING_KEY_FILE`) is never created; it may be
+  group-readable (Kubernetes Secret `defaultMode: 0440` with the pod `fsGroup`, which the chart sets
+  with `secrets.signingKey.secretName`) but not readable by other users.
+* `rolloutlab keys rotate` retires the key and creates a new one; retired keys keep verifying
+  their bundles ([secrets.md](secrets.md)).
   Docker Desktop bind mounts from the host show `0777`; use a named volume instead.
 * On Windows the key file ACL is **not** checked (only the POSIX mode is); protect the data dir
   with filesystem ACLs yourself.

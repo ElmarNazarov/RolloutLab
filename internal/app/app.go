@@ -329,6 +329,52 @@ func (a *App) RevokeServiceToken(ctx context.Context, project, principalID strin
 	return nil
 }
 
+// MaxTokenRotationGrace bounds how long a rotated service token keeps working (RL-FR-01).
+const MaxTokenRotationGrace = 7 * 24 * time.Hour
+
+// RotateServiceToken replaces a service token (RL-FR-01, §17.3 rotate secrets): a new token with
+// the same name, scopes and lifetime is issued (shown once) and the old one is revoked at once
+// (grace 0) or expires after the grace window, never later than its own expiry. Revoked or
+// expired tokens are not rotated (create a new token instead).
+func (a *App) RotateServiceToken(ctx context.Context, project, principalID string, grace time.Duration) (string, *auth.Principal, error) {
+	p, err := a.authorize(ctx, project, auth.ActMemberManage)
+	if err != nil {
+		return "", nil, err
+	}
+	sp, err := a.Auth.GetPrincipal(ctx, principalID)
+	if err != nil || sp.Kind != "service" || sp.Project != project {
+		return "", nil, domain.E(domain.CodeNotFound, "service token %s not found in project %s", principalID, project)
+	}
+	if grace < 0 || grace > MaxTokenRotationGrace {
+		return "", nil, domain.E(domain.CodeInvalidInput, "grace must be between 0 and %s", MaxTokenRotationGrace)
+	}
+	now := domain.Now()
+	if sp.Revoked || (sp.ExpiresAt != nil && now.After(*sp.ExpiresAt)) {
+		return "", nil, domain.E(domain.CodeConflict, "service token %s is revoked or expired; create a new token instead", principalID)
+	}
+	ttl := 30 * 24 * time.Hour
+	if sp.ExpiresAt != nil && sp.ExpiresAt.After(sp.CreatedAt) {
+		ttl = sp.ExpiresAt.Sub(sp.CreatedAt)
+	}
+	tok, np, err := a.Auth.CreatePrincipal(ctx, auth.Principal{Kind: "service", Subject: sp.Subject, Name: sp.Name, Project: project, Scopes: sp.Scopes}, ttl)
+	if err != nil {
+		return "", nil, err
+	}
+	if grace == 0 {
+		err = a.Auth.Revoke(ctx, principalID)
+	} else {
+		err = a.Auth.ExpireBy(ctx, principalID, now.Add(grace))
+	}
+	if err != nil {
+		// The new token exists but the old one is unchanged: revoke the new one so a failed
+		// rotation never leaves two tokens without the caller knowing.
+		_ = a.Auth.Revoke(ctx, np.ID)
+		return "", nil, err
+	}
+	a.audit(ctx, project, "token.rotate", fmt.Sprintf("%s -> %s by %s (grace %s)", principalID, np.ID, p.Subject, grace))
+	return tok, np, nil
+}
+
 // userTokenCaller returns the caller for user-token management: an authenticated human whose
 // token is still valid. Service principals never manage user tokens (RL-FR-01).
 func (a *App) userTokenCaller(ctx context.Context) (*auth.Principal, error) {
@@ -953,7 +999,7 @@ func (a *App) bundleRevocation(ctx context.Context, project string, rep *bundle.
 		return "", nil
 	}
 	projects := []string{project}
-	if a.Engine.Signer != nil && rep.SignatureValid && rep.KeyID == bundle.KeyID(a.Engine.Signer.Pub) &&
+	if a.Engine.Signer != nil && rep.SignatureValid && a.Engine.Signer.Owns(rep.KeyID) &&
 		rep.Manifest.Project != "" && rep.Manifest.Project != project {
 		projects = append(projects, rep.Manifest.Project)
 	}
@@ -993,7 +1039,7 @@ func markRevoked(rep *bundle.Report, reason string) {
 func (a *App) trusted() []string {
 	keys := slices.Clone(a.TrustedKeys)
 	if a.Engine.Signer != nil {
-		keys = append(keys, bundle.KeyID(a.Engine.Signer.Pub))
+		keys = append(keys, a.Engine.Signer.VerifyKeyIDs()...)
 	}
 	return keys
 }

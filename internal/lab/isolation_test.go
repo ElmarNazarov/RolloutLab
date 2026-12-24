@@ -327,10 +327,7 @@ func frame(stream byte, data string) []byte {
 func fakeClient(t *testing.T, f *fakeEngine) *DockerClient {
 	srv := httptest.NewServer(f.handler(t))
 	t.Cleanup(srv.Close)
-	c, err := NewDockerClient("tcp://" + strings.TrimPrefix(srv.URL, "http://"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	c := plainTestClient(t, srv.URL)
 	return c
 }
 

@@ -296,12 +296,20 @@ func SelfContainer() string {
 	return ""
 }
 
+// NewDockerRuntime builds the Docker lab runtime from the server environment (EngineConfigFromEnv):
+// the local socket in the personal profile, or a lab host engine over tcp with mutual TLS.
 func NewDockerRuntime() (*DockerRuntime, error) {
-	c, err := NewDockerClient("")
+	c, err := EngineConfigFromEnv(os.Getenv, PathExists)
 	if err != nil {
 		return nil, err
 	}
-	return &DockerRuntime{C: c, Self: SelfContainer(), ProxyBinary: ProxyBinary()}, nil
+	return NewDockerRuntimeFrom(c)
+}
+
+// PathExists reports whether a path exists (any file type); the probe for mounted engine sockets.
+func PathExists(p string) bool {
+	_, err := os.Lstat(p)
+	return err == nil
 }
 
 func (d *DockerRuntime) Name() string { return "docker" }

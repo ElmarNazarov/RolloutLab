@@ -107,10 +107,7 @@ func TestDockerReapOwnedListsBeforeOwnership(t *testing.T) {
 		}
 	}))
 	defer srv.Close()
-	c, err := NewDockerClient("tcp://" + strings.TrimPrefix(srv.URL, "http://"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	c := plainTestClient(t, srv.URL)
 	d := &DockerRuntime{C: c}
 	if _, err := d.ReapOwned(context.Background(), time.Now(), func(string) Ownership {
 		log.add("owner")
@@ -277,10 +274,7 @@ func TestControlListenersSkipLabSubnets(t *testing.T) {
 		http.NotFound(w, r)
 	}))
 	defer srv.Close()
-	c, err := NewDockerClient("tcp://" + strings.TrimPrefix(srv.URL, "http://"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	c := plainTestClient(t, srv.URL)
 	ctx := context.Background()
 	for _, self := range []string{"", "worker-container"} {
 		d := &DockerRuntime{C: c, Self: self}
@@ -341,10 +335,7 @@ func upEngine(t *testing.T, labID string, leaseExp int64, deletes *[]string) *Do
 		}
 	}))
 	t.Cleanup(srv.Close)
-	c, err := NewDockerClient("tcp://" + strings.TrimPrefix(srv.URL, "http://"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	c := plainTestClient(t, srv.URL)
 	return c
 }
 
