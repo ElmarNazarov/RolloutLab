@@ -83,7 +83,7 @@ exists, but cannot interpret PL/pgSQL (reported as a gap, not a pass).
 
 ## Status and gaps (honest)
 
-- The lab tests are written and compile; their results are not recorded here yet.
+- Lab results are recorded below (umami go/no-go, miniflux and supabase auth rehearsals).
 - Three scenarios, chosen by the RolloutLab authors: a small sample, not an independent benchmark.
 - The harness serves the upstream statements, not the whole upstream application; umami and supabase
   statements are derived from ORM models, miniflux statements are verbatim.

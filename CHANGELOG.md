@@ -4,6 +4,23 @@ All notable changes are recorded here. The project follows semantic versioning f
 
 ## [Unreleased]
 
+### Changed
+- Traceability uses the lifecycle statuses of the specification (§16.3): planned, specified, ready,
+  implemented, verified, accepted, blocked (SD-09). 75 former `implemented` entries whose listed
+  tests all run green in CI are `verified`; 13 whose tests include runs outside CI (drills, load
+  and reference-host harnesses, MySQL client tests) stay `implemented`, as do the 9 former
+  `partial` entries with their gaps; SD-01 and SD-08 are `blocked` on the owner. None is
+  `accepted`. RL-FR-36 went back to `implemented` with #37: build provenance is not yet on any
+  published release. `just spec-release-check` now requires every requirement accepted and the
+  constitution and Master approved.
+- The spec gate validates every JSON Schema against the full Draft 2020-12 meta-schema with
+  jsonschema 4.26.0, hash-pinned in `scripts/spec/requirements.txt` and installed by CI and the new
+  spec image (`scripts/spec/Dockerfile`); without the package the gate fails with an install
+  instruction (SD-07).
+- The README quick start runs the signed release image instead of building it; the quick start
+  guide defines `rolloutlab` as a function around the release image, carries the campaign and
+  candidate ids in variables instead of placeholders and passes `--approve` to `replay`.
+
 ### Added
 - SDD feature folders (SD-03): every folder `specs/001-*` to `specs/017-*` has spec, decisions,
   plan, checklist, tasks and analyze; tasks are `T-NNN-MM` rows with requirement IDs, files, tests
@@ -48,11 +65,20 @@ All notable changes are recorded here. The project follows semantic versioning f
 - Helm cluster resilience (specification 17.4): PodDisruptionBudgets for workers and web above one
   replica, soft topology spread by hostname, preStop pause and grace periods (`gracefulShutdown.*`),
   `web.replicas`; rendered-manifest assertions in the new ci `helm-chart` job.
-
-### Changed
-- The README quick start runs the signed release image instead of building it; the quick start
-  guide defines `rolloutlab` as a function around the release image, carries the campaign and
-  candidate ids in variables instead of placeholders and passes `--approve` to `replay`.
+- Approval records (SD-07, SD-12): `docs/approvals/` with a Draft 2020-12 record schema and the
+  owner's procedure. spec-check fails on an unapproved change (an approved constitution, Master,
+  Accepted RFC or accepted entry whose digest no longer matches its latest record) and on an
+  accepted entry or Accepted RFC without a record, and warns while the constitution, the Master
+  and proposed RFCs await the owner. `check.py --digest SUBJECT` prints the revision to record.
+  No record exists yet.
+- Traceability links ID -> feature -> task -> test -> PR -> release (SD-02, SD-03): `features`,
+  `tasks` (`T-NNN-XX`), `prs` and `releases` per entry, backfilled by
+  `scripts/spec/backfill_features.py` and `scripts/spec/backfill_prs.py` (`just spec-backfill`)
+  and validated by spec-check; `just spec-trace` prints them.
+- spec-check rejects traceability values with an unterminated double quote (the RL-NFR-02 and
+  RL-NFR-04 notes were missing theirs) (SD-07).
+- Stale-evidence warnings for every evidence file named in traceability (benchmark results, drill
+  and load reports) recorded before its producing script or harness last changed (SD-07).
 
 ### Fixed
 - SIGTERM now stops `serve`, `worker` and `mcp` gracefully like Ctrl-C: before, only an interrupt was

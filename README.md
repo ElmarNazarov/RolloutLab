@@ -6,7 +6,7 @@
 
 [![CI](https://github.com/ElmarNazarov/RolloutLab/actions/workflows/ci.yml/badge.svg)](https://github.com/ElmarNazarov/RolloutLab/actions/workflows/ci.yml)
 [![Stage](https://img.shields.io/badge/stage-0.1.1-f59e0b)](#project-status)
-[![Requirements](https://img.shields.io/badge/requirements-87%20of%2098%20implemented-2dd4bf)](docs/specifications/traceability.yaml)
+[![Requirements](https://img.shields.io/badge/requirements-74%20verified%2C%200%20accepted%20of%2098-2dd4bf)](docs/specifications/traceability.yaml)
 [![License](https://img.shields.io/badge/license-Apache--2.0-3b82f6)](LICENSE)
 
 ![Go](https://img.shields.io/badge/Go-1.27-00ADD8?logo=go&logoColor=white)
@@ -118,13 +118,19 @@ on a fresh runner against the published release ([install-from-docs](.github/wor
 **Stage: `0.1.1`, early public release, active development.** The core flow works end to end on the reference project.
 There is no stable (1.0) release yet, and contracts may still change.
 
-| Requirements | Implemented | Open |
-|---|---:|---:|
-| Functional (`RL-FR`) | 35 / 36 | 1 |
-| Non-functional (`RL-NFR`) | 17 / 20 | 3 |
-| Acceptance tests (`RL-T`) | 28 / 30 | 2 |
-| Process (`SD`) | 7 / 12 | 5 |
-| **Total** | **87 / 98** | **11** |
+Requirement statuses follow the lifecycle of the specification (§16.3): **verified** means every
+listed test exists and runs green in CI with no known gap; **implemented** means the code exists but
+gaps remain or some tests do not run in CI; **blocked** waits for an owner decision; **accepted**
+needs a recorded owner or maintainer approval ([docs/approvals](docs/approvals/README.md)), and none
+is recorded yet.
+
+| Requirements | Verified | Implemented | Blocked | Accepted |
+|---|---:|---:|---:|---:|
+| Functional (`RL-FR`) | 32 | 4 | 0 | 0 |
+| Non-functional (`RL-NFR`) | 11 | 9 | 0 | 0 |
+| Acceptance tests (`RL-T`) | 28 | 2 | 0 | 0 |
+| Process (`SD`) | 3 | 7 | 2 | 0 |
+| **Total (98)** | **74** | **22** | **2** | **0** |
 
 | Area | State |
 |---|---|
@@ -144,8 +150,9 @@ There is no stable (1.0) release yet, and contracts may still change.
 | Kubernetes lab (kind, Helm with TLS and operator, proxy faults, Kafka, Memcached, network-policy partitions, dedicated lab nodes, node-loss and restore drills) | 🟡 `TESTED_PASS` on kind in CI, including multi-node placement and node-loss and restore drills; no dedicated cluster run yet |
 | Security review | 🟡 Internal scans and triage ([report](docs/security/internal-review-2026-12.md)); independent review not done |
 
-Every requirement, its tests and its known gaps are listed in
-[traceability.yaml](docs/specifications/traceability.yaml).
+Every requirement, its tests, its known gaps and its links to feature folders, tasks, pull requests
+and releases are listed in [traceability.yaml](docs/specifications/traceability.yaml)
+(`just spec-trace` prints the table).
 
 ## Roadmap
 

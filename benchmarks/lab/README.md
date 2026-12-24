@@ -82,7 +82,7 @@ Honest limits of the catalogue:
 `benchmarks/lab/manifest.json` records every development case (50) with its PR-author order, expected
 outcome, definition digest and input digest (SHA-256 over the materialised project), and the holdout
 **only as a commitment**: seed `20261222`, 24 cases (9 alternative, 5 control, 10 unsafe),
-`sha256:cf9b8db761aaa2220c2e553db2ce572ed6bd1ed8c6dc51d46a36f90e4dfd8038`. The selection procedure is in the
+`sha256:56b69dac54cca8d7766e71d16ff3516505f8b402048a30ffb1e2c5fa3077b489`. The selection procedure is in the
 manifest (`holdout.procedure`, `internal/benchlab/holdout.go`): per change family with n ≥ 2 cases,
 ceil(n/4) cases ranked by SHA-256(seed:id), balancing backends and stores. The harness refuses to run
 if the manifest does not match the catalogue (`TestManifestMatchesCommitted`; a changed case,

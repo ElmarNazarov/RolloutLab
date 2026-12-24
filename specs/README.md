@@ -38,3 +38,8 @@ that exist, and this index links every folder.
 | [015](015-release-supply-chain/) | Signed release, SBOM, provenance | RL-FR-36, SD-11, RL-NFR-19 | backfilled |
 | [016](016-coverage/) | Statement and branch coverage | RL-NFR-17 | backfilled |
 | [017](017-ir-determinism/) | Deterministic IR contract order | RL-NFR-05, RL-FR-10, RL-FR-07 | backfilled |
+
+Traceability links: an entry lists its feature folders by name (`features: [004-cluster-lab]`) and
+its tasks by their `T-NNN-MM` IDs (`tasks: [T-004-01]`). `scripts/spec/backfill_features.py` adds
+the links from the spec titles and from the requirement IDs and tests each task row names;
+`just spec-check` rejects links to folders or task IDs that do not exist.
