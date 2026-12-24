@@ -21,7 +21,8 @@ import (
 // host; no docker CLI is needed), the dind image present locally (ROLLOUTLAB_TEST_DIND_IMAGE,
 // default docker:28-dind; CI pulls it) and a route to the dind container's bridge address (Linux
 // host, or a test container on the default bridge, as in CI). Without the engine or the image the
-// test skips and says which is missing.
+// test skips and says which is missing; with ROLLOUTLAB_TEST_REQUIRE_LABHOST=1 (set in CI) a missing
+// engine or image fails the test instead, so CI cannot pass by skipping it.
 func TestDockerLabHostMutualTLS(t *testing.T) {
 	if os.Getenv("ROLLOUTLAB_TEST_DOCKER") != "1" {
 		t.Skip("set ROLLOUTLAB_TEST_DOCKER=1 with a docker engine to run")
@@ -29,6 +30,10 @@ func TestDockerLabHostMutualTLS(t *testing.T) {
 	image := os.Getenv("ROLLOUTLAB_TEST_DIND_IMAGE")
 	if image == "" {
 		image = "docker:28-dind"
+	}
+	skip := t.Skipf
+	if os.Getenv("ROLLOUTLAB_TEST_REQUIRE_LABHOST") == "1" {
+		skip = t.Fatalf
 	}
 	ctx := context.Background()
 	local, err := NewDockerClient("")
@@ -39,10 +44,10 @@ func TestDockerLabHostMutualTLS(t *testing.T) {
 	err = local.Ping(pctx)
 	cancel()
 	if err != nil {
-		t.Skipf("no reachable local Docker engine at %s: %v", LocalSockets[0], err)
+		skip("no reachable local Docker engine at %s: %v", LocalSockets[0], err)
 	}
 	if _, err := local.ImageInspect(ctx, image); err != nil {
-		t.Skipf("lab host image %s is not present locally (docker pull %s): %v", image, image, err)
+		skip("lab host image %s is not present locally (docker pull %s): %v", image, image, err)
 	}
 	var created struct {
 		ID string `json:"Id"`

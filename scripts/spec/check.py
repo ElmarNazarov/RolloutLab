@@ -609,12 +609,18 @@ REGENERATE = {
 EVIDENCE_PATH_RE = re.compile(r"((?:benchmarks/results|docs/benchmarks)/[A-Za-z0-9_./-]*[A-Za-z0-9_-])")
 EVIDENCE_PRODUCERS = {
     "docs/benchmarks/api-load.md": ["internal/api/load_test.go"],
-    "benchmarks/results/fairness-local-filestore.json": ["scripts/bench/fairness.sh", "benchmarks/load/fairness.js"],
     "benchmarks/results/lab/rolloutbench-lab-v1.json": ["cmd/rolloutbench-lab", "internal/benchlab", "scripts/bench/lab.sh"],
 }
 PRODUCER_SUFFIXES = {".py", ".sh", ".go", ".rs", ".js", ".ts", ".mjs"}
 # Files that name evidence without producing it (the gate itself, its tests).
 NOT_PRODUCERS = {"scripts/spec/check.py", "scripts/spec/test_check.py", "scripts/spec/backfill_prs.py"}
+# Test files never produce recorded evidence: a new test below a harness directory does not make
+# the evidence that harness recorded stale.
+TEST_FILE_RE = re.compile(r"(?:^|/)(?:[^/]+_test\.go|test_[^/]+\.py|[^/]+_test\.py|[^/]+\.(?:test|spec)\.[cm]?[jt]sx?)$")
+
+
+def is_test_file(rel: str) -> bool:
+    return bool(TEST_FILE_RE.search(rel))
 
 
 def _dirty() -> set[str] | None:
@@ -626,12 +632,27 @@ def _dirty() -> set[str] | None:
     return {line[3:].strip().split(" -> ")[-1].strip('"') for line in out.splitlines() if len(line) > 3}
 
 
-def changed_at(rel: str, dirty: set[str] | None) -> float:
+def changed_at(rel: str, dirty: set[str] | None, skip_tests: bool = False) -> float:
     """Last change time: file mtime when it has uncommitted changes (or git is absent), else the
-    commit time of its last commit. For a directory, the latest change of any file below it."""
+    commit time of its last commit. For a directory, the latest change of any file below it
+    (test files left out when skip_tests is set)."""
     p = ROOT / rel
     if p.is_dir():
         files = [f.relative_to(ROOT).as_posix() for f in p.rglob("*") if f.is_file()]
+        if skip_tests:
+            files = [f for f in files if not is_test_file(f)]
+            if not files:
+                return 0.0
+            if dirty is None:
+                return max((ROOT / f).stat().st_mtime for f in files)
+            times = [(ROOT / f).stat().st_mtime for f in files if f in dirty]
+            try:
+                out = subprocess.run(["git", "log", "-1", "--format=%ct", "--", *files], cwd=ROOT,
+                                     capture_output=True, text=True, check=True).stdout.strip()
+                times.append(float(out) if out else max((ROOT / f).stat().st_mtime for f in files))
+            except (OSError, subprocess.CalledProcessError, ValueError):
+                times = [(ROOT / f).stat().st_mtime for f in files]
+            return max(times)
         if dirty is None:
             return max((ROOT / f).stat().st_mtime for f in files) if files else p.stat().st_mtime
         times = [(ROOT / f).stat().st_mtime for f in files if f in dirty]
@@ -705,7 +726,7 @@ def evidence_producers(evidence: str, files: list[str]) -> list[str]:
     name = evidence.rsplit("/", 1)[-1]
     found = list(EVIDENCE_PRODUCERS.get(evidence, []))
     for f in files:
-        if f in NOT_PRODUCERS or f == evidence or Path(f).suffix not in PRODUCER_SUFFIXES or f.startswith(("benchmarks/results/", "docs/")):
+        if f in NOT_PRODUCERS or is_test_file(f) or f == evidence or Path(f).suffix not in PRODUCER_SUFFIXES or f.startswith(("benchmarks/results/", "docs/")):
             continue
         try:
             if name in (ROOT / f).read_text(encoding="utf-8") and f not in found:
@@ -729,7 +750,7 @@ def stale_evidence_warnings(tr: dict[str, dict[str, object]], files: list[str] |
             warns.append(f"{ev} ({', '.join(rids)}): no producing harness or script found; staleness unknown")
             continue
         rt = changed_at(ev, dirty)
-        newer = [p for p in producers if changed_at(p, dirty) > rt]
+        newer = [p for p in producers if changed_at(p, dirty, skip_tests=True) > rt]
         if newer:
             warns.append(f"{ev} ({', '.join(rids)}): possibly stale, recorded before {', '.join(newer)} changed; re-run and record it")
     return warns
