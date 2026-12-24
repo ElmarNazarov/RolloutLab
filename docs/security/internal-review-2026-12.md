@@ -8,7 +8,7 @@ independent security review**; RL-NFR-19 stays partial until a third party revie
 ## Scanners and versions
 
 All scanners ran in pinned containers against the repository at branch `feat/rfc-sdk-audit`
-(base `765a250`).
+(base `535d564`).
 
 | Scanner | Version / image | Target |
 |---|---|---|
@@ -55,7 +55,7 @@ these pinned versions on every pull request; govulncheck already ran in the `go`
 
 ## Follow-up 2026-12-22: release 0.1.1
 
-Branch `feat/security-0.1.1` (base `986f90a`) closes findings 10 and 11. Same pinned scanners.
+Branch `feat/security-0.1.1` (base `b3b1c18`) closes findings 10 and 11. Same pinned scanners.
 
 **Example applications (finding 10).**
 

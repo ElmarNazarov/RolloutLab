@@ -1,6 +1,6 @@
 # Analyze — 010 Dedicated lab nodes, node loss and retry
 
-This folder was backfilled after delivery from PR #21 (345301b) and PR #31 (37c70c5); it was not
+This folder was backfilled after delivery from PR #21 (c5e6e7a) and PR #31 (fb6c2d3); it was not
 written before coding as SD-03 asks. PR #21 also extended specs/004-cluster-lab (scenario 9, tasks
 T-004-23 to T-004-25); this folder describes the same work as its own feature and does not replace 004.
 

@@ -13,7 +13,7 @@
 - [x] Docker lab tests TestDockerMySQLLab, TestDockerFlywayRunner and TestDockerAlembicRunner green.
 - [x] Docker lab test TestDockerPostgresMatrix green on postgres:16.10 and 17.6 - its version assertion
       read pgx int32 values as -1; fixed (TestOracleCountAndImageMajor); the Docker re-run passed.
-- [x] CI `lab-db-matrix` job green on both PostgreSQL images (CI run 51153587284 on main, commit 0ba2d12).
+- [x] CI `lab-db-matrix` job green on both PostgreSQL images (CI run 51153587284 on main, commit 70b8ea6).
 - [x] Traceability: RL-FR-11, RL-FR-13 and RL-FR-20 were partial with gaps until the Docker tests were green;
       they are implemented.
 - [x] Tests first for the MySQL backfill flow, the Flyway undo reverse step, Alembic graphs and the

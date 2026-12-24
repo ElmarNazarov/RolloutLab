@@ -1,6 +1,6 @@
 # Analyze — 009 Reference-host benchmark series
 
-This folder was backfilled after delivery from PR #20 (c070e06); it was not written before coding
+This folder was backfilled after delivery from PR #20 (e075a1b); it was not written before coding
 as SD-03 asks.
 
 - IDs used: RL-NFR-02, RL-NFR-04, SD-03; all exist in the requirement index (specs/revision-manifest.json) and traceability.yaml.
