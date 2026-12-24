@@ -56,6 +56,9 @@ spec:
             {{- if ne (toString .Values.loadShedding.maxInFlightRequests) "" }}
             - {name: ROLLOUTLAB_MAX_INFLIGHT_REQUESTS, value: {{ include "rl.limitValue" (dict "name" "loadShedding.maxInFlightRequests" "value" .Values.loadShedding.maxInFlightRequests "max" 65536) }}}
             {{- end }}
+            {{- if ne (toString .Values.loadShedding.requestBodyTimeoutSeconds) "" }}
+            - {name: ROLLOUTLAB_REQUEST_BODY_TIMEOUT_SECONDS, value: {{ include "rl.limitValue" (dict "name" "loadShedding.requestBodyTimeoutSeconds" "value" .Values.loadShedding.requestBodyTimeoutSeconds "max" 3600) }}}
+            {{- end }}
             {{- if ne (toString .Values.loadShedding.maxQueuedGlobal) "" }}
             - {name: ROLLOUTLAB_MAX_QUEUED_GLOBAL, value: {{ include "rl.limitValue" (dict "name" "loadShedding.maxQueuedGlobal" "value" .Values.loadShedding.maxQueuedGlobal "max" 10000) }}}
             {{- end }}

@@ -50,7 +50,9 @@ func TestShedBeyondInFlightLimit(t *testing.T) {
 	}
 	for _, path := range []string{"/healthz", "/v1/projects/p/campaigns/c/events"} {
 		rec = httptest.NewRecorder()
-		h.ServeHTTP(rec, httptest.NewRequest("GET", path, nil))
+		req := httptest.NewRequest("GET", path, nil)
+		req.Header.Set("Accept", "text/event-stream")
+		h.ServeHTTP(rec, req)
 		if rec.Code != http.StatusOK {
 			t.Fatalf("%s shed while the server is busy: %d", path, rec.Code)
 		}

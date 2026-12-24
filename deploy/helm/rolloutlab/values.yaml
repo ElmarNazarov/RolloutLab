@@ -94,8 +94,12 @@ maxQueuedPerProject: ""
 # Load shedding beyond the per-project 429 (RL-NFR-08, specification 17.4). Empty: built-in default.
 loadShedding:
   # Requests one API pod serves at the same time (default 256, at most 65536); beyond it the API answers
-  # 503 with Retry-After at once. /healthz and campaign event streams are exempt.
+  # 503 with Retry-After at once. /healthz and campaign event streams (SSE) are exempt.
   maxInFlightRequests: ""
+  # Seconds an admitted request may take to send its body (default 120, at most 3600); a slower body
+  # is cut off and frees its slot, so slow clients cannot hold every slot. Raise for large bundle
+  # imports over slow links.
+  requestBodyTimeoutSeconds: ""
   # Campaigns waiting for a worker across all projects (default 200, at most 10000); beyond it every
   # submission gets 503 RESOURCE_LIMIT (scope server) with the global queue status and Retry-After.
   maxQueuedGlobal: ""

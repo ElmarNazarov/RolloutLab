@@ -44,6 +44,9 @@ type Server struct {
 	// bound). OnShed, when set, is called for every shed request with its reason (metrics).
 	MaxInFlight int
 	OnShed      func(reason string)
+	// BodyReadTimeout bounds reading one request body in Shed, so a client trickling its body cannot
+	// hold an in-flight slot indefinitely (0: DefaultBodyReadTimeout; negative: no deadline).
+	BodyReadTimeout time.Duration
 }
 
 type ctxKey string
@@ -550,7 +553,7 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 	if v := r.URL.Query().Get("after"); v != "" {
 		after, _ = strconv.ParseInt(v, 10, 64)
 	}
-	if r.URL.Query().Get("format") == "json" || !strings.Contains(r.Header.Get("Accept"), "text/event-stream") {
+	if !wantsEventStream(r) {
 		evs, err := s.App.Events(ctx, project, id, after, 500)
 		if err != nil {
 			s.problem(w, r, err)

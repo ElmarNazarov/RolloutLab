@@ -4,6 +4,12 @@ All notable changes are recorded here. The project follows semantic versioning f
 
 ## [Unreleased]
 
+### Fixed
+- Load shedding (RL-NFR-08): a client trickling its request body no longer holds an in-flight slot
+  indefinitely (new `ROLLOUTLAB_REQUEST_BODY_TIMEOUT_SECONDS`, default 120, Helm
+  `loadShedding.requestBodyTimeoutSeconds`), and only real SSE streams are exempt from the limit,
+  not the `?format=json` events request.
+
 ### Changed
 - The spec gate no longer treats a new or changed test file below a harness directory as making
   that harness's recorded evidence stale (SD-07). The historical single-process fairness run is no

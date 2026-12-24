@@ -44,6 +44,8 @@ services:
       # beyond them requests get 503 with Retry-After.
       ROLLOUTLAB_MAX_INFLIGHT_REQUESTS: ${ROLLOUTLAB_MAX_INFLIGHT_REQUESTS:-256}
       ROLLOUTLAB_MAX_QUEUED_GLOBAL: ${ROLLOUTLAB_MAX_QUEUED_GLOBAL:-200}
+      # Seconds an admitted request may take to send its body; slower bodies are cut off and free their slot.
+      ROLLOUTLAB_REQUEST_BODY_TIMEOUT_SECONDS: ${ROLLOUTLAB_REQUEST_BODY_TIMEOUT_SECONDS:-120}
     # docker compose stop sends SIGTERM: the in-process worker releases its campaign lease and tears
     # down its lab before the plane closes (up to 90 s), so wait that long before SIGKILL.
     stop_grace_period: 100s

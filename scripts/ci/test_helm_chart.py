@@ -81,12 +81,14 @@ class GracefulShutdownTest(unittest.TestCase):
 class LoadSheddingTest(unittest.TestCase):
     def test_limits_reach_the_api_environment_only_when_set(self) -> None:
         self.assertNotIn("ROLLOUTLAB_MAX_INFLIGHT_REQUESTS", env(pod(case("default"), "rolloutlab-api")))
+        self.assertNotIn("ROLLOUTLAB_REQUEST_BODY_TIMEOUT_SECONDS", env(pod(case("default"), "rolloutlab-api")))
         api = env(pod(case("scaled"), "rolloutlab-api"))
         self.assertEqual(api["ROLLOUTLAB_MAX_INFLIGHT_REQUESTS"], "128")
         self.assertEqual(api["ROLLOUTLAB_MAX_QUEUED_GLOBAL"], "150")
+        self.assertEqual(api["ROLLOUTLAB_REQUEST_BODY_TIMEOUT_SECONDS"], "300")
 
     def test_out_of_range_limits_refuse_to_render(self) -> None:
-        for name in ["bad-inflight-zero", "bad-global-text", "bad-global-high"]:
+        for name in ["bad-inflight-zero", "bad-global-text", "bad-global-high", "bad-body-timeout-high"]:
             self.assertNotEqual((RENDER / f"{name}.exit").read_text().strip(), "0", name)
             self.assertIn("loadShedding.", (RENDER / f"{name}.err").read_text(), name)
 

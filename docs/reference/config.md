@@ -80,9 +80,10 @@ notifications are signed with the current secret ([secrets guide](../guides/secr
 
 | Variable | Default | Meaning | Read in |
 |---|---|---|---|
-| `ROLLOUTLAB_MAX_INFLIGHT_REQUESTS` | `256` | Requests one API process serves at the same time, 1 to 65536 (API, /mcp, webhooks); beyond it a request gets HTTP 503 `RESOURCE_LIMIT` (reason server_busy) with Retry-After at once. /healthz and event streams are exempt (Helm `loadShedding.maxInFlightRequests`). | `internal/boot/boot.go` |
+| `ROLLOUTLAB_MAX_INFLIGHT_REQUESTS` | `256` | Requests one API process serves at the same time, 1 to 65536 (API, /mcp, webhooks); beyond it a request gets HTTP 503 `RESOURCE_LIMIT` (reason server_busy) with Retry-After at once. /healthz and SSE event streams (`Accept: text/event-stream`, not `?format=json`) are exempt (Helm `loadShedding.maxInFlightRequests`). | `internal/boot/boot.go` |
 | `ROLLOUTLAB_OIDC_CLIENT_ID` | — | OIDC client id (audience) the API accepts. | `internal/boot/boot.go` |
 | `ROLLOUTLAB_OIDC_ISSUER` | — | OIDC issuer URL; set enables OIDC bearer tokens on the API. | `internal/boot/boot.go` |
+| `ROLLOUTLAB_REQUEST_BODY_TIMEOUT_SECONDS` | `120` | Seconds an admitted request may take to send its body, 1 to 3600; a slower body read fails and frees its in-flight slot, so clients trickling bodies cannot shed everyone else. Raise it for large bundle imports over slow links. Requests without a body and SSE streams are not affected (Helm `loadShedding.requestBodyTimeoutSeconds`). | `internal/boot/boot.go` |
 | `ROLLOUTLAB_SERVER` | — | Default of `--server` (remote mode of status, matrix, gate, recover-check, recovery-trials, report, cancel, export and token); for the operator, the API URL (required). | `cmd/operator/main.go`, `internal/cli/cli.go` |
 | `ROLLOUTLAB_TOKEN` | — | API token of the remote CLI when neither `--token-file` nor ROLLOUTLAB_TOKEN_FILE is given (`--token` is deprecated: the process list shows it). | `internal/cli/serve.go` |
 | `ROLLOUTLAB_TOKEN_FILE` | — | File with the API token: the remote CLI's default of `--token-file` (preferred over ROLLOUTLAB_TOKEN), and for the operator the project service token (read, start scopes; required). A named file that cannot be read or is empty is an error. | `cmd/operator/main.go`, `internal/cli/serve.go` |
@@ -160,7 +161,8 @@ chart's own comments. Install and upgrade steps are in [Deployment](../guides/de
 | `metrics.prometheusRule.labels` | `{}` |  |
 | `maxQueuedPerProject` | `""` | Per-project backlog of campaigns waiting for a worker; beyond it submissions get HTTP 429 with the queue status (RL-NFR-08). Empty: the built-in default (20). |
 | `loadShedding` | — | Load shedding beyond the per-project 429 (RL-NFR-08, specification 17.4). Empty: built-in default. |
-| `loadShedding.maxInFlightRequests` | `""` | Requests one API pod serves at the same time (default 256, at most 65536); beyond it the API answers 503 with Retry-After at once. /healthz and campaign event streams are exempt. |
+| `loadShedding.maxInFlightRequests` | `""` | Requests one API pod serves at the same time (default 256, at most 65536); beyond it the API answers 503 with Retry-After at once. /healthz and campaign event streams (SSE) are exempt. |
+| `loadShedding.requestBodyTimeoutSeconds` | `""` | Seconds an admitted request may take to send its body (default 120, at most 3600); a slower body is cut off and frees its slot, so slow clients cannot hold every slot. Raise for large bundle imports over slow links. |
 | `loadShedding.maxQueuedGlobal` | `""` | Campaigns waiting for a worker across all projects (default 200, at most 10000); beyond it every submission gets 503 RESOURCE_LIMIT (scope server) with the global queue status and Retry-After. |
 | `topologySpread` | — | Spread the replicas of each component over nodes. ScheduleAnyway keeps single-node clusters working; DoNotSchedule makes the spread a hard requirement. |
 | `topologySpread.enabled` | `true` |  |
