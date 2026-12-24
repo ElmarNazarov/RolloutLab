@@ -108,7 +108,16 @@ lint:
     cd sdk/typescript && npx tsc --noEmit
     cd apps/web && npx tsc --noEmit
 
-# Requirements/traceability/repository consistency, schema meta check, stale evidence (SD-02, SD-07);
+# Hash-pinned Python dependencies of the spec gate (jsonschema for Draft 2020-12 validation, SD-07).
+spec-deps:
+    python3 -m pip install -q --require-hashes -r scripts/spec/requirements.txt
+
+# Spec gate image with the same pinned dependencies, for hosts without Python (CONTRIBUTING.md).
+spec-image:
+    docker build -q -t rl-spec:local -f scripts/spec/Dockerfile scripts/spec
+
+# Requirements/traceability/repository consistency, lifecycle and links, Draft 2020-12 schema
+# validation, approval records and unapproved changes, stale evidence (SD-02, SD-07, SD-12);
 # feature folders specs/NNN-*/ complete and linked to traceability (SD-03).
 spec-check:
     python3 -m unittest -q scripts/spec/test_check.py
@@ -121,17 +130,23 @@ spec-check:
 docs-reference:
     go run ./internal/docgen/gen
 
-# Requirement -> status / tests / gaps table (Master §16.4).
+# Requirement -> status, tests, gaps, features, tasks, PRs, releases (Master §16.4).
 spec-trace:
     python3 scripts/spec/check.py --trace
 
-# JSON Schema contracts only: 2020-12 structural meta check, unique $id, resolvable $ref.
+# JSON Schema contracts only: full Draft 2020-12 meta validation, unique $id, resolvable $ref.
 spec-contract-check:
     python3 scripts/spec/check.py --contracts
 
-# Release gate: all checks, and fails while any requirement is partial or awaiting-owner.
+# Release gate (SD-09): all checks, and fails while any requirement is not accepted or the
+# constitution, the Master or a proposed RFC awaits the owner's decision.
 spec-release-check:
     python3 scripts/spec/check.py --release
+
+# Link requirements to feature folders and tasks, and to merged PRs and release tags; commit the result.
+spec-backfill:
+    python3 scripts/spec/backfill_features.py
+    python3 scripts/spec/backfill_prs.py
 
 spec-extract:
     python3 scripts/spec/extract_requirements.py

@@ -11,12 +11,16 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # SD-07, SD-12: full history and tags (stale evidence dates, release links, commit approvals) and
+  # the hash-pinned jsonschema of scripts/spec/requirements.txt (the rl-spec image installs the same).
   spec:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
+        with: {fetch-depth: 0}
       - uses: actions/setup-python@v6
         with: {python-version: "3.13"}
+      - run: python3 -m pip install -q --require-hashes -r scripts/spec/requirements.txt
       - run: python3 -m unittest -q scripts/spec/test_check.py
       - run: python3 scripts/spec/check.py
       # SD-03: feature folders specs/NNN-*/ have the six Spec Kit files and checked task tables.
