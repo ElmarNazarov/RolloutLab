@@ -1,6 +1,6 @@
 [project]
 name = "rolloutlab"
-version = "0.1.1"
+version = "0.1.2"
 description = "Typed Python client for the RolloutLab REST API (/v1)"
 readme = "README.md"
 license = "Apache-2.0"

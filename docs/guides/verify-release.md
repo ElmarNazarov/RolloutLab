@@ -14,7 +14,7 @@ For version `X.Y.Z` (tag `vX.Y.Z`):
 
 | File | Content |
 |---|---|
-| `rolloutlab_X.Y.Z_<os>_<arch>.tar.gz` / `.zip` | `rolloutlab` (API, worker, MCP, CLI) and `rolloutlab-planner`; Linux archives also carry `rolloutlab-labproxy` (the lab delay proxy, found next to `rolloutlab`). Each archive also holds `LICENSE`, `README.md`, `CHANGELOG.md` and, from the first release after 0.1.1, `THIRD_PARTY_NOTICES.md` (the Go modules and Rust crates compiled into the binaries with their licences). Targets: `linux_amd64`, `linux_arm64`, `darwin_amd64`, `darwin_arm64`, `windows_amd64` |
+| `rolloutlab_X.Y.Z_<os>_<arch>.tar.gz` / `.zip` | `rolloutlab` (API, worker, MCP, CLI) and `rolloutlab-planner`; Linux archives also carry `rolloutlab-labproxy` (the lab delay proxy, found next to `rolloutlab`). Each archive also holds `LICENSE`, `README.md`, `CHANGELOG.md` and, from 0.1.2 on, `THIRD_PARTY_NOTICES.md` (the Go modules and Rust crates compiled into the binaries with their licences). Targets: `linux_amd64`, `linux_arm64`, `darwin_amd64`, `darwin_arm64`, `windows_amd64` |
 | `SHA256SUMS` | SHA-256 of every archive, SBOM and the image reference |
 | `*.spdx.json` | SPDX 2.3 SBOMs: one per archive, `rolloutlab_X.Y.Z_source.spdx.json` for every locked dependency of the source tree, `rolloutlab_X.Y.Z_image_linux_<arch>.spdx.json` per image platform |
 | `rolloutlab_X.Y.Z_image.txt` | the pushed image reference with its digest (`ghcr.io/elmarnazarov/rolloutlab@sha256:...`) |
@@ -25,7 +25,7 @@ The container image `ghcr.io/elmarnazarov/rolloutlab:X.Y.Z` (`linux/amd64`, `lin
 signed by digest, carries a cosign SPDX attestation per platform, and BuildKit provenance
 (SLSA, `mode=max`) and SBOM attestations.
 
-From the first release after 0.1.1, every archive and `SHA256SUMS` also have a SLSA build provenance
+From 0.1.2 on, every archive and `SHA256SUMS` also have a SLSA build provenance
 attestation (in-toto, made by [`actions/attest-build-provenance`](https://github.com/actions/attest-build-provenance)
 and signed through Sigstore with the same workflow identity), stored with the repository's attestations
 on GitHub rather than as a release file. Releases 0.1.0 and 0.1.1 predate it.
@@ -120,7 +120,7 @@ Then run that exact image:
 docker run --rm -e ROLLOUTLAB_NO_LAB=1 "$IMAGE" doctor
 ```
 
-## 5. Verify the build provenance of an archive (releases after 0.1.1)
+## 5. Verify the build provenance of an archive (0.1.2 and later)
 
 `gh attestation verify` checks that the file's SHA-256 has a provenance attestation signed by this
 repository's release workflow and prints the build it describes (workflow, commit, trigger):

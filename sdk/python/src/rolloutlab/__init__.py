@@ -4,4 +4,4 @@ means the tested scope passed. Nothing here can deploy."""
 from .client import TERMINAL_STATES, Client, RolloutLabError
 
 __all__ = ["TERMINAL_STATES", "Client", "RolloutLabError"]
-__version__ = "0.1.1"
+__version__ = "0.1.2"

@@ -4,11 +4,25 @@ All notable changes are recorded here. The project follows semantic versioning f
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-24
+
+The first release whose archives and `SHA256SUMS` carry GitHub build provenance attestations (SLSA,
+`actions/attest-build-provenance`, verified with `gh attestation verify`) and ship
+`THIRD_PARTY_NOTICES.md` (RL-FR-36). It also brings the team lab host without a Docker socket (mutual
+TLS to a dedicated lab host engine), secrets from files with rotation of signing keys, webhook secrets
+and service tokens, load shedding, a graceful SIGTERM drain, supply-chain CI (secret scan, licence
+audit, SBOMs), generated reference documentation the SDD lifecycle statuses, request-body deadlines for load shedding and a public repository without the internal specification documents (RL-NFR-19,
+RL-NFR-08, RL-NFR-12, RL-NFR-20, SD-09).
+
 ### Fixed
 - Load shedding (RL-NFR-08): a client trickling its request body no longer holds an in-flight slot
   indefinitely (new `ROLLOUTLAB_REQUEST_BODY_TIMEOUT_SECONDS`, default 120, Helm
   `loadShedding.requestBodyTimeoutSeconds`), and only real SSE streams are exempt from the limit,
   not the `?format=json` events request.
+- SIGTERM now stops `serve`, `worker` and `mcp` gracefully like Ctrl-C: before, only an interrupt was
+  handled, so a worker stopped by Kubernetes or Docker died at once and its campaign waited for lease
+  expiry instead of being released and re-queued (RL-NFR-10). Compose waits 100 s before SIGKILL.
+- The Rust workspace crates are marked `publish = false` (they ship only inside RolloutLab).
 
 ### Changed
 - The internal specification documents (the technical specification, the requirement texts
@@ -115,11 +129,6 @@ All notable changes are recorded here. The project follows semantic versioning f
   secrets as files; External Secrets Operator and CSI secret store examples under
   `deploy/helm/rolloutlab/examples/`; `docs/guides/secrets.md` lists every secret and its rotation.
 
-### Fixed
-- SIGTERM now stops `serve`, `worker` and `mcp` gracefully like Ctrl-C: before, only an interrupt was
-  handled, so a worker stopped by Kubernetes or Docker died at once and its campaign waited for lease
-  expiry instead of being released and re-queued (RL-NFR-10). Compose waits 100 s before SIGKILL.
-- The Rust workspace crates are marked `publish = false` (they ship only inside RolloutLab).
 ### Security
 - Team profile without a Docker socket (Master §17.3, RL-NFR-12, RL-NFR-20): `ROLLOUTLAB_PROFILE=team`
   makes `serve` and `worker` refuse a configured, default or merely mounted local Docker socket and

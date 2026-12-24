@@ -3,7 +3,7 @@
   "cases": 70,
   "distinct_orders_all_variants": 180,
   "elapsed_ms": 8,
-  "engine": "0.1.1",
+  "engine": "0.1.2",
   "families": {
     "A_supplied_orders": 60,
     "C_controls": 10

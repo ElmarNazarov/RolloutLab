@@ -15,7 +15,7 @@ COPY cmd ./cmd
 COPY internal ./internal
 COPY schemas ./schemas
 COPY examples ./examples
-ARG VERSION=0.1.1
+ARG VERSION=0.1.2
 RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X github.com/rolloutlab/rolloutlab/internal/boot.Version=${VERSION}" -o /out/rolloutlab ./cmd/rolloutlab \
  && CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o /out/rolloutlab-operator ./cmd/operator \
  && CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o /out/rolloutlab-labproxy ./cmd/labproxy
