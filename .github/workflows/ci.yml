@@ -16,9 +16,9 @@ jobs:
   spec:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with: {fetch-depth: 0}
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with: {python-version: "3.13"}
       - run: python3 -m pip install -q --require-hashes -r scripts/spec/requirements.txt
       - run: python3 -m unittest -q scripts/spec/test_check.py
@@ -40,9 +40,7 @@ jobs:
       - run: |
           docker run --rm -v "$PWD:/repo" -w /repo \
             rhysd/actionlint@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667 -color -verbose
-      - run: python3 scripts/release/release.py pins .github/workflows/release.yml
-      - run: python3 scripts/release/release.py pins .github/workflows/install-from-docs.yml
-      - run: python3 scripts/release/release.py pins .github/workflows/supply-chain.yml
+      - run: python3 scripts/release/release.py pins .github/workflows/*.yml
       - run: python3 -m unittest -v scripts/ci/test_doc_steps.py
       - run: python3 -m unittest -v scripts/release/test_release.py
 
@@ -93,14 +91,14 @@ jobs:
     runs-on: ubuntu-24.04
     container: rust:1.100.1-bookworm
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       - run: rustup component add clippy rustfmt
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
       # RL-NFR-17: line coverage of the planner crates on stable, floor 85 %; branch coverage on the
       # pinned nightly (branch instrumentation is unstable in rustc) against its ratcheted floor.
-      - uses: taiki-e/install-action@v2
+      - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
         with: {tool: cargo-llvm-cov@0.9.4}
       - run: rustup component add llvm-tools-preview
       - run: COVERAGE_RUST=1 RUST_MIN_LINES=85 bash scripts/ci/coverage.sh
@@ -109,11 +107,11 @@ jobs:
         run: bash scripts/ci/branch-coverage.sh rust
       - run: cargo run -q --release --locked -p rolloutlab-planner --bin rolloutbench > rolloutbench.json
       - run: cargo build --release --locked -p rolloutlab-planner
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: planner
           path: target/release/rolloutlab-planner
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with: {name: rolloutbench, path: rolloutbench.json}
 
   go:
@@ -126,10 +124,10 @@ jobs:
         ports: ["5432:5432"]
         options: --health-cmd "pg_isready -U postgres" --health-interval 5s --health-retries 20
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-go@v6
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with: {go-version: "1.27.5"}
-      - uses: actions/download-artifact@v5
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
         with: {name: planner, path: bin}
       - run: chmod +x bin/rolloutlab-planner
       - run: test -z "$(gofmt -l cmd internal schemas examples)"
@@ -189,8 +187,8 @@ jobs:
         ports: ["5432:5432"]
         options: --health-cmd "pg_isready -U postgres" --health-interval 5s --health-retries 20
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-go@v6
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with: {go-version: "1.27.5"}
       - name: PostgreSQL store, backfill and oracle tests
         env:
@@ -211,10 +209,10 @@ jobs:
   audit:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with: {node-version: "22"}
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with: {python-version: "3.13"}
       - name: cargo audit
         run: docker run --rm -v "$PWD:/src" -w /src rust:1.100.1-bookworm sh -c "cargo install cargo-audit --locked --version 0.23.0 -q && cargo audit"
@@ -237,8 +235,8 @@ jobs:
   windows:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-go@v6
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with: {go-version: "1.27.5"}
       - run: go vet ./internal/bundle/...
       - run: go test -count=1 -v -run "TestKeyACLProblem|TestWindows|TestSigningKey" ./internal/bundle/...
@@ -250,8 +248,8 @@ jobs:
       matrix:
         pkg: [ai, sdk/python]
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-python@v6
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with: {python-version: "3.13"}
       - working-directory: ${{ matrix.pkg }}
         run: |
@@ -269,8 +267,8 @@ jobs:
       matrix:
         pkg: [sdk/typescript, apps/web]
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with: {node-version: "22"}
       - working-directory: ${{ matrix.pkg }}
         run: |
@@ -286,7 +284,7 @@ jobs:
   deploy-config:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       - run: docker build -f deploy/docker/Dockerfile -t rolloutlab/rolloutlab:ci .
       - run: docker run --rm -e ROLLOUTLAB_NO_LAB=1 rolloutlab/rolloutlab:ci doctor
       - run: |
@@ -295,7 +293,7 @@ jobs:
           docker compose -f compose.yaml config -q
           docker compose -f compose.yaml -f compose.team.yaml config -q
       - run: docker build -f deploy/docker/metadata-pitr.Dockerfile -t rolloutlab/metadata-pitr:ci .
-      - uses: azure/setup-helm@v4
+      - uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
         with: {version: v3.19.0}
       - run: helm lint deploy/helm/rolloutlab && helm template t deploy/helm/rolloutlab --set operator.enabled=true > /dev/null
       # RL-FR-35: the kube lab profile renders; it refuses to render without API server egress CIDRs.
@@ -331,5 +329,5 @@ jobs:
     needs: deploy-config
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       - run: bash scripts/compose-smoke.sh
