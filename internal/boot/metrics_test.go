@@ -29,12 +29,13 @@ func TestMaxQueuedPerProjectFromEnv(t *testing.T) {
 func TestLoadSheddingLimitsFromEnv(t *testing.T) {
 	t.Setenv("ROLLOUTLAB_MAX_INFLIGHT_REQUESTS", "50")
 	t.Setenv("ROLLOUTLAB_MAX_QUEUED_GLOBAL", "40")
+	t.Setenv("ROLLOUTLAB_REQUEST_BODY_TIMEOUT_SECONDS", "300")
 	var c Config
 	c.FromEnv()
-	if c.Err() != nil || c.MaxInFlightRequests != 50 || c.MaxQueuedGlobal != 40 {
-		t.Fatalf("got in-flight %d global %d err %v", c.MaxInFlightRequests, c.MaxQueuedGlobal, c.Err())
+	if c.Err() != nil || c.MaxInFlightRequests != 50 || c.MaxQueuedGlobal != 40 || c.RequestBodyTimeoutSeconds != 300 {
+		t.Fatalf("got in-flight %d global %d body timeout %d err %v", c.MaxInFlightRequests, c.MaxQueuedGlobal, c.RequestBodyTimeoutSeconds, c.Err())
 	}
-	for _, name := range []string{"ROLLOUTLAB_MAX_INFLIGHT_REQUESTS", "ROLLOUTLAB_MAX_QUEUED_GLOBAL"} {
+	for _, name := range []string{"ROLLOUTLAB_MAX_INFLIGHT_REQUESTS", "ROLLOUTLAB_MAX_QUEUED_GLOBAL", "ROLLOUTLAB_REQUEST_BODY_TIMEOUT_SECONDS"} {
 		for _, bad := range []string{"0", "-1", "x", "100000000"} {
 			t.Setenv(name, bad)
 			c = Config{}

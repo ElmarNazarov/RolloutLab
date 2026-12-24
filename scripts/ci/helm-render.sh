@@ -20,10 +20,12 @@ render() {
 
 render default
 render scaled --set api.replicas=2 --set worker.replicas=3 --set web.replicas=2 \
-  --set loadShedding.maxInFlightRequests=128 --set loadShedding.maxQueuedGlobal=150
+  --set loadShedding.maxInFlightRequests=128 --set loadShedding.maxQueuedGlobal=150 \
+  --set loadShedding.requestBodyTimeoutSeconds=300
 render plain --set topologySpread.enabled=false --set gracefulShutdown.preStopSleepSeconds=0 --set web.enabled=false
 render metrics --set metrics.enabled=true --set metrics.prometheusRule.enabled=true
 render bad-inflight-zero --set loadShedding.maxInFlightRequests=0
 render bad-global-text --set loadShedding.maxQueuedGlobal=lots
 render bad-global-high --set loadShedding.maxQueuedGlobal=10001
+render bad-body-timeout-high --set loadShedding.requestBodyTimeoutSeconds=3601
 echo "helm-render: $(find "$ROOT/$out" -maxdepth 1 -name '*.yaml' | wc -l) cases in $out"

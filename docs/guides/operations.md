@@ -151,7 +151,15 @@ Beyond the per-project limit the server sheds load (RL-NFR-08, specification 17.
   REST API, `/mcp` and the webhook receiver. A request beyond that is answered at once, before
   authentication, with HTTP **503**, `RESOURCE_LIMIT`, the fields `reason=server_busy`, `maxInFlight`
   and `retryAfterSeconds` (5) and `Retry-After`; nothing waits in an unbounded queue. `/healthz` and
-  campaign event streams (SSE, bounded by their own maximum duration) are never shed.
+  campaign event streams (SSE, `Accept: text/event-stream`, bounded by their own maximum duration)
+  are never shed; the same events path read as JSON (`?format=json` or no SSE `Accept`) counts like
+  any other request.
+* **Slow request bodies.** An admitted request has `ROLLOUTLAB_REQUEST_BODY_TIMEOUT_SECONDS`
+  (default 120, at most 3600; Helm `loadShedding.requestBodyTimeoutSeconds`) to send its body; a
+  slower body read fails, the request ends and its slot is freed, so clients that send headers and
+  then trickle the body cannot hold every slot. The deadline covers only the body: requests without
+  one and SSE streams are unaffected, and handlers keep working after the body is read. Raise it for
+  large bundle imports (up to 256 MiB) over slow links.
 
 Both count in `rolloutlab_requests_shed_total{reason}` (`in_flight_limit`, `global_queue_full`); the
 alert `RolloutLabRequestsShed` fires after 10 minutes of continuous shedding. Clients retry after

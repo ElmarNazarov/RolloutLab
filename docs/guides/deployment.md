@@ -174,7 +174,8 @@ worker's kube lab and fails unless the verdict is `TESTED_PASS`; the cluster is 
 | `ROLLOUTLAB_KUBE_PULL_POLICY`, `ROLLOUTLAB_KUBE_NODE_SELECTOR` | `Never` (default) or `IfNotPresent`; `k=v,...` labels of lab nodes |
 | `ROLLOUTLAB_MAX_QUEUED_PER_PROJECT` | campaigns of one project waiting for a worker (default 20, at most 500); beyond it 429 `RESOURCE_LIMIT` |
 | `ROLLOUTLAB_MAX_QUEUED_GLOBAL` | campaigns of all projects waiting for a worker (default 200, at most 10000); beyond it 503 `RESOURCE_LIMIT` (scope server) |
-| `ROLLOUTLAB_MAX_INFLIGHT_REQUESTS` | requests one API process serves at once (default 256, at most 65536); beyond it 503 with `Retry-After`; `/healthz` exempt |
+| `ROLLOUTLAB_MAX_INFLIGHT_REQUESTS` | requests one API process serves at once (default 256, at most 65536); beyond it 503 with `Retry-After`; `/healthz` and SSE event streams exempt |
+| `ROLLOUTLAB_REQUEST_BODY_TIMEOUT_SECONDS` | seconds an admitted request may take to send its body (default 120, at most 3600); a slower body is cut off and frees its slot; raise for large bundle imports over slow links |
 | `ROLLOUTLAB_OIDC_ISSUER`, `ROLLOUTLAB_OIDC_CLIENT_ID` | OIDC sign-in |
 | `ROLLOUTLAB_SERVER`, `ROLLOUTLAB_TOKEN_FILE`, `ROLLOUTLAB_TOKEN` | remote CLI (`--server`, `--token-file`; the token file is preferred, `--token` is deprecated because the process list shows it) and the operator (token file) |
 | `ROLLOUTLAB_PROFILE` | `personal` (default) or `team`: the team profile refuses any local Docker socket and runtime-plugin sockets ([lab-host.md](lab-host.md)) |
