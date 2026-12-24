@@ -452,6 +452,30 @@ class TestEvidenceWarnings(unittest.TestCase):
                 warns = check.stale_evidence_warnings(tr, files)
                 self.assertTrue(any("drill.md" in w and "possibly stale" in w and "scripts/drill.sh" in w for w in warns), warns)
 
+    def test_new_test_file_in_harness_dir_is_not_staleness(self) -> None:
+        with TempRoot() as root:
+            (root / "benchmarks" / "results").mkdir(parents=True)
+            ev = root / "benchmarks" / "results" / "lab.json"
+            ev.write_text("{}\n", encoding="utf-8")
+            (root / "internal" / "benchlab").mkdir(parents=True)
+            src = root / "internal" / "benchlab" / "harness.go"
+            src.write_text("package benchlab\n", encoding="utf-8")
+            tst = root / "internal" / "benchlab" / "harness_test.go"
+            tst.write_text('package benchlab // names lab.json\n', encoding="utf-8")
+            os.utime(src, (1000, 1000))
+            os.utime(ev, (2000, 2000))
+            os.utime(tst, (3000, 3000))
+            tr = {"RL-NFR-06": {"status": "verified", "artifacts": ["benchmarks/results/lab.json"]}}
+            files = ["internal/benchlab/harness.go", "internal/benchlab/harness_test.go", "benchmarks/results/lab.json"]
+            producers = {"benchmarks/results/lab.json": ["internal/benchlab"]}
+            with mock.patch.object(check, "_dirty", return_value=None), \
+                    mock.patch.dict(check.EVIDENCE_PRODUCERS, producers, clear=True):
+                self.assertEqual(check.stale_evidence_warnings(tr, files), [])
+                os.utime(src, (4000, 4000))
+                warns = check.stale_evidence_warnings(tr, files)
+                self.assertTrue(any("possibly stale" in w and "internal/benchlab" in w for w in warns), warns)
+                self.assertFalse(any("harness_test.go" in w for w in warns), warns)
+
 
 class TestBackfill(unittest.TestCase):
     # SD-02: PR and release links come from the squash commits on main; feature and task links from

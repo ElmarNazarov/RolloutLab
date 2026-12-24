@@ -11,8 +11,8 @@ written before coding as SD-03 asks.
   (PostgreSQL metadata, one in-process worker): 20/20 completed, mean queue wait 0.64-0.74 s per fair
   project, Jain 0.997, max/min 1.16, 9 of 30 burst submissions refused with 429; kind CI run
   51043144428 (run kind-20261222T112735Z, 3 nodes, 1 API and 1 worker pod): 20/20 completed, Jain
-  0.995, max/min 1.19, 9/30 refused with 429. Earlier single-process file-store run:
-  `benchmarks/results/fairness-local-filestore.json`.
+  0.995, max/min 1.19, 9/30 refused with 429. An earlier single-process file-store run is kept as
+  history only (`benchmarks/README.md`), superseded by the Compose and kind runs.
 - Conflicts: none found with the Master or ADRs. RL-NFR-08 asks for a "documented cluster"; the only
   cluster measured is kind with one worker, so RL-NFR-08 stays partial.
 - Gaps (from traceability.yaml):
