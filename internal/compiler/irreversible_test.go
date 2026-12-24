@@ -6,8 +6,8 @@ import (
 	"github.com/rolloutlab/rolloutlab/internal/inventory"
 )
 
-// RL-FR-07, RL-FR-26, SD-01: every clause of the Master 8.4 irreversibility rule, one case each
-// (docs/rfcs/0005-sd01-irreversibility-and-enumeration-incomplete.md).
+// RL-FR-07, RL-FR-26, SD-01: every clause of the technical specification 8.4 irreversibility rule,
+// one case each (RFC 0005, internal).
 func TestIrreversibilityRuleClauses(t *testing.T) {
 	initial := map[string]bool{"col:orders.status": true}
 	cases := []struct {

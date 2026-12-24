@@ -10,7 +10,7 @@
   "release run 50929188037 (all jobs green, 60 release files)" for v0.1.0). T-015-05 is a document
   plus that run. T-015-06 is checked by CI job `deploy-config` (image build and `doctor`), not by a
   test of the base image.
-- Conflicts: none with the constitution; SD-11 holds (the release runs only on an owner-pushed tag).
+- Conflicts: none with the constitution (private); SD-11 holds (the release runs only on an owner-pushed tag).
 - Gaps (copied from traceability RL-NFR-19):
   - "No independent security review has been performed (owner action; docs/security/audit-scope.md
     is the hand-over pack)."

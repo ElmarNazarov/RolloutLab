@@ -1,8 +1,8 @@
 # Glossary
 
 Terms used across RolloutLab's documentation, CLI, API and evidence. Exact verdict and exit-code
-semantics are in [exit codes and verdicts](exit-codes.md); the requirements behind each term are in
-the [technical specification](../specifications/technical-specification.md).
+semantics are in [exit codes and verdicts](exit-codes.md); the requirements behind each term are
+traced by ID in [traceability.yaml](../specifications/traceability.yaml).
 
 | Term | Meaning |
 |---|---|

@@ -1,16 +1,16 @@
 # Feature folders
 
-Each larger part of the product has a feature folder `specs/NNN-short-name/` (Master §16.3, SD-03)
+Each larger part of the product has a feature folder `specs/NNN-short-name/` (technical specification §16.3 (private), SD-03)
 that is written before coding: `spec.md` (problem, requirement IDs, acceptance scenarios, deny and
 edge cases, non-goals), `decisions.md` (clarified questions, reversible defaults, links to ADRs and
 RFCs), `plan.md`, `checklist.md`, `tasks.md` (tasks `T-NNN-MM`, each with its requirement IDs,
 files, tests and delivering PR) and `analyze.md` (consistency between spec, plan, tasks and code;
 gaps and open assumptions). The folders follow the GitHub Spec Kit layout with local, versioned
-templates in `.specify/templates/` (docs/adr/0010-local-spec-kit-templates.md).
+templates: the internal Spec Kit templates (docs/adr/0010-local-spec-kit-templates.md).
 
 Folders are living documents: a change of requirement is recorded in them and in
 `docs/specifications/traceability.yaml`, which maps IDs to features, artifacts and tests; they never
-replace the Master specification or the constitution. Folders 009 to 017 were written after the
+replace the technical specification or the constitution (both private). Folders 009 to 017 were written after the
 work was delivered (backfilled from the merged pull requests); each says so in its spec and analyze.
 
 `just spec-check` runs `scripts/spec/check_features.py`: the six files exist, task IDs are unique

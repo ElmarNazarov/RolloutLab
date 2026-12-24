@@ -1,6 +1,6 @@
 ## Requirements
 
-<!-- IDs from docs/specifications/requirements.yaml, e.g. RL-FR-13, RL-T-12 -->
+<!-- IDs from docs/specifications/traceability.yaml, e.g. RL-FR-13, RL-T-12 -->
 - IDs:
 - Spec / RFC link:
 

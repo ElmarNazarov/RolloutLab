@@ -1,12 +1,12 @@
 # 0009 Kubernetes operator without controller-runtime
 
-Status: accepted by the implementer (RL-FR-35, RL-T-29); the Master deviation is proposed to the
-owner in [RFC 0004](../rfcs/0004-operator-without-controller-runtime.md).
+Status: accepted by the implementer (RL-FR-35, RL-T-29); the deviation from the technical
+specification is proposed to the owner in RFC 0004 (internal).
 
 **Context.** The operator reconciles one namespaced custom resource (`RehearsalRun`,
 `rolloutlab.io/v1alpha1`) into RolloutLab campaigns and mirrors their state, verdict, gate and
 evidence digest into the status subresource. §9 asks for minimal cluster rights and forbids a
-user-supplied API server URL. The Master (§6) names controller-runtime.
+user-supplied API server URL. The technical specification §6 (private) names controller-runtime.
 
 **Decision.** A small reconciler on `net/http`: in-cluster configuration only
 (`KUBERNETES_SERVICE_HOST`, service-account CA and token), list of `rehearsalruns` in the operator's

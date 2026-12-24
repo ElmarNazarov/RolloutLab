@@ -356,9 +356,9 @@ Changes per release are in the [changelog](CHANGELOG.md).
 | Use it | Understand it | Contribute |
 |---|---|---|
 | [Quick start](docs/guides/quickstart.md) | [Glossary](docs/reference/glossary.md) | [Contributing](CONTRIBUTING.md) |
-| [Install from a release](docs/guides/install.md) | [Specification](docs/specifications/technical-specification.md) | [Code of conduct](CODE_OF_CONDUCT.md) |
+| [Install from a release](docs/guides/install.md) | [Requirement traceability](docs/specifications/traceability.yaml) | [Code of conduct](CODE_OF_CONDUCT.md) |
 | [Verify a release](docs/guides/verify-release.md) | [Architecture decisions](docs/adr/README.md) | [Security policy](SECURITY.md) |
-| [CI integration](docs/guides/ci-integration.md) | [Threat model](docs/security/threat-model.md) | [Rules for agents](AGENTS.md) |
+| [CI integration](docs/guides/ci-integration.md) | [Threat model](docs/security/threat-model.md) | [Engineering rules](CONTRIBUTING.md#engineering-rules) |
 | [Deployment](docs/guides/deployment.md) · [Lab host](docs/guides/lab-host.md) | [Compatibility](docs/compatibility.md) | [Changelog](CHANGELOG.md) |
 | [Operations](docs/guides/operations.md) · [Upgrades](docs/operations/upgrade.md) · [PITR](docs/operations/pitr.md) | [Benchmarks](benchmarks/README.md) | |
 | [Reference: CLI, API, configuration, exit codes](docs/reference/README.md) | [Support policy and EOL dates](docs/support-policy.md) | |
@@ -366,8 +366,8 @@ Changes per release are in the [changelog](CHANGELOG.md).
 ## Contributing
 
 Start with [CONTRIBUTING.md](CONTRIBUTING.md). Every change references requirement IDs and keeps
-[traceability](docs/specifications/traceability.yaml) consistent; `just spec-check` must pass. Rules for
-coding agents are in [AGENTS.md](AGENTS.md).
+[traceability](docs/specifications/traceability.yaml) consistent; `just spec-check` must pass. The same
+[engineering rules](CONTRIBUTING.md#engineering-rules) apply to people and to AI coding agents.
 
 ## Licence
 

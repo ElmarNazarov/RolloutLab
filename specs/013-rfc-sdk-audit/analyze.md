@@ -12,16 +12,16 @@
   `spec` (`just spec-check`, which checks that traceability artifact paths exist). No test
   asserts the operator Role verbs; TestReconcile checks that only the namespaced rehearsalruns
   resource is touched and CI job `deploy-config` renders the chart with the operator enabled.
-- Conflicts: the Master still names Temporal, Z3, Tailwind/TanStack Query/React Flow/pnpm and
+- Conflicts: the technical specification (private) still names Temporal, Z3, Tailwind/TanStack Query/React Flow/pnpm and
   controller-runtime; the RFCs propose the change, nothing is decided.
 - Gaps (copied from traceability):
-  - SD-01: "Constitution and Master revision are drafts until the owner approves them; the Master
-    8.4 irreversibility rule and the enumerationIncomplete planner gap (RL-FR-07, RL-FR-26) are
+  - SD-01: "Constitution and technical specification revision are drafts until the owner approves them;
+    the technical specification 8.4 irreversibility rule and the enumerationIncomplete planner gap (RL-FR-07, RL-FR-26) are
     implementation clarifications that have not had an explicit owner review; RFC 0005 is the
     review packet."
-  - SD-01: "Master §6/§10/§15 still name Temporal, Z3, Tailwind/TanStack Query/React Flow/pnpm and
+  - SD-01: "Technical specification §6/§10/§15 (private) still name Temporal, Z3, Tailwind/TanStack Query/React Flow/pnpm and
     controller-runtime; the deviations are proposed to the owner as RFCs 0001-0004 (status
-    Proposed) and the Master is unchanged until the owner decides."
+    Proposed) and the technical specification is unchanged until the owner decides."
   - RL-NFR-19: "No independent security review has been performed (owner action;
     docs/security/audit-scope.md is the hand-over pack)."
   - RL-FR-30 note: "Rendering in a specific MCP host has not been tested."

@@ -11,7 +11,7 @@
   chart's rules file must equal `deploy/observability`'s (checked in CI).
 - D6: queue and leases live in the durable campaign engine
   ([ADR 0003](../../docs/adr/0003-durable-campaigns-without-workflow-engine.md),
-  [RFC 0001](../../docs/rfcs/0001-durable-campaigns-instead-of-temporal.md)).
+  RFC 0001 (internal)).
 - D7 (awaiting owner): a several-worker run on a dedicated non-kind cluster needs owner-provided
   infrastructure.
 - D0 (ADR 0010): this folder uses the local Spec Kit templates

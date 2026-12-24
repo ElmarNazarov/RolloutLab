@@ -2,23 +2,25 @@
 
 Status: accepted by the implementer (SD-03, SD-07); the owner's confirmation is tracked under SD-01.
 
-**Context.** Master §16 makes SDD mandatory and names GitHub Spec Kit as the main development
-workflow, pinned at stage 0 and never a runtime dependency; it allows local templates and scripts
+**Context.** The technical specification §16 (private) makes SDD mandatory and names GitHub Spec
+Kit as the main development workflow, pinned at stage 0 and never a runtime dependency; it allows local templates and scripts
 that keep the same process when the client does not fit. SD-03 asks for a feature folder
 `specs/NNN-short-name/` with spec, clarify, plan, checklist, tasks and analyze before coding. The
-repository had the Spec Kit layout (`.specify/memory/constitution.md`, `specs/`) but an empty
-`.specify/templates/`, no pinned Spec Kit version and no check that the folders are complete. The
+repository had the Spec Kit layout (a constitution, `specs/`) but no templates, no pinned Spec Kit
+version and no check that the folders are complete. The
 build and CI pipeline must stay offline and reproducible: no tool fetched from the network at check
 time, no agent-specific command files, and checks in the Python standard library like
 `scripts/spec/check.py`.
 
 **Decision.** Keep the Spec Kit conventions and do not install or pin the Spec Kit CLI:
 
-- layout: `.specify/memory/constitution.md`, `.specify/templates/`, `specs/NNN-short-name/`;
+- layout: the constitution and the templates are kept in the internal repository (Spec Kit
+  `.specify/` layout there); the feature folders `specs/NNN-short-name/` stay public in this
+  repository;
 - six files per feature, one per Spec Kit step: `spec.md` (specify), `decisions.md` (clarify),
   `plan.md`, `checklist.md`, `tasks.md`, `analyze.md`;
-- local, versioned templates for the six files in `.specify/templates/` (`*-template.md`), changed
-  only by a reviewed commit like any other contract;
+- local, versioned templates for the six files (the internal Spec Kit templates, `*-template.md`),
+  changed only by a reviewed commit like any other contract;
 - tasks are a fixed table (ID `T-NNN-MM`, status, requirement IDs, files, tests, PR) so the link
   ID → feature → task → test → PR is machine-checked;
 - `scripts/spec/check_features.py` (stdlib only, unit-tested) runs in `just spec-check` and the CI

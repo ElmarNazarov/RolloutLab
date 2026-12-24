@@ -11,6 +11,13 @@ All notable changes are recorded here. The project follows semantic versioning f
   not the `?format=json` events request.
 
 ### Changed
+- The internal specification documents (the technical specification, the requirement texts
+  extracted from it, the constitution and Spec Kit templates, the RFCs and the rules for AI agents)
+  moved to a private repository. The spec gate reads them from `.internal/` or `RL_INTERNAL_DIR`;
+  without them it uses the public `specs/revision-manifest.json` (requirement IDs and document
+  digests, no specification text) and reports the one check that needs the private text as
+  `SKIPPED`, never as a pass. The release gate fails without them. The engineering rules moved to
+  `CONTRIBUTING.md` (SD-07, SD-09, SD-11, SD-12).
 - The spec gate no longer treats a new or changed test file below a harness directory as making
   that harness's recorded evidence stale (SD-07). The historical single-process fairness run is no
   longer cited as RL-NFR-08 evidence: the Compose and kind runs supersede it.

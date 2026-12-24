@@ -17,7 +17,7 @@
   not be verified).
 - D7: durable metadata on PostgreSQL
   ([ADR 0003](../../docs/adr/0003-durable-campaigns-without-workflow-engine.md),
-  [RFC 0001](../../docs/rfcs/0001-durable-campaigns-instead-of-temporal.md)).
+  RFC 0001 (internal)).
 - D8 (awaiting owner): an independent third-party installation needs a person outside the project.
 - D0 (ADR 0010): this folder uses the local Spec Kit templates
   ([ADR 0010](../../docs/adr/0010-local-spec-kit-templates.md)) and was backfilled after delivery.

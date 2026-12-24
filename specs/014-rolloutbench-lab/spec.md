@@ -5,7 +5,7 @@ Backfilled after delivery from PR #26; SD-03 asks for this folder before coding.
 ## Problem
 
 RolloutBench v0 and the known-negative suite measured the planner at model level and with faked lab
-outcomes; lab-level evidence came from a few curated rehearsals. Master §12 asks for a lab-level
+outcomes; lab-level evidence came from a few curated rehearsals. Technical specification §12 (private) asks for a lab-level
 benchmark with expected outcomes recorded before any run, a holdout, comparisons against other
 approaches, and lab-level replay (RL-NFR-05), zero false `TESTED_PASS` (RL-NFR-06), detection of
 unsafe intermediate states (RL-T-08) and selection of a valid alternative order (RL-T-23).

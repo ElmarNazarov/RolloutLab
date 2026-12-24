@@ -118,7 +118,7 @@ gracefulShutdown:
   apiTerminationGracePeriodSeconds: 30
   workerTerminationGracePeriodSeconds: 90
   webTerminationGracePeriodSeconds: 30
-# Secrets from a secret manager (Master §17.3, docs/guides/secrets.md). Every secret is mounted as a
+# Secrets from a secret manager (docs/guides/secrets.md). Every secret is mounted as a
 # file named by a *_FILE variable; none is passed as an environment value or an argument. Kubernetes
 # Secrets can be produced by the External Secrets Operator or synced by the CSI Secrets Store driver
 # (examples/external-secrets.yaml, examples/csi-secret-store.yaml); the chart only references names.

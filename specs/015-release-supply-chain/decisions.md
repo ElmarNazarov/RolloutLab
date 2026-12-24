@@ -11,4 +11,4 @@
   static busybox for the documented shell steps; trivy does not cover that busybox (RL-NFR-19).
 - D6 (reversible, PR #32): both macOS planner targets are built on one macOS runner (x86_64
   cross-compiled on arm64) because hosted macOS capacity could block the release.
-- No ADR or RFC covers the release process; none exists in docs/adr or docs/rfcs for it.
+- No ADR or RFC covers the release process; none exists in docs/adr or among the internal RFCs for it.

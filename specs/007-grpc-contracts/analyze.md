@@ -1,7 +1,7 @@
 # Analyze
 
 - IDs used: RL-FR-15, RL-FR-04, RL-FR-05, RL-FR-07, RL-FR-09, RL-FR-12, RL-FR-18, RL-FR-33, RL-FR-11, RL-NFR-16, SD-05; all exist in
-  requirements.yaml and traceability.yaml.
+  the requirement index (specs/revision-manifest.json) and traceability.yaml.
 - Every test in tasks.md exists with that exact name and is declared in traceability (RL-FR-15, RL-FR-04,
   RL-FR-05, RL-FR-07, RL-FR-18).
 - Conflict check: RL-FR-33 keeps contract plugins data-only; the gRPC importer is host code and reserves the

@@ -1,7 +1,7 @@
 # Analyze
 
 - IDs used: RL-FR-16, RL-FR-17, RL-T-15, RL-T-16, RL-FR-11, RL-FR-18, RL-NFR-12, SD-05; all exist in
-  requirements.yaml and traceability.yaml.
+  the requirement index (specs/revision-manifest.json) and traceability.yaml.
 - Every test named in tasks.md must exist with that exact name and be declared in traceability.
 - Conflict check: RL-FR-11 requires read-only rootfs and no egress for infrastructure; Kafka meets it with
   tmpfs config/log/data dirs (D1). SD-05 (lab clients dial only lab hosts) holds for the Kafka dialer and

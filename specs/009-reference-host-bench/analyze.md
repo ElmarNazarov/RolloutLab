@@ -3,7 +3,7 @@
 This folder was backfilled after delivery from PR #20 (c070e06); it was not written before coding
 as SD-03 asks.
 
-- IDs used: RL-NFR-02, RL-NFR-04, SD-03; all exist in requirements.yaml and traceability.yaml.
+- IDs used: RL-NFR-02, RL-NFR-04, SD-03; all exist in the requirement index (specs/revision-manifest.json) and traceability.yaml.
 - Coverage: scenarios 1 and 3 map to T-009-01, T-009-03, T-009-06 and T-009-07; scenario 2 to
   T-009-05 and T-009-07; scenario 4 to T-009-04; deny cases to T-009-02. Every done task names files
   and tests that exist.

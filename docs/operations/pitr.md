@@ -2,7 +2,7 @@
 
 The team Compose profile (`deploy/compose/compose.team.yaml`) archives the metadata PostgreSQL's
 write-ahead log continuously to the S3-compatible store, so the database can be restored to any
-moment covered by the archive (RL-NFR-11, Master §17 "optional PITR profile"). Evidence blobs are
+moment covered by the archive (RL-NFR-11, optional PITR profile). Evidence blobs are
 in the S3 CAS bucket and are not part of this restore; the data directory (`signing.key`,
 `plugins/`, `bootstrap-token`) is backed up as described in
 [Operations](../guides/operations.md#backup-and-restore-procedure).
