@@ -4,6 +4,14 @@ All notable changes are recorded here. The project follows semantic versioning f
 
 ## [Unreleased]
 
+### Fixed
+- The release workflow refuses a tag that already has a published release before building
+  anything: re-pushing the v0.1.0 and v0.1.1 tags after the history rewrite rebuilt and moved
+  their image tags. The new manual `image-retag` workflow points a release's image tag back at
+  the digest that release signed, after verifying the signature (RL-FR-36).
+- Every GitHub Action in every workflow is pinned by full commit SHA (CI, kind e2e and the gate
+  example used major-version tags); CI now checks the pins of all workflow files (RL-FR-36).
+
 ## [0.1.2] - 2026-12-24
 
 The first release whose archives and `SHA256SUMS` carry GitHub build provenance attestations (SLSA,

@@ -30,6 +30,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: {persist-credentials: false}
       - run: python3 -m unittest -q scripts/release/test_release.py
+      # A tag that already has a published release is never rebuilt: re-pushing a tag (for example
+      # after a history rewrite) must not move the image tags away from the signed release digests.
+      - name: refuse a tag that is already released
+        env: {TAG: "${{ github.ref_name }}", GH_TOKEN: "${{ github.token }}", GH_REPO: "${{ github.repository }}"}
+        run: |
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            echo "::error::release $TAG is already published; nothing is rebuilt (restore image tags with the image-retag workflow)"
+            exit 1
+          fi
       - id: v
         env: {TAG: "${{ github.ref_name }}"}
         run: |

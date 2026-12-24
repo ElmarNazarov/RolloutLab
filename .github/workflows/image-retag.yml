@@ -1,0 +1,62 @@
+# Points the container image tag of a published release back at the digest that release signed
+# (RL-FR-36). The digest comes from the release asset rolloutlab_<version>_image.txt, whose keyless
+# signature is verified against this repository's release workflow before anything is tagged.
+# Manual only; it never builds an image.
+name: image-retag
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "published release tag, e.g. v0.1.1"
+        required: true
+permissions:
+  contents: read
+env:
+  IMAGE: ghcr.io/elmarnazarov/rolloutlab
+  COSIGN_VERSION: v3.1.7
+jobs:
+  retag:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: check the tag
+        env: {TAG: "${{ inputs.tag }}"}
+        run: |
+          echo "$TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$' || { echo "::error::not a version tag: $TAG"; exit 1; }
+      - name: download the signed image reference
+        env: {TAG: "${{ inputs.tag }}", GH_TOKEN: "${{ github.token }}", GH_REPO: "${{ github.repository }}"}
+        run: |
+          v="${TAG#v}"
+          gh release download "$TAG" -p "rolloutlab_${v}_image.txt" -p "rolloutlab_${v}_image.txt.sigstore.json"
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with: {cosign-release: "${{ env.COSIGN_VERSION }}"}
+      - name: verify the image reference signature
+        env:
+          TAG: ${{ inputs.tag }}
+          IDENTITY: ${{ github.server_url }}/${{ github.repository }}/.github/workflows/release.yml@refs/tags/${{ inputs.tag }}
+        run: |
+          v="${TAG#v}"
+          cosign verify-blob --bundle "rolloutlab_${v}_image.txt.sigstore.json" \
+            --certificate-identity "$IDENTITY" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com "rolloutlab_${v}_image.txt"
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: tag the signed digest
+        env: {TAG: "${{ inputs.tag }}"}
+        run: |
+          v="${TAG#v}"
+          ref="$(tr -d '[:space:]' < "rolloutlab_${v}_image.txt")"
+          case "$ref" in "$IMAGE@sha256:"*) ;; *) echo "::error::unexpected image reference $ref"; exit 1 ;; esac
+          cosign verify "$ref" \
+            --certificate-identity "${{ github.server_url }}/${{ github.repository }}/.github/workflows/release.yml@refs/tags/$TAG" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com > /dev/null
+          docker buildx imagetools create --tag "$IMAGE:$v" "$ref"
+          got="$(docker buildx imagetools inspect "$IMAGE:$v" --format '{{json .Manifest.Digest}}' | tr -d '"')"
+          [ "$IMAGE@$got" = "$ref" ] || { echo "::error::$IMAGE:$v is $got, expected $ref"; exit 1; }
+          echo "$IMAGE:$v -> $ref"
