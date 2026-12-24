@@ -16,6 +16,22 @@ All notable changes are recorded here. The project follows semantic versioning f
   job: six files per folder, unique well-formed task IDs, requirement IDs present in
   traceability.yaml, done tasks naming files and tests that exist, every folder indexed in
   `specs/README.md`.
+- Reference documentation generated from the code (RL-NFR-20, RL-T-30): `docs/reference/cli.md`
+  (cobra command tree), `api.md` (OpenAPI operations, parameters, status codes and problem types),
+  `config.md` (every environment variable the code reads and every Helm value, with defaults) and
+  `exit-codes.md` (exit codes, campaign, candidate and recovery verdicts, gate outcomes with the
+  exit codes the policy computes), an index and a glossary. `just docs-reference` regenerates them;
+  a test and a CI step fail when they are stale or when a variable, verdict or exit code has no
+  documented meaning.
+- `install-from-docs` runs the README quick start and the quick start guide end to end against the
+  published release the install guide verified, and fails when the guides do not name the latest
+  release. `scripts/ci/doc_steps.py` markers can assert a block's exit code and output
+  (`<!-- ci:run exit=4 expect="MODEL_ONLY" -->`) without changing the commands readers see.
+
+### Changed
+- The README quick start runs the signed release image instead of building it; the quick start
+  guide defines `rolloutlab` as a function around the release image, carries the campaign and
+  candidate ids in variables instead of placeholders and passes `--approve` to `replay`.
 
 ## [0.1.1] - 2026-12-22
 

@@ -116,6 +116,11 @@ spec-check:
     python3 -m unittest -q scripts/spec/test_check_features.py
     python3 scripts/spec/check_features.py
 
+# Regenerate docs/reference/{cli,api,config,exit-codes}.md from the code (RL-NFR-20). CI fails when
+# they are not current (internal/docgen TestReferenceIsCurrent and `go run ./internal/docgen/gen -check`).
+docs-reference:
+    go run ./internal/docgen/gen
+
 # Requirement -> status / tests / gaps table (Master §16.4).
 spec-trace:
     python3 scripts/spec/check.py --trace
