@@ -42,7 +42,8 @@ complete, no failed request, at least one 429 in the burst.
   `kind-20261222T112735Z`: Helm chart, 3 nodes, 1 API and 1 worker pod): 20/20 completed, mean queue
   wait 0.29–0.34 s per fair project (Jain's index 0.995, max/min 1.19), 9 of 30 burst submissions
   refused with 429 carrying the queue status.
-* Earlier, `results/fairness-local-filestore.json` (and its `/metrics` snapshot): one
+* Historical, superseded by the two runs above and no longer cited as evidence:
+  `results/fairness-local-filestore.json` (and its `/metrics` snapshot): one
   `rolloutlab serve --worker` process on the file store (no PostgreSQL, no lab, one worker) in a
   Linux container with 20 logical CPUs — **not** the Compose profile and not a cluster:
   20/20 admitted campaigns completed, mean queue wait 1.6–1.9 s per project (Jain's index 0.995),

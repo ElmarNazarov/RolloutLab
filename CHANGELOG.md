@@ -5,6 +5,12 @@ All notable changes are recorded here. The project follows semantic versioning f
 ## [Unreleased]
 
 ### Changed
+- The spec gate no longer treats a new or changed test file below a harness directory as making
+  that harness's recorded evidence stale (SD-07). The historical single-process fairness run is no
+  longer cited as RL-NFR-08 evidence: the Compose and kind runs supersede it.
+- The CI lab step sets `ROLLOUTLAB_TEST_REQUIRE_LABHOST=1`: `TestDockerLabHostMutualTLS` fails
+  instead of skipping when the Docker engine or the dind image is missing, so the team-profile mTLS
+  path cannot pass CI by being skipped (RL-NFR-12).
 - Traceability uses the lifecycle statuses of the specification (§16.3): planned, specified, ready,
   implemented, verified, accepted, blocked (SD-09). 75 former `implemented` entries whose listed
   tests all run green in CI are `verified`; 13 whose tests include runs outside CI (drills, load
