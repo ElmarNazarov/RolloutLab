@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"syscall"
 	"text/tabwriter"
 	"time"
 
@@ -216,9 +217,20 @@ func dbCmd(g *globals) *cobra.Command {
 	return c
 }
 
+// shutdownSignals end the context of every command: Ctrl-C and SIGTERM. Kubernetes, Docker and
+// systemd stop a process with SIGTERM; without it the process would die at once, and a worker would
+// leave its campaign to lease expiry instead of releasing the lease and tearing down its lab
+// (RL-NFR-10, specification 17.4 graceful drain).
+var shutdownSignals = []os.Signal{os.Interrupt, syscall.SIGTERM}
+
+// notifyShutdown returns a context cancelled by the first shutdown signal.
+func notifyShutdown(parent context.Context) (context.Context, context.CancelFunc) {
+	return signal.NotifyContext(parent, shutdownSignals...)
+}
+
 // Main runs the CLI and returns the process exit code.
 func Main(args []string) int {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	ctx, stop := notifyShutdown(context.Background())
 	defer stop()
 	root := NewRoot(os.Stdout)
 	root.SetArgs(args)

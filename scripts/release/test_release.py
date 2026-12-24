@@ -118,6 +118,21 @@ class PinsTest(unittest.TestCase):
         self.assertIn("uses:", text)
         self.assertEqual(release.unpinned(text), [])
 
+    def test_supply_chain_workflow_is_fully_pinned(self) -> None:
+        text = (release.ROOT / ".github" / "workflows" / "supply-chain.yml").read_text(encoding="utf-8")
+        self.assertIn("uses:", text)
+        self.assertEqual(release.unpinned(text), [])
+        # Images are pinned by digest too, and every tool by an exact version.
+        for line in text.splitlines():
+            if line.strip().startswith(("GITLEAKS_IMAGE:", "SYFT_IMAGE:", "PY_IMAGE:")):
+                self.assertRegex(line, r"@sha256:[0-9a-f]{64}$")
+
+    def test_release_attests_build_provenance_of_the_archives(self) -> None:
+        text = (release.ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+        self.assertIn("actions/attest-build-provenance@", text)
+        self.assertIn("attestations: write", text)
+        self.assertIn("dist/rolloutlab_*.tar.gz", text)
+
 
 class PackageTest(unittest.TestCase):
     def _dist(self, root: Path) -> Path:
@@ -154,6 +169,21 @@ class PackageTest(unittest.TestCase):
             for line in sums:
                 digest, name = line.split("  ")
                 self.assertEqual(hashlib.sha256((dist / name).read_bytes()).hexdigest(), digest)
+
+    def test_package_ships_licence_and_third_party_notices(self) -> None:
+        self.assertIn("THIRD_PARTY_NOTICES.md", release.DOCS)
+        self.assertTrue((release.ROOT / "THIRD_PARTY_NOTICES.md").is_file())
+        with tempfile.TemporaryDirectory() as d:
+            dist = self._dist(Path(d))
+            release.package("1.2.3", dist, 1)
+            notices = (release.ROOT / "THIRD_PARTY_NOTICES.md").read_bytes()
+            with tarfile.open(dist / "rolloutlab_1.2.3_linux_amd64.tar.gz") as t:
+                self.assertIn("rolloutlab_1.2.3_linux_amd64/LICENSE", t.getnames())
+                f = t.extractfile("rolloutlab_1.2.3_linux_amd64/THIRD_PARTY_NOTICES.md")
+                assert f is not None
+                self.assertEqual(f.read(), notices)
+            with zipfile.ZipFile(dist / "rolloutlab_1.2.3_windows_amd64.zip") as z:
+                self.assertEqual(z.read("rolloutlab_1.2.3_windows_amd64/THIRD_PARTY_NOTICES.md"), notices)
 
     def test_package_is_deterministic(self) -> None:
         with tempfile.TemporaryDirectory() as d:

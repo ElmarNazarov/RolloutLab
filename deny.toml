@@ -1,0 +1,59 @@
+# cargo-deny policy for the Rust planner workspace (RL-NFR-19, technical specification 17.4:
+# licence audit, bans, advisories). CI: the licences job of .github/workflows/supply-chain.yml runs
+# `cargo deny check` with cargo-deny 0.22.3. Only the dependencies that ship in the planner binary are
+# judged (dev-dependencies are test-only and never distributed).
+
+[graph]
+all-features = true
+exclude-dev = true
+
+[advisories]
+version = 2
+# A yanked crate in Cargo.lock fails the check like a vulnerability (cargo audit runs as well).
+yanked = "deny"
+ignore = []
+
+[licenses]
+version = 2
+# Licences compatible with distributing the planner under Apache-2.0 (permissive, attribution only).
+# Anything else, including every copyleft licence and unlicensed crates, fails the check.
+allow = [
+  "Apache-2.0",
+  "Apache-2.0 WITH LLVM-exception",
+  "MIT",
+  "MIT-0",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "ISC",
+  "Zlib",
+  "Unicode-3.0",
+  "Unlicense",
+  "CC0-1.0",
+  "BSL-1.0",
+]
+confidence-threshold = 0.93
+# The list is the policy, not an inventory: an allowance no crate uses today is not an error.
+unused-allowed-license = "allow"
+
+[licenses.private]
+# The workspace crates are RolloutLab itself (Apache-2.0, never published to crates.io).
+ignore = true
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+allow-wildcard-paths = true
+# The planner is a pure computation over a JSON interface (no shell, no network): a TLS stack or a
+# process-spawning helper in its dependency graph is a design violation, not just a licence matter.
+deny = [
+  { crate = "openssl-sys", reason = "the planner has no network access; no TLS stack belongs in it" },
+  { crate = "openssl", reason = "the planner has no network access; no TLS stack belongs in it" },
+  { crate = "reqwest", reason = "the planner has no network access" },
+  { crate = "duct", reason = "the planner never spawns processes" },
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

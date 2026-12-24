@@ -40,6 +40,13 @@ services:
       ROLLOUTLAB_REGISTRY_ROOTS: /registries:/opt/rolloutlab/examples
       # Per-project backlog of campaigns waiting for a worker; beyond it submissions get 429 (RL-NFR-08).
       ROLLOUTLAB_MAX_QUEUED_PER_PROJECT: ${ROLLOUTLAB_MAX_QUEUED_PER_PROJECT:-20}
+      # Load shedding (RL-NFR-08): concurrent API requests and campaigns waiting across all projects;
+      # beyond them requests get 503 with Retry-After.
+      ROLLOUTLAB_MAX_INFLIGHT_REQUESTS: ${ROLLOUTLAB_MAX_INFLIGHT_REQUESTS:-256}
+      ROLLOUTLAB_MAX_QUEUED_GLOBAL: ${ROLLOUTLAB_MAX_QUEUED_GLOBAL:-200}
+    # docker compose stop sends SIGTERM: the in-process worker releases its campaign lease and tears
+    # down its lab before the plane closes (up to 90 s), so wait that long before SIGKILL.
+    stop_grace_period: 100s
     secrets: [metadata_dsn]
     # uid 10001 joins the group owning the Docker socket (set by scripts/compose-init.sh). The
     # gid-0 fallback only matches Docker Desktop; on Linux hosts set DOCKER_GID explicitly.

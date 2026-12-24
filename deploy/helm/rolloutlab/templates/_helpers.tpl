@@ -21,6 +21,34 @@ affinity:
             {{- end }}
 {{- end }}
 {{- end -}}
+{{- /* Spread replicas of one component over nodes (specification 17.4 pod disruptions): soft by
+default (ScheduleAnyway), so a single-node cluster still schedules every replica. */ -}}
+{{- define "rl.topologySpread" -}}
+{{- $ts := .root.Values.topologySpread }}
+{{- if $ts.enabled }}
+topologySpreadConstraints:
+  - maxSkew: 1
+    topologyKey: {{ $ts.topologyKey | quote }}
+    whenUnsatisfiable: {{ $ts.whenUnsatisfiable }}
+    labelSelector: {matchLabels: {app.kubernetes.io/name: {{ .name }}}}
+{{- end }}
+{{- end -}}
+{{- /* preStop pause before SIGTERM, so endpoints and load balancers stop sending new requests to a
+terminating pod before it drains (Kubernetes >= 1.30 sleep action; 0 turns it off). */ -}}
+{{- define "rl.preStop" -}}
+{{- if gt (int .Values.gracefulShutdown.preStopSleepSeconds) 0 }}
+lifecycle:
+  preStop: {sleep: {seconds: {{ int .Values.gracefulShutdown.preStopSleepSeconds }}}}
+{{- end }}
+{{- end -}}
+{{- /* Load-shedding limits (RL-NFR-08): empty uses the built-in default; anything else must be a
+whole number in range. */ -}}
+{{- define "rl.limitValue" -}}
+{{- $v := toString .value }}
+{{- if not (regexMatch "^[0-9]+$" $v) }}{{ fail (printf "%s must be a whole number from 1 to %d, got %q" .name (int .max) $v) }}{{ end }}
+{{- if or (lt (atoi $v) 1) (gt (atoi $v) (int .max)) }}{{ fail (printf "%s must be a whole number from 1 to %d, got %q" .name (int .max) $v) }}{{ end }}
+{{- $v | quote }}
+{{- end -}}
 {{- define "rl.securityContext" -}}
 runAsNonRoot: true
 runAsUser: 10001

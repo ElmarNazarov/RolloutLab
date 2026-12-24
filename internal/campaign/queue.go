@@ -154,6 +154,35 @@ func (e *Engine) QueueLimit() int {
 	}
 }
 
+// GlobalQueueLimit is the effective backlog limit across all projects (RL-NFR-08 load shedding).
+func (e *Engine) GlobalQueueLimit() int {
+	switch n := e.MaxQueuedGlobal; {
+	case n <= 0:
+		return policy.DefaultQueuedCampaignsGlobal
+	case n > policy.HardMaxQueuedCampaignsGlobal:
+		return policy.HardMaxQueuedCampaignsGlobal
+	default:
+		return n
+	}
+}
+
+// globalBacklog counts the campaigns waiting for a worker in every project (see backlog).
+func (e *Engine) globalBacklog(ctx context.Context, now time.Time) (int, error) {
+	projects, err := e.Store.ListAllProjects(ctx)
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, p := range projects {
+		q, err := e.viewProject(ctx, p.ID, now, true)
+		if err != nil {
+			return 0, err
+		}
+		n += q.queued + q.drafts
+	}
+	return n, nil
+}
+
 // backlog counts the project's admitted campaigns that wait for a worker: QUEUED without a live lease,
 // plus DRAFT/VALIDATING ones still on their way to QUEUED. Campaigns waiting for an approval or an
 // input are not backlog: they occupy no worker.
@@ -185,15 +214,37 @@ func (e *Engine) lockAdmission(project string) func() {
 
 // admitCheck refuses a new submission when the project's backlog is at its limit. Overload returns
 // budget status (RL-NFR-08): RESOURCE_LIMIT (HTTP 429) with the backlog, limit, running campaigns
-// and a retry hint, and nothing is stored.
+// and a retry hint, and nothing is stored. When the project has room but the backlog of all projects
+// together is at the global limit, the submission is shed: RESOURCE_LIMIT scoped to the server
+// (fields scope=server, queuedGlobal, globalQueueLimit; HTTP 503), counted in
+// rolloutlab_requests_shed_total. The global check is serialised per project only, so concurrent
+// submissions to different projects (or through several API replicas) can pass it together.
 func (e *Engine) admitCheck(ctx context.Context, project string) error {
-	q, err := e.viewProject(ctx, project, domain.Now(), true)
+	now := domain.Now()
+	q, err := e.viewProject(ctx, project, now, true)
 	if err != nil {
 		return err
 	}
 	limit, n := e.QueueLimit(), q.queued+q.drafts
 	if n < limit {
-		return nil
+		total, err := e.globalBacklog(ctx, now)
+		if err != nil {
+			return err
+		}
+		glimit := e.GlobalQueueLimit()
+		if total < glimit {
+			return nil
+		}
+		e.Metrics.AdmissionRejected(project, metrics.ShedGlobalQueue)
+		e.Metrics.RequestShed(metrics.ShedGlobalQueue)
+		return &domain.Error{Code: domain.CodeResourceLimit,
+			Message: fmt.Sprintf("the server has %d campaigns waiting for a worker across all projects; its global backlog limit is %d. Retry later", total, glimit),
+			Fields: map[string]string{
+				"scope":             "server",
+				"queuedGlobal":      strconv.Itoa(total),
+				"globalQueueLimit":  strconv.Itoa(glimit),
+				"retryAfterSeconds": strconv.Itoa(int(AdmissionRetryAfter.Seconds())),
+			}}
 	}
 	e.Metrics.AdmissionRejected(project, "queue_full")
 	return &domain.Error{Code: domain.CodeResourceLimit,

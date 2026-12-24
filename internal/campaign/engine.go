@@ -52,6 +52,9 @@ type Engine struct {
 	// MaxQueuedPerProject bounds a project's backlog of campaigns waiting for a worker; a submission
 	// beyond it is refused with RESOURCE_LIMIT (0: policy.DefaultQueuedCampaigns; RL-NFR-08).
 	MaxQueuedPerProject int
+	// MaxQueuedGlobal bounds the campaigns waiting for a worker across all projects; beyond it a
+	// submission is shed with a server-scoped RESOURCE_LIMIT (0: policy.DefaultQueuedCampaignsGlobal).
+	MaxQueuedGlobal int
 
 	mu      sync.Mutex
 	running map[string]context.CancelFunc

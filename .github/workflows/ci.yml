@@ -36,6 +36,7 @@ jobs:
             rhysd/actionlint@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667 -color -verbose
       - run: python3 scripts/release/release.py pins .github/workflows/release.yml
       - run: python3 scripts/release/release.py pins .github/workflows/install-from-docs.yml
+      - run: python3 scripts/release/release.py pins .github/workflows/supply-chain.yml
       - run: python3 -m unittest -v scripts/ci/test_doc_steps.py
       - run: python3 -m unittest -v scripts/release/test_release.py
 
@@ -67,6 +68,20 @@ jobs:
           docker compose -f ../observability/compose.yaml --profile observability config -q
       - name: k6 load script compiles
         run: docker run --rm -v "$PWD/benchmarks:/bench:ro" "$K6_IMAGE" inspect /bench/load/fairness.js > /dev/null
+
+  # Specification 17.4 cluster profile (RL-NFR-08, RL-NFR-10): the chart renders PodDisruptionBudgets for
+  # scaled workers and web, topology spread, preStop and grace periods, the load-shedding limits (and
+  # refuses out-of-range ones) and the shed alert in the PrometheusRule. Helm runs in a container pinned
+  # by digest (scripts/ci/helm-render.sh); the assertions are scripts/ci/test_helm_chart.py.
+  helm-chart:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - run: bash scripts/ci/helm-render.sh target/helm
+      - run: |
+          python3 -m venv /tmp/v && /tmp/v/bin/pip install -q pyyaml==6.0.5
+          RENDER_DIR=target/helm /tmp/v/bin/python -m unittest -v scripts/ci/test_helm_chart.py
 
   rust:
     runs-on: ubuntu-24.04

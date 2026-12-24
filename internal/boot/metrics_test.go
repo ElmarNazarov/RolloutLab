@@ -24,6 +24,38 @@ func TestMaxQueuedPerProjectFromEnv(t *testing.T) {
 	}
 }
 
+// RL-NFR-08 load shedding: the API in-flight bound and the global campaign backlog limit come from
+// the server environment; a value that is not a number in range is a configuration error.
+func TestLoadSheddingLimitsFromEnv(t *testing.T) {
+	t.Setenv("ROLLOUTLAB_MAX_INFLIGHT_REQUESTS", "50")
+	t.Setenv("ROLLOUTLAB_MAX_QUEUED_GLOBAL", "40")
+	var c Config
+	c.FromEnv()
+	if c.Err() != nil || c.MaxInFlightRequests != 50 || c.MaxQueuedGlobal != 40 {
+		t.Fatalf("got in-flight %d global %d err %v", c.MaxInFlightRequests, c.MaxQueuedGlobal, c.Err())
+	}
+	for _, name := range []string{"ROLLOUTLAB_MAX_INFLIGHT_REQUESTS", "ROLLOUTLAB_MAX_QUEUED_GLOBAL"} {
+		for _, bad := range []string{"0", "-1", "x", "100000000"} {
+			t.Setenv(name, bad)
+			c = Config{}
+			c.FromEnv()
+			if c.Err() == nil {
+				t.Errorf("%s=%q accepted", name, bad)
+			}
+		}
+		t.Setenv(name, "")
+	}
+	t.Setenv("ROLLOUTLAB_MAX_QUEUED_GLOBAL", "11")
+	p, err := Open(context.Background(), Config{DataDir: t.TempDir(), NoLab: true, PlannerPath: "/nonexistent"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Close()
+	if p.Engine.MaxQueuedGlobal != 11 || p.Engine.GlobalQueueLimit() != 11 {
+		t.Fatalf("engine global limit %d", p.Engine.MaxQueuedGlobal)
+	}
+}
+
 // §13: an opened plane has a registry with the queue limit and the queue gauges wired to the engine.
 func TestOpenWiresMetrics(t *testing.T) {
 	t.Setenv("ROLLOUTLAB_MAX_QUEUED_PER_PROJECT", "9")

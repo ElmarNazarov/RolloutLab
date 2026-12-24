@@ -34,6 +34,19 @@ tests:
       - {eval_time: 20m, alertname: RolloutLabNoQueueProgress, exp_alerts: []}
       - {eval_time: 20m, alertname: RolloutLabMetricsDown, exp_alerts: []}
 
+  # Load shedding: in_flight_limit sheds for 25 minutes; global_queue_full sheds one short burst and stops.
+  - interval: 1m
+    input_series:
+      - {series: 'rolloutlab_requests_shed_total{job="rolloutlab",instance="rolloutlab:9480",reason="in_flight_limit"}', values: '0x2 5+5x30'}
+      - {series: 'rolloutlab_requests_shed_total{job="rolloutlab",instance="rolloutlab:9480",reason="global_queue_full"}', values: '0x2 3x30'}
+    alert_rule_test:
+      - {eval_time: 8m, alertname: RolloutLabRequestsShed, exp_alerts: []}
+      - eval_time: 20m
+        alertname: RolloutLabRequestsShed
+        exp_alerts:
+          - exp_labels: {severity: warning, reason: in_flight_limit}
+            exp_annotations: {summary: "Requests are being shed with 503 (in_flight_limit) for 10 minutes"}
+
   # Starvation and no progress: a queue that never drains and no worker holding a lease.
   - interval: 1m
     input_series:

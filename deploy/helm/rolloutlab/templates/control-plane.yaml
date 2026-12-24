@@ -28,8 +28,10 @@ spec:
     spec:
       serviceAccountName: rolloutlab
       automountServiceAccountToken: false
-      terminationGracePeriodSeconds: 30
+      # preStop pause, then SIGTERM: the API stops accepting and drains in-flight requests for up to 20 s.
+      terminationGracePeriodSeconds: {{ .Values.gracefulShutdown.apiTerminationGracePeriodSeconds }}
       {{- include "rl.avoidLabNodes" . | nindent 6 }}
+      {{- include "rl.topologySpread" (dict "root" . "name" "rolloutlab-api") | nindent 6 }}
       containers:
         - name: api
           image: {{ include "rl.image" . }}
@@ -49,6 +51,14 @@ spec:
             {{- if .Values.maxQueuedPerProject }}
             - {name: ROLLOUTLAB_MAX_QUEUED_PER_PROJECT, value: {{ .Values.maxQueuedPerProject | quote }}}
             {{- end }}
+            {{- /* Empty uses the built-in default; 0 is refused like any other out-of-range value. */}}
+            {{- if ne (toString .Values.loadShedding.maxInFlightRequests) "" }}
+            - {name: ROLLOUTLAB_MAX_INFLIGHT_REQUESTS, value: {{ include "rl.limitValue" (dict "name" "loadShedding.maxInFlightRequests" "value" .Values.loadShedding.maxInFlightRequests "max" 65536) }}}
+            {{- end }}
+            {{- if ne (toString .Values.loadShedding.maxQueuedGlobal) "" }}
+            - {name: ROLLOUTLAB_MAX_QUEUED_GLOBAL, value: {{ include "rl.limitValue" (dict "name" "loadShedding.maxQueuedGlobal" "value" .Values.loadShedding.maxQueuedGlobal "max" 10000) }}}
+            {{- end }}
+          {{- include "rl.preStop" . | nindent 10 }}
           ports:
             - {name: http, containerPort: 8480}
             {{- if .Values.metrics.enabled }}
@@ -108,8 +118,12 @@ spec:
       serviceAccountName: rolloutlab
       automountServiceAccountToken: false
       {{- end }}
-      terminationGracePeriodSeconds: 90   # leases expire and campaigns are re-queued if a worker is lost
+      # SIGTERM cancels the running campaign: the worker releases its lease (the campaign is re-queued at
+      # once, not after lease expiry) and tears down its lab within this period. A worker killed
+      # before that is recovered by lease expiry and the orphan-lab reaper.
+      terminationGracePeriodSeconds: {{ .Values.gracefulShutdown.workerTerminationGracePeriodSeconds }}
       {{- include "rl.avoidLabNodes" . | nindent 6 }}
+      {{- include "rl.topologySpread" (dict "root" . "name" "rolloutlab-worker") | nindent 6 }}
       nodeSelector: {{- toYaml .Values.worker.nodeSelector | nindent 8 }}
       tolerations: {{- toYaml .Values.worker.tolerations | nindent 8 }}
       containers:
@@ -164,6 +178,17 @@ spec:
         - {name: state, persistentVolumeClaim: {claimName: rolloutlab-state}}
         - {name: metadata, secret: {secretName: {{ .Values.api.databaseSecret }}}}
         - {name: tmp, emptyDir: {}}
+{{- if gt (int .Values.worker.replicas) 1 }}
+---
+# Voluntary disruptions (node drains, upgrades) evict at most one worker at a time; the evicted worker
+# releases its lease on SIGTERM and its campaign is re-queued to the others.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: {name: rolloutlab-worker}
+spec:
+  maxUnavailable: 1
+  selector: {matchLabels: {app.kubernetes.io/name: rolloutlab-worker}}
+{{- end }}
 ---
 # Default deny; only the web front end and in-namespace clients reach the API; egress only to DNS and PostgreSQL.
 apiVersion: networking.k8s.io/v1
