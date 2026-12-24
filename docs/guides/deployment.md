@@ -112,6 +112,16 @@ helm upgrade --install rolloutlab deploy/helm/rolloutlab -n rolloutlab --create-
   operator's target (empty = the in-cluster API; an external HTTPS URL uses the image's system CAs).
 * Multiple API/worker pods on different nodes need a `ReadWriteMany` volume
   (`persistence.accessMode`) for the shared CAS and signing key.
+* Disruptions and spread (specification 17.4): the API has a PodDisruptionBudget (`minAvailable: 1`);
+  with `worker.replicas` or `web.replicas` above 1 the workers and the web UI get one with
+  `maxUnavailable: 1`, so a node drain evicts one pod at a time. Replicas of every component spread
+  over nodes (`topologySpread`: `kubernetes.io/hostname`, `ScheduleAnyway` by default; set
+  `whenUnsatisfiable: DoNotSchedule` to require it). Graceful shutdown (`gracefulShutdown`): a 5 s
+  preStop pause on the API and web pods (Kubernetes 1.30 or newer), grace periods of 30 s (API, web)
+  and 90 s (workers, which release their campaign lease on SIGTERM).
+* Load shedding: `loadShedding.maxInFlightRequests` and `loadShedding.maxQueuedGlobal` set the API's
+  concurrent request bound and the global campaign backlog (503 with `Retry-After` beyond them, see
+  docs/guides/operations.md *Backpressure*); out-of-range values fail the install.
 * OIDC: `api.oidc.issuer`, `api.oidc.clientId`. When the issuer is set, an extra NetworkPolicy lets
   the API pods reach `api.oidc.egressCIDRs` on 443 for discovery and JWKS; otherwise egress is DNS
   and PostgreSQL only. `egressCIDRs` defaults to empty and must list your IdP's address ranges when
@@ -153,6 +163,9 @@ worker's kube lab and fails unless the verdict is `TESTED_PASS`; the cluster is 
 | `ROLLOUTLAB_KUBE_IMAGE_USERS` | `image=uid:gid,...` numeric user per image (repository, reference or digest); infrastructure default 999:999 |
 | `ROLLOUTLAB_KUBE_PROXY_IMAGE`, `ROLLOUTLAB_KUBE_PROXY_COMMAND` | image and absolute path of the delay proxy (default command `/usr/local/bin/rolloutlab-labproxy`); no image: delay faults `UNSUPPORTED` |
 | `ROLLOUTLAB_KUBE_PULL_POLICY`, `ROLLOUTLAB_KUBE_NODE_SELECTOR` | `Never` (default) or `IfNotPresent`; `k=v,...` labels of lab nodes |
+| `ROLLOUTLAB_MAX_QUEUED_PER_PROJECT` | campaigns of one project waiting for a worker (default 20, at most 500); beyond it 429 `RESOURCE_LIMIT` |
+| `ROLLOUTLAB_MAX_QUEUED_GLOBAL` | campaigns of all projects waiting for a worker (default 200, at most 10000); beyond it 503 `RESOURCE_LIMIT` (scope server) |
+| `ROLLOUTLAB_MAX_INFLIGHT_REQUESTS` | requests one API process serves at once (default 256, at most 65536); beyond it 503 with `Retry-After`; `/healthz` exempt |
 | `ROLLOUTLAB_OIDC_ISSUER`, `ROLLOUTLAB_OIDC_CLIENT_ID` | OIDC sign-in |
 | `ROLLOUTLAB_SERVER`, `ROLLOUTLAB_TOKEN` | remote CLI (`--server`, `--token`) |
 | `ROLLOUTLAB_SERVER`, `ROLLOUTLAB_TOKEN_FILE` | operator (token read from a mounted secret file; the CLI does not read `_FILE`) |

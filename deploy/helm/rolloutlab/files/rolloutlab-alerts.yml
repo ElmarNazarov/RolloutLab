@@ -22,6 +22,15 @@ groups:
         labels: {severity: warning}
         annotations:
           summary: "Submissions to project {{ $labels.project }} are refused with 429 (backlog full)"
+      # Load shedding (RL-NFR-08): the API answered 503 because it was at its concurrent request limit
+      # (in_flight_limit) or the campaign backlog of all projects was full (global_queue_full). A short
+      # burst is the mechanism working; sustained shedding means the install is undersized.
+      - alert: RolloutLabRequestsShed
+        expr: sum by (reason) (rate(rolloutlab_requests_shed_total[5m])) > 0
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: "Requests are being shed with 503 ({{ $labels.reason }}) for 10 minutes"
       - alert: RolloutLabQueueStarvation
         expr: max by (project) (rolloutlab_queue_oldest_wait_seconds) > 1800
         for: 5m

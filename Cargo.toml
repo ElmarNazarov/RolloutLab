@@ -7,6 +7,8 @@ version = "0.1.1"
 edition = "2024"
 license = "Apache-2.0"
 rust-version = "1.85"
+# The crates ship inside the RolloutLab release archives and image; none is published to crates.io.
+publish = false
 
 [workspace.dependencies]
 serde = { version = "1", features = ["derive"] }

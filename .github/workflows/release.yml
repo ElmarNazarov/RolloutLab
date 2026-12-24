@@ -1,7 +1,8 @@
 # RolloutLab release (RL-FR-36, SD-11). Runs only when a maintainer pushes a version tag vMAJOR.MINOR.PATCH.
 # Builds the CLI and planner for Linux, macOS and Windows, builds and pushes the multi-arch container
 # image with build provenance, generates SPDX SBOMs, signs everything keyless with Sigstore cosign
-# (GitHub OIDC; no keys or secrets are stored anywhere) and publishes a GitHub Release whose notes are
+# (GitHub OIDC; no keys or secrets are stored anywhere), attests SLSA build provenance for the
+# archives (actions/attest-build-provenance) and publishes a GitHub Release whose notes are
 # the CHANGELOG section of the version. Verification: docs/guides/verify-release.md.
 # Every action is pinned by full commit SHA (checked by scripts/release/release.py pins in CI).
 name: release
@@ -184,6 +185,7 @@ jobs:
     permissions:
       contents: write
       id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: {persist-credentials: false}
@@ -232,6 +234,15 @@ jobs:
               --certificate-oidc-issuer https://token.actions.githubusercontent.com
             openssl x509 -in "${b%.sigstore.json}.pem" -noout > /dev/null
           done
+      # SLSA build provenance (in-toto, signed through Sigstore with the workflow identity) for every
+      # archive and the checksum file, stored in the repository's attestations. Verify with
+      # `gh attestation verify <file> --repo <owner>/rolloutlab` (docs/guides/verify-release.md).
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            dist/rolloutlab_*.tar.gz
+            dist/rolloutlab_*.zip
+            dist/SHA256SUMS
       - name: publish the GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}

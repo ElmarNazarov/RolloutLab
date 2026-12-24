@@ -171,8 +171,23 @@ helm-lint:
     helm lint deploy/helm/rolloutlab
 
 # Security and licence audits of pinned dependencies.
-audit:
+audit: licenses secret-scan
     govulncheck ./...
     cargo audit
     cd ai && pip-audit
     cd apps/web && npm audit --omit=dev
+
+# Licence audit (Go, Rust via cargo-deny and deny.toml, npm, Python) in pinned containers; fails on a
+# disallowed licence or a stale THIRD_PARTY_NOTICES.md. `just licenses --write` regenerates it.
+licenses mode="--check":
+    bash scripts/ci/licenses.sh {{mode}}
+
+# gitleaks v8.30.1 over the full git history (redacted output; allowlists in .gitleaks.toml).
+secret-scan:
+    docker run --rm -v "{{justfile_directory()}}:/repo" -w /repo -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0=/repo \
+      ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f git --config /repo/.gitleaks.toml --redact --no-banner --exit-code 1 /repo
+
+# Helm chart assertions: pod disruption budgets, topology spread, graceful shutdown, load shedding.
+helm-test:
+    bash scripts/ci/helm-render.sh target/helm
+    RENDER_DIR=target/helm python3 -m unittest -v scripts/ci/test_helm_chart.py

@@ -135,6 +135,35 @@ Campaigns waiting for an approval or an input are not backlog. Within one API pr
 serialised per project; with several API replicas the limit can be passed by at most the number of
 concurrent submissions.
 
+Beyond the per-project limit the server sheds load (RL-NFR-08, specification 17.4):
+
+* **Global backlog.** When the campaigns waiting for a worker across all projects reach
+  `ROLLOUTLAB_MAX_QUEUED_GLOBAL` (default 200, at most 10000; Helm `loadShedding.maxQueuedGlobal`), a
+  submission to any project is refused with HTTP **503**, problem code `RESOURCE_LIMIT`, the fields
+  `scope=server`, `queuedGlobal`, `globalQueueLimit` and `retryAfterSeconds`, and `Retry-After`.
+  Nothing is stored. The check is serialised per project only, so concurrent submissions to different
+  projects (or through several API replicas) can pass the limit together.
+* **Concurrent requests.** Each API process serves at most `ROLLOUTLAB_MAX_INFLIGHT_REQUESTS`
+  requests at once (default 256, at most 65536; Helm `loadShedding.maxInFlightRequests`) over the
+  REST API, `/mcp` and the webhook receiver. A request beyond that is answered at once, before
+  authentication, with HTTP **503**, `RESOURCE_LIMIT`, the fields `reason=server_busy`, `maxInFlight`
+  and `retryAfterSeconds` (5) and `Retry-After`; nothing waits in an unbounded queue. `/healthz` and
+  campaign event streams (SSE, bounded by their own maximum duration) are never shed.
+
+Both count in `rolloutlab_requests_shed_total{reason}` (`in_flight_limit`, `global_queue_full`); the
+alert `RolloutLabRequestsShed` fires after 10 minutes of continuous shedding. Clients retry after
+`Retry-After`; a 503 is never a verdict.
+
+## Graceful shutdown
+
+`rolloutlab serve`, `rolloutlab worker` and `rolloutlab mcp` stop on SIGTERM as on Ctrl-C (Kubernetes,
+Docker and systemd stop processes with SIGTERM). The API stops accepting connections and drains
+in-flight requests for up to 20 s. A worker cancels its running campaign, releases the lease (the
+campaign is re-queued at once and the release does not count toward the poison cap) and tears down
+its lab; a worker killed before that is recovered by lease expiry and the orphan-lab reaper. The Helm
+chart gives the API and web pods a 5 s preStop pause (endpoints drop the pod before SIGTERM) and the
+workers a 90 s grace period (`gracefulShutdown.*`); the Compose file waits 100 s before SIGKILL.
+
 Workers claim fairly across projects: the project with the fewest running campaigns first, then the
 least recently served project (round robin, also with a single worker), then the longest-waiting
 queue; inside a project the queue is FIFO. The k6 script `benchmarks/load/fairness.js` measures
@@ -151,7 +180,8 @@ never payloads, prompts or secrets. Project labels are bounded (100 per process,
 |---|---|
 | `rolloutlab_queue_depth{project}`, `rolloutlab_campaigns_running{project}`, `rolloutlab_queue_oldest_wait_seconds{project}` | read from the metadata store at scrape time |
 | `rolloutlab_queue_wait_seconds{project}` | histogram of QUEUED → leased, observed by the claiming worker |
-| `rolloutlab_admission_queue_limit`, `rolloutlab_admission_rejected_total{project,reason}` | backlog limit and refused (429) submissions |
+| `rolloutlab_admission_queue_limit`, `rolloutlab_admission_rejected_total{project,reason}` | backlog limit and refused submissions (`queue_full`: 429; `global_queue_full`: 503) |
+| `rolloutlab_requests_shed_total{reason}` | requests shed with 503 and `Retry-After` (`in_flight_limit`, `global_queue_full`) |
 | `rolloutlab_campaigns_finished_total{project,state}` | terminal states, `BUDGET_EXHAUSTED` included |
 | `rolloutlab_budget_exhausted_total{project,resource}`, `rolloutlab_campaign_budget_used_ratio{resource}` | wall-clock and lab-slot exhaustion; share of the wall budget used |
 | `rolloutlab_lease_acquired_total{reason}`, `rolloutlab_lease_expired_total`, `rolloutlab_lease_steals_total`, `rolloutlab_lease_lost_total`, `rolloutlab_campaigns_poisoned_total` | worker leases (RL-NFR-10) |
