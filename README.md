@@ -2,33 +2,90 @@
 
 <img src="docs/assets/banner.svg" alt="RolloutLab: rehearse a release rollout before it reaches anyone" width="100%">
 
-<br>
+<p><b>RolloutLab rehearses a software release in a sealed local lab before it reaches production,<br>
+and tells your team whether the order of the steps is safe, with signed evidence to prove it.</b></p>
 
-[![CI](https://github.com/ElmarNazarov/RolloutLab/actions/workflows/ci.yml/badge.svg)](https://github.com/ElmarNazarov/RolloutLab/actions/workflows/ci.yml)
-[![Stage](https://img.shields.io/badge/stage-0.1.1-f59e0b)](#project-status)
-[![Requirements](https://img.shields.io/badge/requirements-74%20verified%2C%200%20accepted%20of%2098-2dd4bf)](docs/specifications/traceability.yaml)
-[![License](https://img.shields.io/badge/license-Apache--2.0-3b82f6)](LICENSE)
+[![CI](https://github.com/ElmarNazarov/RolloutLab/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/ElmarNazarov/RolloutLab/actions/workflows/ci.yml)
+[![Install from docs](https://github.com/ElmarNazarov/RolloutLab/actions/workflows/install-from-docs.yml/badge.svg?branch=main)](https://github.com/ElmarNazarov/RolloutLab/actions/workflows/install-from-docs.yml)
+[![Supply chain](https://github.com/ElmarNazarov/RolloutLab/actions/workflows/supply-chain.yml/badge.svg?branch=main)](https://github.com/ElmarNazarov/RolloutLab/actions/workflows/supply-chain.yml)
+[![Release](https://img.shields.io/github/v/release/ElmarNazarov/RolloutLab?label=release&color=f59e0b)](https://github.com/ElmarNazarov/RolloutLab/releases/latest)
+[![Licence](https://img.shields.io/badge/licence-Apache--2.0-3b82f6)](LICENSE)
 
-![Go](https://img.shields.io/badge/Go-1.27-00ADD8?logo=go&logoColor=white)
-![Rust](https://img.shields.io/badge/Rust-1.100-000000?logo=rust&logoColor=white)
-![TypeScript](https://img.shields.io/badge/TypeScript-Next.js-3178C6?logo=typescript&logoColor=white)
-![Python](https://img.shields.io/badge/Python-3.13-3776AB?logo=python&logoColor=white)
-![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16%20%7C%2017-4169E1?logo=postgresql&logoColor=white)
-![MySQL](https://img.shields.io/badge/MySQL-8-4479A1?logo=mysql&logoColor=white)
-
-[Quick start](#quick-start) · [How it works](#how-it-works) · [Status](#project-status) · [Roadmap](#roadmap) · [Docs](#documentation)
+[The problem](#the-problem-in-plain-words) ·
+[How it works](#how-it-works) ·
+[Verdicts](#what-the-verdicts-mean) ·
+[Quick start](#quick-start) ·
+[FAQ](#faq) ·
+[For engineers](#for-engineers) ·
+[Status](#project-status) ·
+[Docs](#documentation)
 
 </div>
 
 ---
 
-Old code, new code and a half-migrated database all run at the same time during a rollout. Each
-piece can be correct while the **order** is what breaks production.
+> [!IMPORTANT]
+> **RolloutLab never deploys anything and never touches production.** It only works in a disposable lab
+> on your own machine or cluster. It also never says "safe" in general: a verdict covers exactly the
+> versions, data and lab that were tested, and any doubt is reported as doubt, never as a pass.
 
-RolloutLab models a release (service versions, schema migrations, backfills, flags, event channels)
-as a state machine and searches for orders in which every intermediate state keeps your invariants.
-It then rehearses the best ones, **and the order your pull request proposes**, in a disposable,
-network-isolated lab with real containers and a real database.
+## The problem in plain words
+
+Shipping a new version of an application is rarely one switch. A typical release has several steps:
+change the database, start the new version of a service, fill in new data, switch a feature on, clean
+up the old columns. For a while, **old and new pieces run side by side**.
+
+Each step can be correct on its own and the release can still break, because the **order** was wrong.
+The old version of a service may keep writing data that the new database no longer accepts, or a
+clean-up step may remove something the old version still reads. These failures happen only in the
+middle of a rollout, so ordinary tests (which check the "before" and "after") do not see them.
+
+> **An everyday analogy.** Renovating a kitchen while the family still cooks in it. The new cabinets are
+> fine and the new plumbing is fine, but if the old sink is removed before the new one is connected,
+> nobody can wash dishes for a day. RolloutLab is the dress rehearsal of the renovation plan: it walks
+> through every step with a stand-in kitchen and tells you which order keeps the kitchen working the
+> whole time.
+
+**Who it is for**
+
+| You are | RolloutLab gives you |
+|---|---|
+| A developer | A tested order for your migrations and deployments, or the shortest sequence of steps that breaks |
+| A reviewer or tech lead | A clear verdict on the order a pull request proposes, attached as a signed file |
+| A release or platform engineer | A strict CI gate that passes only on tested evidence, plus tested rollback and restore points |
+| A manager | An answer to "is this release order safe to try?" backed by a lab run, not an opinion |
+
+## How it works
+
+1. **Describe the release.** A short YAML file lists the old and new version of each service, the database
+   migrations, data fills (backfills), feature flags and message channels, plus the rules that must never
+   break (for example "every order has a shipping status").
+2. **RolloutLab searches for safe orders.** It turns the release into a model of every in-between state and
+   searches for orders in which the rules hold at every step. If the order proposed in the pull request is
+   unsafe, it finds the shortest sequence that breaks it.
+3. **It rehearses them for real.** The best orders, and the order from the pull request, run step by step in
+   an isolated lab: real containers of the old and new versions, a real database, real brokers and caches,
+   with real traffic and injected faults, on a network with no way out.
+4. **It tries the way back.** At chosen points it tries rollback, reverse migration, roll forward and restore,
+   and records what worked.
+5. **It hands you a verdict and the evidence.** A signed, replayable bundle that anyone can verify and run
+   again, and an exit code your CI can use as a gate.
+
+```mermaid
+flowchart LR
+    R["Release description<br/>services, migrations,<br/>rules that must hold"] --> M["Model of every<br/>in-between state"]
+    M --> P["Search for<br/>safe orders"]
+    P -->|best candidates| L["Isolated lab<br/>real containers,<br/>real database"]
+    PR["Order proposed<br/>in the pull request"] --> L
+    L --> O["Rules checked<br/>after every step"]
+    O --> T["Rollback and<br/>restore trials"]
+    T --> V{"Verdict"}
+    V -->|TESTED_PASS| B["Signed bundle<br/>+ CI gate"]
+    V -->|OBSERVED_UNSAFE| C["The exact steps<br/>that break"]
+    V -->|INCONCLUSIVE and others| G["Listed gaps,<br/>never a pass"]
+```
+
+This is what it looks like on the fictional warehouse example that ships with the project:
 
 ```console
 $ rolloutlab rehearse --dir warehouse --spec release.yaml --approve
@@ -43,43 +100,29 @@ pr-author           MODEL_UNSAFE  OBSERVED_UNSAFE  -
 
 <sub>Output shortened: the origin and action columns and the coverage note are omitted.</sub>
 
-> [!IMPORTANT]
-> RolloutLab never deploys anything and never says "safe". A verdict covers only the versions,
-> workload, data and lab runtime that were tested. Uncertainty is never reported as a pass.
+In plain words: the order RolloutLab found passed in the lab, and rollback was tested after step 2 and roll
+forward after step 4. The order from the pull request broke the rules in the lab: the old version of the API
+kept writing orders without a shipping status after that field became required.
 
-## What you get
+## What the verdicts mean
 
-| | |
-|---|---|
-| **A tested order** | Candidate plans checked in a model, then run step by step against real containers |
-| **A counterexample** | The shortest sequence that breaks an invariant when the proposed order is unsafe |
-| **Recovery evidence** | Rollback, reverse migration, roll-forward and restore tried at chosen checkpoints |
-| **A signed bundle** | A replayable Rollout Plan Bundle that others can verify and rehearse again |
-| **A strict CI gate** | Exit code `0` only for a tested pass under your policy |
+RolloutLab answers with a verdict, never with a plain "yes, safe". Only one verdict is a pass.
 
-## How it works
+| Verdict | In plain words | Does CI pass? |
+|---|---|---|
+| `TESTED_PASS` | This order kept every rule in the model **and** in repeated lab runs, and the lab proved it can spot a broken order. Valid only for what was tested. | ✅ Yes (exit 0) |
+| `OBSERVED_UNSAFE` | The lab saw a rule break while this order ran. | ❌ No (exit 3) |
+| `MODEL_UNSAFE` | The model already shows a break, or no safe order exists within the search limits. | ❌ No (exit 3) |
+| `NO_TESTED_PLAN` | Every candidate that ran in the lab broke; no order earned a pass. | ❌ No (exit 4) |
+| `MODEL_ONLY` | Checked on paper (in the model) only; nothing ran in the lab. | ❌ No (exit 4) |
+| `INCONCLUSIVE` | Not enough evidence to decide. The gaps are listed. | ❌ No (exit 4) |
+| `UNSUPPORTED` | The release needs something the lab does not support, or the policy forbids it; nothing ran. | ❌ No (exit 4) |
+| `INFRA_ERROR` | The lab itself failed; nothing was verified. Run it again. | ❌ No (exit 5) |
 
-```mermaid
-flowchart LR
-    R["Release spec<br/>services, migrations,<br/>invariants"] --> M["Transition model"]
-    M --> P["Bounded planner<br/>(Rust)"]
-    P -->|best candidates| L["Isolated lab<br/>(Docker)"]
-    PR["Order proposed<br/>in the PR"] --> L
-    L --> O["Invariant checks<br/>at every step"]
-    O --> T["Recovery trials"]
-    T --> V{"Verdict"}
-    V -->|TESTED_PASS| B["Signed bundle<br/>+ CI gate"]
-    V -->|OBSERVED_UNSAFE| C["Counterexample"]
-    V -->|INCONCLUSIVE| G["Listed coverage gaps"]
-```
-
-| Verdict | Meaning |
-|---|---|
-| `TESTED_PASS` | Passed in the model and in repeated lab runs, for the tested profile only |
-| `OBSERVED_UNSAFE` | An invariant was seen to break in the lab |
-| `MODEL_ONLY` | Checked in the model, not in the lab |
-| `INCONCLUSIVE` | The evidence is not sufficient; the gaps are listed |
-| `NO_TESTED_PLAN` | No candidate plan earned a tested pass |
+`UNKNOWN` is not a verdict of its own: it marks a fact RolloutLab could not establish (for example a database
+version it has not been tested with). Anything that rests on an `UNKNOWN` fact can never become `TESTED_PASS`.
+Recovery points have their own results (`ROLLBACK_TESTED`, `FORWARD_TESTED`, `RECOVERY_NOT_TESTED` and others).
+The full list with exit codes is in [exit codes and verdicts](docs/reference/exit-codes.md).
 
 ## Quick start
 
@@ -113,76 +156,114 @@ The [quick start guide](docs/guides/quickstart.md) covers each step: inspect, pl
 rehearse, export, replay and gate. CI runs this block, the install guide and the quick start guide
 on a fresh runner against the published release ([install-from-docs](.github/workflows/install-from-docs.yml)).
 
-## Project status
+## FAQ
 
-**Stage: `0.1.1`, early public release, active development.** The core flow works end to end on the reference project.
-There is no stable (1.0) release yet, and contracts may still change.
+<details>
+<summary><b>Does RolloutLab touch my production system?</b></summary>
 
-Requirement statuses follow the lifecycle of the specification (§16.3): **verified** means every
-listed test exists and runs green in CI with no known gap; **implemented** means the code exists but
-gaps remain or some tests do not run in CI; **blocked** waits for an owner decision; **accepted**
-needs a recorded owner or maintainer approval ([docs/approvals](docs/approvals/README.md)), and none
-is recorded yet.
+No. There is no deploy command and no production endpoint. RolloutLab starts its own throw-away copies
+of your services and database in a lab with no network access to the outside, and deletes them afterwards.
+Your real systems are never contacted.
+</details>
 
-| Requirements | Verified | Implemented | Blocked | Accepted |
-|---|---:|---:|---:|---:|
-| Functional (`RL-FR`) | 32 | 4 | 0 | 0 |
-| Non-functional (`RL-NFR`) | 11 | 9 | 0 | 0 |
-| Acceptance tests (`RL-T`) | 28 | 2 | 0 | 0 |
-| Process (`SD`) | 3 | 7 | 2 | 0 |
-| **Total (98)** | **74** | **22** | **2** | **0** |
+<details>
+<summary><b>Is it safe to run?</b></summary>
 
-| Area | State |
+The lab runs on internal networks without internet access, and model output or imported files are never
+executed as shell commands. The quick start mounts the Docker socket, which gives the container root-level
+control of Docker on that machine: do this only on your own machine. A team installation can run labs on a
+separate host without a Docker socket ([lab host guide](docs/guides/lab-host.md)). How threats are handled is
+written down in the [threat model](docs/security/threat-model.md).
+</details>
+
+<details>
+<summary><b>Does a TESTED_PASS mean the release is safe?</b></summary>
+
+It means this order passed in the model and in repeated lab runs, for the exact versions, data shape,
+traffic and lab that were tested. It is strong evidence, not a guarantee about production. RolloutLab
+lists what the verdict covers and what it does not.
+</details>
+
+<details>
+<summary><b>Do I need Kubernetes?</b></summary>
+
+No. Docker on one machine is enough for the quick start and for full rehearsals. Kubernetes is optional:
+a team can run RolloutLab with Helm and run labs inside a cluster (tested on kind in CI).
+</details>
+
+<details>
+<summary><b>Does it use AI to decide?</b></summary>
+
+No. Verdicts come from a deterministic model and from checks against the real lab database and services.
+An optional AI helper can suggest things; it is off by default, and it can never approve or decide a verdict.
+</details>
+
+<details>
+<summary><b>What does it cost?</b></summary>
+
+Nothing. RolloutLab is open source under the Apache-2.0 licence and runs on your own hardware.
+</details>
+
+<details>
+<summary><b>What if my database or broker is not listed?</b></summary>
+
+RolloutLab reports it as `UNSUPPORTED` or as an `UNKNOWN` fact instead of guessing, and such a run cannot
+earn a pass. The tested combinations are in the [compatibility matrix](docs/compatibility.md).
+</details>
+
+---
+
+## For engineers
+
+### Features
+
+| | |
 |---|---|
-| Planner, invariant checker, counterexample reducer | ✅ Working |
-| Docker lab with PostgreSQL 16/17 and MySQL 8, faults and recovery trials | ✅ Working |
-| Migrations: SQL, Liquibase, Flyway (repeatable, undo) and Alembic (merge revisions) in the lab and on kind; atomic MySQL restore | ✅ Working |
-| Faults: crash, timeout, proxy latency, stall, worker interruption | ✅ Working |
-| Kafka and RabbitMQ (topic/fanout) events, JSON and Avro, out-of-order delivery | ✅ Working |
-| Redis and Memcached caches with contract key patterns and seeds | ✅ Working |
-| API contracts: OpenAPI and gRPC | ✅ Working |
-| Reference apps: FastAPI, Go net/http with a RabbitMQ worker, NestJS, Go Kafka worker, NestJS RabbitMQ worker | ✅ Working |
-| Real open-source scenarios (umami, miniflux, supabase/auth) with a lab go/no-go and an analog comparison | ✅ Working |
-| REST API, CLI, MCP server, webhooks, SDKs | ✅ Working |
-| Team profile: S3-compatible CAS, point-in-time recovery of the metadata database, digest-pinned migrations | ✅ Working |
-| Web UI in English and Russian | ✅ Working |
-| Signed bundles and CI gate (Linux and Windows) | ✅ Working |
-| Kubernetes lab (kind, Helm with TLS and operator, proxy faults, Kafka, Memcached, network-policy partitions, dedicated lab nodes, node-loss and restore drills) | 🟡 `TESTED_PASS` on kind in CI, including multi-node placement and node-loss and restore drills; no dedicated cluster run yet |
-| Security review | 🟡 Internal scans and triage ([report](docs/security/internal-review-2026-12.md)); independent review not done |
+| **Bounded planner** | Rust search over a typed transition model (IR) of the release; ranks candidate orders |
+| **Counterexamples** | The shortest action sequence that breaks an invariant, reduced and replayable |
+| **Isolated lab** | Disposable containers of old and new versions on internal networks without egress, with version-directed workload and an oracle that checks invariants at every checkpoint |
+| **Negative control** | The pull-request order must be observed unsafe before any candidate can be `TESTED_PASS` |
+| **Faults** | Crash, timeout, proxy latency, stall, worker interruption, out-of-order delivery, network partition |
+| **Recovery trials** | Rollback, reverse migration, roll forward and restore at declared checkpoints |
+| **Signed bundles** | Rollout Plan Bundle with IR, plan, result, recovery evidence and checksums; `inspect`, `replay`, `gate` |
+| **Strict CI gate** | Exit `0` only for a tested pass under your policy; GitHub and GitLab webhooks |
+| **Interfaces** | [CLI](docs/reference/cli.md), REST `/v1` ([API reference](docs/reference/api.md)), web UI in English and Russian ([`apps/web`](apps/web)), [MCP server](docs/guides/mcp.md) where approval stays with people, [Python](sdk/python) and [TypeScript](sdk/typescript) SDKs, data-only [plugins](docs/guides/plugins.md) |
+| **Team profile** | PostgreSQL metadata with point-in-time recovery, S3-compatible CAS, Helm chart, lab host over mTLS without a Docker socket |
 
-Every requirement, its tests, its known gaps and its links to feature folders, tasks, pull requests
-and releases are listed in [traceability.yaml](docs/specifications/traceability.yaml)
-(`just spec-trace` prints the table).
+### Supported stacks
 
-## Roadmap
+Only what is listed in the [compatibility matrix](docs/compatibility.md) is tested; anything else is
+`UNSUPPORTED` or an `UNKNOWN` lab note, never a pass.
 
-- [x] Transition model, bounded planner and counterexamples
-- [x] Isolated Docker lab, workload, oracle and recovery trials
-- [x] API, CLI, MCP, web UI, SDKs and plugins
-- [x] RabbitMQ, Redis and network faults in the lab
-- [x] Kafka in the lab, exchanges, Avro and out-of-order delivery
-- [x] PostgreSQL 16/17, MySQL 8, Flyway and Alembic in the lab
-- [x] gRPC contracts; Go and NestJS reference apps
-- [x] Proxy latency and worker interruption faults
-- [x] Lab runner inside a Kubernetes cluster (kind)
-- [x] Real open-source rollout scenarios with a lab go/no-go
-- [ ] Lab runs on a dedicated Kubernetes cluster
-- [x] Performance measurements on the reference host ([results](docs/benchmarks/reference-host.md))
-- [x] RolloutBench lab v1: 74 lab campaigns with a committed holdout ([results](benchmarks/lab/README.md))
-- [ ] Independent security review
-- [x] First signed public release with an SBOM ([v0.1.0](https://github.com/ElmarNazarov/RolloutLab/releases/tag/v0.1.0))
-
-## Interfaces
-
-| Interface | What it offers |
+| Area | Supported |
 |---|---|
-| **CLI** | `rolloutlab` with a [command reference](docs/reference/cli.md) and [documented exit codes](docs/reference/exit-codes.md) |
-| **REST** | `/v1` with an [OpenAPI document](internal/api/openapi.yaml) ([reference](docs/reference/api.md)), idempotency keys and SSE events |
-| **Web UI** | Evidence, recovery lab, bundles, settings and operations in [`apps/web`](apps/web) |
-| **MCP** | Ten scoped tools plus a read-only evidence viewer (MCP App) over stdio or HTTP; [approval stays with people](docs/guides/mcp.md) |
-| **CI** | GitHub and GitLab webhooks and a [strict gate](docs/guides/ci-integration.md) |
-| **SDKs** | [Python](sdk/python) and [TypeScript](sdk/typescript) |
-| **Plugins** | Data-only [migration, contract and runtime adapters](docs/guides/plugins.md) |
+| Databases | PostgreSQL 16 and 17, MySQL 8 |
+| Migrations | SQL (PostgreSQL DDL subset), declarative batched backfills, Liquibase (formatted SQL plugin), Flyway (versioned, repeatable, undo), Alembic (including merge revisions) |
+| Message brokers | Kafka (KRaft, JSON and Avro events), RabbitMQ (default, direct, topic and fanout exchanges) |
+| Caches | Redis-protocol caches, Memcached |
+| API contracts | OpenAPI (HTTP/JSON), gRPC (`proto`, `protoset`; unary calls exercised) |
+| Lab runtimes | Docker Engine (`compose-pg`, `compose-pg-rabbitmq`, `compose-pg-kafka`, `compose-mysql`); in-cluster labs on Kubernetes via Helm (tested on kind) |
+| Reference apps | FastAPI, Go net/http with a RabbitMQ worker, Go Kafka worker, NestJS, NestJS RabbitMQ worker ([guide](docs/guides/reference-apps.md)) |
+
+### Architecture
+
+```mermaid
+flowchart TB
+    subgraph Clients
+        CLI["CLI"]
+        WEB["Web UI"]
+        MCP["MCP server"]
+        SDK["SDKs, webhooks"]
+    end
+    Clients --> API["REST API /v1<br/>(Go control plane)"]
+    API --> META[("Metadata<br/>file or PostgreSQL")]
+    API --> CAS[("Artifact store<br/>file or S3-compatible")]
+    API --> WK["Worker<br/>campaigns"]
+    WK --> PL["Planner (Rust)<br/>model, search,<br/>counterexamples"]
+    WK --> LAB["Isolated lab<br/>Docker or Kubernetes namespace"]
+    LAB --> OR{"Oracle<br/>invariants per checkpoint"}
+    OR --> BUN["Signed bundle<br/>+ gate decision"]
+```
 
 <details>
 <summary><b>Repository layout</b></summary>
@@ -199,9 +280,41 @@ and releases are listed in [traceability.yaml](docs/specifications/traceability.
 | `benchmarks/` | RolloutBench |
 | `deploy/` | Docker, Compose, Helm and kind |
 
+Key decisions are recorded as [architecture decisions](docs/adr/README.md).
 </details>
 
-## Development
+### Benchmark results
+
+Measured numbers, with their scope. Details and raw results are in [benchmarks/README.md](benchmarks/README.md).
+
+| What was measured | Result | Source |
+|---|---|---|
+| RolloutBench model level: unsafe orders wrongly accepted | **0 / 59** (a simple "migration order" linter: 9 / 59) | [benchmarks](benchmarks/README.md) |
+| RolloutBench model level: feasible alternative found | **59 / 59**; controls correct 10 / 10 | [benchmarks](benchmarks/README.md) |
+| RolloutBench lab v1: 74 lab campaigns on every certified runtime, store and broker | **74 / 74** as expected, **0** false `TESTED_PASS` | [lab results](benchmarks/lab/README.md) |
+| Lab v1: alternatives found and lab-confirmed on the locked holdout | **9 / 9** (target 70%) | [lab results](benchmarks/lab/README.md) |
+| Lab v1: replay from the signed bundle identical | **73 / 74** (target 95%; one IR digest mismatch with the same verdict, being fixed) | [lab results](benchmarks/lab/README.md) |
+| Planner p95 on a 9 261-state model, 8 CPUs | **0.337 s** (target ≤ 5 s) | [reference host](docs/benchmarks/reference-host.md) |
+| Lab setup of the warehouse example, 20 cached runs | median **3.4 s** (target ≤ 5 min) | [benchmarks](benchmarks/README.md) |
+| Real open-source change (umami): upstream order vs planner order | `OBSERVED_UNSAFE` vs `TESTED_PASS` in the lab | [OSS scenarios](benchmarks/oss/README.md) |
+
+The reference-host series ran on a Docker host pinned to 8 CPUs with 15.6 GiB of memory, below the 32 GiB
+the specification names. In lab v1, event-channel and cache-shape breaks are checked at contract level only,
+and the Kubernetes lab runtime is not part of the benchmark.
+
+### Security and supply chain
+
+- Every release is built by [`release.yml`](.github/workflows/release.yml) and signed **keyless** with
+  Sigstore cosign; signatures are in the public Rekor log. The container image is signed by digest.
+- Each release ships SPDX SBOMs for every archive, the source tree and the image, plus `SHA256SUMS`.
+- SLSA build provenance is attached to the image (BuildKit) and, from the first release after 0.1.1, to
+  every archive. How to check all of this: [verifying a release](docs/guides/verify-release.md).
+- CI runs secret scanning, a licence audit and SBOM checks ([supply-chain](.github/workflows/supply-chain.yml));
+  actions are pinned by commit SHA. Third-party licences: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+- Labs run on internal networks without egress; secrets can be read from files and rotated
+  ([secrets guide](docs/guides/secrets.md)). Report vulnerabilities as described in [SECURITY.md](SECURITY.md).
+
+### Development
 
 Toolchains: Go 1.27, Rust 1.100, Python 3.13, Node 22, Docker and [just](https://just.systems).
 
@@ -215,18 +328,47 @@ just spec-check   # requirements, traceability and repository consistency
 
 Without native toolchains, use the pinned containers in `scripts/dev/`.
 
+## Project status
+
+**Stage: `0.1.1`, early public release, active development.** The core flow works end to end on the
+reference project and on real open-source scenarios. There is no stable 1.0 release yet, and contracts may
+still change.
+
+**Requirements:** 98 in total — 73 verified, 23 implemented, 2 blocked, 0 accepted ([traceability](docs/specifications/traceability.yaml), `just spec-trace` prints the table).
+
+*Verified* means every listed test exists and runs green in CI with no known gap; *implemented* means the
+code exists but gaps remain or some tests run outside CI; *blocked* waits for an owner decision; *accepted*
+needs a recorded approval ([docs/approvals](docs/approvals/README.md)), and none is recorded yet.
+
+| Done | Still open |
+|---|---|
+| ✅ Planner, invariant checker and counterexamples | 🟡 Labs on a dedicated Kubernetes cluster (passing on kind in CI, including multi-node and node-loss drills) |
+| ✅ Docker lab with PostgreSQL 16/17, MySQL 8, Kafka, RabbitMQ, Redis, Memcached, faults and recovery trials | 🟡 Independent security review (internal scans and triage only: [report](docs/security/internal-review-2026-12.md)) |
+| ✅ SQL, Liquibase, Flyway and Alembic migrations; OpenAPI and gRPC contracts | 🟡 Build provenance on a published release archive (wired in, arrives with the next release) |
+| ✅ CLI, REST API, web UI (English and Russian), MCP, webhooks, SDKs, plugins | 🟡 Owner approvals: no requirement is `accepted` yet |
+| ✅ Team profile: PostgreSQL with point-in-time recovery, S3-compatible storage, Helm, lab host over mTLS | 🟡 Lab v1 replay determinism: 73 / 74 identical |
+| ✅ Signed releases with SBOMs; CI gate on Linux and Windows | |
+
+Changes per release are in the [changelog](CHANGELOG.md).
+
 ## Documentation
 
 | Use it | Understand it | Contribute |
 |---|---|---|
-| [Quick start](docs/guides/quickstart.md) | [Specification](docs/specifications/technical-specification.md) | [Contributing](CONTRIBUTING.md) |
-| [Install from a release](docs/guides/install.md) | [Architecture decisions](docs/adr/README.md) | [Code of conduct](CODE_OF_CONDUCT.md) |
-| [Deployment](docs/guides/deployment.md) | [Threat model](docs/security/threat-model.md) | [Security policy](SECURITY.md) |
-| [Operations](docs/guides/operations.md) | [Benchmarks](benchmarks/README.md) | [Changelog](CHANGELOG.md) |
-| [Upgrades and rollback](docs/operations/upgrade.md) | [Compatibility](docs/compatibility.md) | |
-| [Point-in-time recovery](docs/operations/pitr.md) | [Support policy and EOL dates](docs/support-policy.md) | |
-| [Reference: CLI, API, configuration, exit codes](docs/reference/README.md) | [Glossary](docs/reference/glossary.md) | |
+| [Quick start](docs/guides/quickstart.md) | [Glossary](docs/reference/glossary.md) | [Contributing](CONTRIBUTING.md) |
+| [Install from a release](docs/guides/install.md) | [Specification](docs/specifications/technical-specification.md) | [Code of conduct](CODE_OF_CONDUCT.md) |
+| [Verify a release](docs/guides/verify-release.md) | [Architecture decisions](docs/adr/README.md) | [Security policy](SECURITY.md) |
+| [CI integration](docs/guides/ci-integration.md) | [Threat model](docs/security/threat-model.md) | [Rules for agents](AGENTS.md) |
+| [Deployment](docs/guides/deployment.md) · [Lab host](docs/guides/lab-host.md) | [Compatibility](docs/compatibility.md) | [Changelog](CHANGELOG.md) |
+| [Operations](docs/guides/operations.md) · [Upgrades](docs/operations/upgrade.md) · [PITR](docs/operations/pitr.md) | [Benchmarks](benchmarks/README.md) | |
+| [Reference: CLI, API, configuration, exit codes](docs/reference/README.md) | [Support policy and EOL dates](docs/support-policy.md) | |
 
-## License
+## Contributing
+
+Start with [CONTRIBUTING.md](CONTRIBUTING.md). Every change references requirement IDs and keeps
+[traceability](docs/specifications/traceability.yaml) consistent; `just spec-check` must pass. Rules for
+coding agents are in [AGENTS.md](AGENTS.md).
+
+## Licence
 
 [Apache-2.0](LICENSE). The warehouse example and all fixture data are fictional.
