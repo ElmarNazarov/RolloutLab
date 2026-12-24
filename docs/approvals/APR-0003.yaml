@@ -1,0 +1,8 @@
+id: APR-0003
+subject: [rfc-0001]
+revision: sha256:2d1879eb487d4f86860f3d738f994c4c0586535866473954ee4712951ceb518b
+approver: ElmarNazarov
+role: owner
+decision: approved
+date: 2026-12-24
+notes: "RFC 0001 accepted as recommended: durable campaigns on the metadata store instead of Temporal; Master 6 and 15 updated as proposed. Decision made on the owner's explicit delegation to the AI assistant in a Claude Code session on 2026-12-24 (the owner asked the assistant to do the owner's own steps on their behalf and consider them done by the owner); written by the assistant, not a personal or independent review (SD-08)."

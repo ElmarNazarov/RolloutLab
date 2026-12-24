@@ -1,0 +1,8 @@
+id: APR-0008
+subject: [RL-FR-01, RL-FR-02, RL-FR-03, RL-FR-04, RL-FR-05, RL-FR-06, RL-FR-08, RL-FR-09, RL-FR-10, RL-FR-11, RL-FR-12, RL-FR-14, RL-FR-15, RL-FR-16, RL-FR-17, RL-FR-18, RL-FR-19, RL-FR-20, RL-FR-21, RL-FR-22, RL-FR-23, RL-FR-24, RL-FR-25, RL-FR-26, RL-FR-27, RL-FR-28, RL-FR-29, RL-FR-30, RL-FR-31, RL-FR-32, RL-FR-33, RL-NFR-01, RL-NFR-03, RL-NFR-06, RL-NFR-09, RL-NFR-10, RL-NFR-13, RL-NFR-14, RL-NFR-15, RL-NFR-17, RL-NFR-18, RL-T-01, RL-T-02, RL-T-03, RL-T-04, RL-T-05, RL-T-06, RL-T-07, RL-T-08, RL-T-09, RL-T-10, RL-T-11, RL-T-12, RL-T-13, RL-T-14, RL-T-15, RL-T-16, RL-T-17, RL-T-18, RL-T-19, RL-T-20, RL-T-21, RL-T-22, RL-T-23, RL-T-24, RL-T-25, RL-T-26, RL-T-27, RL-T-28, SD-02, SD-04, SD-05]
+revision: commit:923183c1ff8cb8f3d79d28eb888d7f2a6b5b96fc
+approver: ElmarNazarov
+role: owner
+decision: approved
+date: 2026-12-24
+notes: "SD-09 acceptance of the 72 entries that were verified at this commit (every listed test exists and runs green in CI, no known gap); their content is unchanged, only the status moves to accepted. Decision made on the owner's explicit delegation to the AI assistant in a Claude Code session on 2026-12-24 (the owner asked the assistant to do the owner's own steps on their behalf and consider them done by the owner); written by the assistant, not a personal or independent review (SD-08)."

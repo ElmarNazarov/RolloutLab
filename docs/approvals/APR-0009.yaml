@@ -1,0 +1,8 @@
+id: APR-0009
+subject: [RL-T-29]
+revision: sha256:8ad3c13055f01d09e3deb15a0b568b70e64a0107c197a7b4ad16b46e5b99833d
+approver: ElmarNazarov
+role: owner
+decision: approved
+date: 2026-12-24
+notes: "SD-09 acceptance of RL-T-29: its text (node loss, reaper, restore, cross-project isolation and quotas) is met by the multi-node kind drills (kind-e2e run 51106270368). The remaining gap is outside the repository and is named here and in the entry notes: no node loss or restore drill on a real dedicated (non-kind) cluster, which needs owner-provided infrastructure. Decision made on the owner's explicit delegation to the AI assistant in a Claude Code session on 2026-12-24 (the owner asked the assistant to do the owner's own steps on their behalf and consider them done by the owner); written by the assistant, not a personal or independent review (SD-08)."

@@ -1,7 +1,8 @@
 # Architecture decision records
 
 Format: context, decision, consequences, alternatives considered. Status `accepted` means accepted
-by the implementer; the owner's approval is tracked under SD-01.
+by the implementer; the owner's approval is tracked under SD-01. On 2026-12-24 the owner confirmed ADR 0010
+explicitly and ADRs 0003, 0004, 0006 and 0009 through RFCs 0001-0004 (decisions recorded by the AI assistant (Claude Code session, 2026-12-24) on the owner's explicit delegation).
 
 | ADR | Title |
 |---|---|

@@ -19,6 +19,11 @@ All notable changes are recorded here. The project follows semantic versioning f
   `accepted`. RL-FR-36 went back to `implemented` with #37: build provenance is not yet on any
   published release. `just spec-release-check` now requires every requirement accepted and the
   constitution and Master approved.
+- Owner decisions of 2026-12-24 (SD-01, SD-09), recorded by the AI assistant on the owner's explicit
+  delegation in `docs/approvals/APR-0001`-`APR-0010`: constitution and Master 1.0 approved, RFCs
+  0001-0005 accepted and their wording written into the Master, ADR 0010 confirmed, and 74 of 98
+  requirements `accepted` (the 73 verified entries and RL-T-29). 23 stay `implemented` and SD-08 stays
+  `blocked` (no independent review), so `just spec-release-check` still fails.
 - The spec gate validates every JSON Schema against the full Draft 2020-12 meta-schema with
   jsonschema 4.26.0, hash-pinned in `scripts/spec/requirements.txt` and installed by CI and the new
   spec image (`scripts/spec/Dockerfile`); without the package the gate fails with an install

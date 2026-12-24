@@ -1,0 +1,8 @@
+id: APR-0002
+subject: [master]
+revision: sha256:ca1cb3857b35b3f51cf4ad4a11933a0901f3b00d93765d4ccad5ca088f17125d
+approver: ElmarNazarov
+role: owner
+decision: approved
+date: 2026-12-24
+notes: "Master specification revision 1.0 approved, including the Apache-2.0 licence and the wording accepted with RFCs 0001-0005 (Master 6, 10, 15 deviations and the 8.4 and 8.2 rules). Decision made on the owner's explicit delegation to the AI assistant in a Claude Code session on 2026-12-24 (the owner asked the assistant to do the owner's own steps on their behalf and consider them done by the owner); written by the assistant, not a personal or independent review (SD-08)."

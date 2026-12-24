@@ -1,0 +1,8 @@
+id: APR-0010
+subject: [RL-FR-07]
+revision: sha256:bd87ff8c8016f84afc84a111316466b3fc096cf5569e9fa3116bfe1a88c4d5d0
+approver: ElmarNazarov
+role: owner
+decision: approved
+date: 2026-12-24
+notes: "SD-09 acceptance of RL-FR-07 (verified; its note now records that the 8.4 irreversibility rule was approved with RFC 0005). Decision made on the owner's explicit delegation to the AI assistant in a Claude Code session on 2026-12-24 (the owner asked the assistant to do the owner's own steps on their behalf and consider them done by the owner); written by the assistant, not a personal or independent review (SD-08)."

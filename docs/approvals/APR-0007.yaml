@@ -1,0 +1,8 @@
+id: APR-0007
+subject: [rfc-0005]
+revision: sha256:e8686469bfbd773c7b7944d17848fb21a32021889fd62686c2dd39a84ab72146
+approver: ElmarNazarov
+role: owner
+decision: approved
+date: 2026-12-24
+notes: "RFC 0005 accepted: item A (8.4 irreversibility rule) and item B (8.2 enumerationIncomplete gap) approved as worded, no amendment; the Master markers now say approved. Decision made on the owner's explicit delegation to the AI assistant in a Claude Code session on 2026-12-24 (the owner asked the assistant to do the owner's own steps on their behalf and consider them done by the owner); written by the assistant, not a personal or independent review (SD-08)."

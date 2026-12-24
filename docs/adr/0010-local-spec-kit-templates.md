@@ -1,6 +1,7 @@
 # 0010 Spec Kit folder conventions with local versioned templates
 
-Status: accepted by the implementer (SD-03, SD-07); the owner's confirmation is tracked under SD-01.
+Status: accepted by the implementer (SD-03, SD-07); confirmed by the owner on 2026-12-24 under SD-01 together with the
+constitution and Master approvals (docs/approvals/APR-0001.yaml, APR-0002.yaml; recorded by the AI assistant (Claude Code session, 2026-12-24) on the owner's explicit delegation).
 
 **Context.** Master §16 makes SDD mandatory and names GitHub Spec Kit as the main development
 workflow, pinned at stage 0 and never a runtime dependency; it allows local templates and scripts

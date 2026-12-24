@@ -1,0 +1,8 @@
+id: APR-0005
+subject: [rfc-0003]
+revision: sha256:0d3184b7668f096ae170a05efca5b70884d2af2172f69136c163c21846b01276
+approver: ElmarNazarov
+role: owner
+decision: approved
+date: 2026-12-24
+notes: "RFC 0003 accepted as recommended: minimal web stack (plain CSS, polling, accessible tables, npm); Master 6 and 10 updated as proposed. Decision made on the owner's explicit delegation to the AI assistant in a Claude Code session on 2026-12-24 (the owner asked the assistant to do the owner's own steps on their behalf and consider them done by the owner); written by the assistant, not a personal or independent review (SD-08)."

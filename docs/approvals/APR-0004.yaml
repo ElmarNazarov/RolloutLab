@@ -1,0 +1,8 @@
+id: APR-0004
+subject: [rfc-0002]
+revision: sha256:ed0eade4cda12cce622e9d3383b23909eb1c1c586ba6151edc2f0b25a346cbc4
+approver: ElmarNazarov
+role: owner
+decision: approved
+date: 2026-12-24
+notes: "RFC 0002 accepted as recommended: built-in finite solver with SMT-LIB export and optional external solver instead of a bundled Z3 helper; Master 6 updated as proposed. Decision made on the owner's explicit delegation to the AI assistant in a Claude Code session on 2026-12-24 (the owner asked the assistant to do the owner's own steps on their behalf and consider them done by the owner); written by the assistant, not a personal or independent review (SD-08)."

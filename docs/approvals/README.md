@@ -5,6 +5,12 @@ This folder is the audit trail of owner and maintainer decisions. A decision is 
 repository (CI, scripts, agents) creates, edits or signs these records: the constitution says tools
 and agents never imitate an independent human approval (Master §16.2).
 
+**Delegated records.** APR-0001 to APR-0010 (2026-12-24) are the exception: the owner (ElmarNazarov)
+explicitly delegated their own decisions to the AI assistant in a Claude Code session and asked it to
+record them. Each of these records names the owner as approver and says in its notes that it was
+written on that delegation. They are owner decisions, not independent reviews or acceptance (SD-08),
+and the owner can supersede any of them with a new record of their own.
+
 `just spec-check` (`scripts/spec/check.py`) reads every record and:
 
 - validates it against [`approval.schema.json`](approval.schema.json) (Draft 2020-12);
