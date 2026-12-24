@@ -23,7 +23,7 @@ root on that host. Use it only on your own machine with repositories you trust.
 
 <!-- ci:run -->
 ```sh
-VERSION=0.1.1
+VERSION=0.1.2
 BASE="https://github.com/ElmarNazarov/RolloutLab/releases/download/v$VERSION"
 IDENTITY="https://github.com/ElmarNazarov/RolloutLab/.github/workflows/release.yml@refs/tags/v$VERSION"
 ISSUER="https://token.actions.githubusercontent.com"

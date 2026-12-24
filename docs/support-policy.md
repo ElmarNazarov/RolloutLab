@@ -12,8 +12,8 @@ on 2026-12-22 and are quoted as the sources state them.
 
 | Release | Date | Status |
 |---|---|---|
-| 0.1.2 | 2026-12-24 (see [CHANGELOG.md](../CHANGELOG.md)) | patch release (build provenance attestations, team lab host over mutual TLS, secret rotation, load shedding); current once tagged |
-| 0.1.1 | 2026-12-22 | security patch release (distroless Debian 13 runtime image, example dependency fixes); current until 0.1.2 is tagged |
+| 0.1.2 | 2026-12-24 (see [CHANGELOG.md](../CHANGELOG.md)) | patch release (build provenance attestations, team lab host over mutual TLS, secret rotation, load shedding); current |
+| 0.1.1 | 2026-12-22 | security patch release (distroless Debian 13 runtime image, example dependency fixes); superseded by 0.1.2 |
 | 0.1.0 | 2026-12-22 | superseded by 0.1.1 |
 
 Pre-1.0 policy (project policy):

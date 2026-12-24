@@ -42,7 +42,7 @@ on GitHub rather than as a release file. Releases 0.1.0 and 0.1.1 predate it.
 The commands below use these shell variables; set `VERSION` to the release you downloaded:
 
 ```sh
-VERSION=0.1.1
+VERSION=0.1.2
 IDENTITY="https://github.com/ElmarNazarov/RolloutLab/.github/workflows/release.yml@refs/tags/v$VERSION"
 ISSUER="https://token.actions.githubusercontent.com"
 ```
