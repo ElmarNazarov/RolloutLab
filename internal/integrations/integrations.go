@@ -129,6 +129,60 @@ func VerifyGitHub(secret, sig string, body []byte) bool {
 	return hmac.Equal(mac.Sum(nil), got)
 }
 
+// MaxSecretGrace bounds the window in which a previous webhook secret is still accepted.
+const MaxSecretGrace = 30 * 24 * time.Hour
+
+// WebhookSecrets resolves the secret an integration names by secretEnv (RL-FR-28, §17.3). It is
+// read on every delivery, so a rotated secret-manager mount applies without a restart:
+//
+//   - current: NAME_FILE (a mounted secret file) or else NAME; it signs outgoing notifications.
+//   - previous: NAME_PREVIOUS_FILE or NAME_PREVIOUS, accepted for incoming deliveries until
+//     NAME_PREVIOUS_UNTIL (RFC 3339, at most 30 days ahead). A previous secret without an end time
+//     is a configuration error: two secrets are valid only inside a bounded grace window.
+//
+// accepted lists the secrets that verify incoming deliveries now (current first). Errors name
+// variables and files, never secret values.
+func WebhookSecrets(name string, now time.Time) (current string, accepted []string, err error) {
+	current, err = secretValue(name)
+	if err != nil {
+		return "", nil, err
+	}
+	if current != "" {
+		accepted = append(accepted, current)
+	}
+	prev, err := secretValue(name + "_PREVIOUS")
+	if err != nil || prev == "" {
+		return current, accepted, err
+	}
+	until := strings.TrimSpace(os.Getenv(name + "_PREVIOUS_UNTIL"))
+	if until == "" {
+		return "", nil, domain.E(domain.CodeInvalidInput, "%s_PREVIOUS is set without %s_PREVIOUS_UNTIL (RFC 3339 end of the rotation grace window)", name, name)
+	}
+	end, err := time.Parse(time.RFC3339, until)
+	if err != nil {
+		return "", nil, domain.E(domain.CodeInvalidInput, "%s_PREVIOUS_UNTIL %q is not an RFC 3339 time", name, until)
+	}
+	if end.Sub(now) > MaxSecretGrace {
+		return "", nil, domain.E(domain.CodeInvalidInput, "%s_PREVIOUS_UNTIL is more than %s ahead; the rotation grace window is bounded", name, MaxSecretGrace)
+	}
+	if now.Before(end) {
+		accepted = append(accepted, prev)
+	}
+	return current, accepted, nil
+}
+
+// secretValue reads name_FILE (preferred) or name; a named but unreadable file is an error.
+func secretValue(name string) (string, error) {
+	if f := strings.TrimSpace(os.Getenv(name + "_FILE")); f != "" {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			return "", domain.E(domain.CodeInternal, "%s_FILE %s cannot be read", name, f)
+		}
+		return strings.TrimSpace(string(b)), nil
+	}
+	return os.Getenv(name), nil
+}
+
 // VerifyGitLab checks X-Gitlab-Token in constant time.
 func VerifyGitLab(secret, tok string) bool {
 	return secret != "" && subtle.ConstantTimeCompare([]byte(secret), []byte(tok)) == 1
@@ -179,11 +233,23 @@ func (r *Receiver) receive(w http.ResponseWriter, req *http.Request) {
 		reply(w, 413, map[string]string{"code": "RESOURCE_LIMIT"})
 		return
 	}
-	secret := os.Getenv(in.SecretEnv)
+	_, secrets, serr := WebhookSecrets(in.SecretEnv, domain.Now())
+	if serr != nil {
+		r.Log.Error("webhook secret configuration", "integration", in.ID, "err", serr)
+		reply(w, 500, map[string]string{"code": "INTERNAL_ERROR"})
+		return
+	}
+	verified := func(check func(secret string) bool) bool {
+		ok := false
+		for _, s := range secrets {
+			ok = check(s) || ok // check every accepted secret: no early exit on which one matched
+		}
+		return ok
+	}
 	var delivery string
 	switch in.Provider {
 	case "github":
-		if !VerifyGitHub(secret, req.Header.Get("X-Hub-Signature-256"), body) {
+		if !verified(func(s string) bool { return VerifyGitHub(s, req.Header.Get("X-Hub-Signature-256"), body) }) {
 			reply(w, 401, map[string]string{"code": "UNAUTHENTICATED"})
 			return
 		}
@@ -196,7 +262,7 @@ func (r *Receiver) receive(w http.ResponseWriter, req *http.Request) {
 			return
 		}
 	case "gitlab":
-		if !VerifyGitLab(secret, req.Header.Get("X-Gitlab-Token")) {
+		if !verified(func(s string) bool { return VerifyGitLab(s, req.Header.Get("X-Gitlab-Token")) }) {
 			reply(w, 401, map[string]string{"code": "UNAUTHENTICATED"})
 			return
 		}
@@ -367,9 +433,13 @@ func (n *Notifier) Deliver(ctx context.Context, deliveryID string, msg campaign.
 			errs = append(errs, in.ID+": "+err.Error())
 			continue
 		}
-		secret := os.Getenv(in.SecretEnv)
+		secret, _, err := WebhookSecrets(in.SecretEnv, domain.Now())
+		if err != nil {
+			errs = append(errs, in.ID+": "+err.Error())
+			continue
+		}
 		if secret == "" {
-			errs = append(errs, in.ID+": webhook secret "+in.SecretEnv+" is not set")
+			errs = append(errs, in.ID+": webhook secret "+in.SecretEnv+" (or "+in.SecretEnv+"_FILE) is not set")
 			continue
 		}
 		body, err := json.Marshal(notification{Delivery: deliveryID, Integration: in.ID, Campaign: msg,

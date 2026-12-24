@@ -162,6 +162,8 @@ jobs:
           docker build -q -t rolloutlab-example/warehouse-api:v1 examples/warehouse/app/v1
           docker build -q -t rolloutlab-example/warehouse-api:v2 examples/warehouse/app/v2
           docker pull -q postgres:17.6-bookworm
+          # Fake dedicated lab host for TestDockerLabHostMutualTLS (team profile over mTLS, RL-NFR-12).
+          docker pull -q docker:28-dind
           # Lab workers must share the lab network, so the tests run inside a container.
           docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "$PWD:/src" -w /src \
             -e ROLLOUTLAB_PLANNER=/src/bin/rolloutlab-planner -e ROLLOUTLAB_LABPROXY=/src/bin/linux/rolloutlab-labproxy \

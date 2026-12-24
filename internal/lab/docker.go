@@ -5,6 +5,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -13,7 +14,6 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"os"
 	"sort"
 	"strconv"
 	"strings"
@@ -22,11 +22,16 @@ import (
 	"github.com/rolloutlab/rolloutlab/internal/domain"
 )
 
-// DockerClient is a minimal Docker Engine API client (no CLI, no shell). It talks to a unix socket
-// or tcp endpoint given by DOCKER_HOST.
+// DockerClient is a minimal Docker Engine API client (no CLI, no shell). It talks to a local unix
+// socket (personal profile) or to a lab host's engine over tcp with mutual TLS (EngineConfig).
 type DockerClient struct {
 	http *http.Client
 	base string
+	// transport describes the connection for doctor ("unix:///var/run/docker.sock", "tcp+mTLS h:p").
+	transport string
+	// dialAddr, when set, replaces the dialled address of a tcp engine while TLS still verifies the
+	// configured host name (tests only).
+	dialAddr string
 	// cpuset, when set, pins every container this client creates (HostConfig.CpusetCpus). Only the
 	// reference-host series sets it, to keep the lab on the CPUs of the emulated 8-CPU reference
 	// host (RL-NFR-02, RL-NFR-04); the lab runtime never reads it from its environment.
@@ -72,12 +77,11 @@ func (c *DockerClient) createRequest(s ContainerSpec) map[string]any {
 // APIVersion is the lowest Engine API version RolloutLab relies on.
 const APIVersion = "v1.44"
 
+// NewDockerClient returns a client for a local unix:// engine socket (empty: the default socket).
+// Remote engines go through EngineConfig.Client, which requires mutual TLS; plain tcp is refused.
 func NewDockerClient(host string) (*DockerClient, error) {
 	if host == "" {
-		host = os.Getenv("DOCKER_HOST")
-	}
-	if host == "" {
-		host = "unix:///var/run/docker.sock"
+		host = "unix://" + LocalSockets[0]
 	}
 	u, err := url.Parse(host)
 	if err != nil {
@@ -93,11 +97,11 @@ func NewDockerClient(host string) (*DockerClient, error) {
 			return d.DialContext(ctx, "unix", path)
 		}
 	case "tcp", "http":
-		base = "http://" + u.Host + "/" + APIVersion
+		return nil, domain.E(domain.CodeUnsupported, "DOCKER_HOST %s without TLS is refused; a lab host engine is reached over tcp:// with mutual TLS (docs/guides/lab-host.md)", host)
 	default:
-		return nil, domain.E(domain.CodeUnsupported, "DOCKER_HOST scheme %q is not supported (use unix:// or tcp://)", u.Scheme)
+		return nil, domain.E(domain.CodeUnsupported, "DOCKER_HOST scheme %q is not supported (personal profile: unix://; lab host: tcp:// with mutual TLS)", u.Scheme)
 	}
-	return &DockerClient{http: &http.Client{Transport: tr}, base: base}, nil
+	return &DockerClient{http: &http.Client{Transport: tr}, base: base, transport: host}, nil
 }
 
 // MaxAPIBody caps any engine response we buffer.
@@ -602,7 +606,8 @@ func (c *DockerClient) execStart(ctx context.Context, execID string, stdin []byt
 	tr := c.http.Transport.(*http.Transport)
 	var conn net.Conn
 	var err error
-	host := strings.TrimPrefix(c.base, "http://")
+	secure := strings.HasPrefix(c.base, "https://")
+	host := strings.TrimPrefix(strings.TrimPrefix(c.base, "https://"), "http://")
 	host = host[:strings.Index(host, "/")]
 	if tr.DialContext != nil {
 		conn, err = tr.DialContext(ctx, "tcp", host)
@@ -612,6 +617,16 @@ func (c *DockerClient) execStart(ctx context.Context, execID string, stdin []byt
 	}
 	if err != nil {
 		return nil, err
+	}
+	if secure {
+		// Lab host engine (team profile): the hijacked exec stream uses the same mutual TLS as
+		// every other request (engine certificate verified, client certificate presented).
+		tc := tls.Client(conn, tr.TLSClientConfig.Clone())
+		if err := tc.HandshakeContext(ctx); err != nil {
+			conn.Close()
+			return nil, domain.Wrap(domain.CodeInternal, err, "lab engine TLS handshake")
+		}
+		conn = tc
 	}
 	defer conn.Close()
 	if dl, ok := ctx.Deadline(); ok {

@@ -61,10 +61,7 @@ func TestPinImageRecordsVolumes(t *testing.T) {
 		}
 	}))
 	defer srv.Close()
-	c, err := NewDockerClient("tcp://" + strings.TrimPrefix(srv.URL, "http://"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	c := plainTestClient(t, srv.URL)
 	gotID, vols, err := (&DockerRuntime{C: c}).PinImage(context.Background(), "example/app:v1")
 	if err != nil {
 		t.Fatal(err)

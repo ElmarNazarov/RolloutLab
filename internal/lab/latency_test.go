@@ -256,10 +256,7 @@ func proxyRuntime(t *testing.T, f *proxyEngine) *DockerRuntime {
 	f.creates = map[string]map[string]any{}
 	srv := httptest.NewServer(f.handler(t))
 	t.Cleanup(srv.Close)
-	c, err := NewDockerClient("tcp://" + strings.TrimPrefix(srv.URL, "http://"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	c := plainTestClient(t, srv.URL)
 	return &DockerRuntime{C: c}
 }
 

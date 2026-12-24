@@ -68,6 +68,15 @@ type Config struct {
 	// MaxInFlightRequests bounds the requests the API serves at the same time (RL-NFR-08 load
 	// shedding); read from ROLLOUTLAB_MAX_INFLIGHT_REQUESTS, zero uses api.DefaultMaxInFlight.
 	MaxInFlightRequests int
+	// Engine is the deployment profile (ROLLOUTLAB_PROFILE) and the Docker lab transport (DOCKER_HOST,
+	// DOCKER_TLS_VERIFY, DOCKER_CERT_PATH, ROLLOUTLAB_LAB_TLS_*_FILE). The team profile refuses any
+	// local Docker socket (Master §17.3; docs/guides/lab-host.md). An empty Profile reads the env.
+	Engine lab.EngineConfig
+	// SigningKeyFile is a bundle signing key mounted by a secret manager (ROLLOUTLAB_SIGNING_KEY_FILE);
+	// empty keeps DataDir/signing.key. RetiredKeysFile lists retired signing keys that still verify
+	// (ROLLOUTLAB_SIGNING_RETIRED_KEYS_FILE, default DataDir/signing.retired).
+	SigningKeyFile  string
+	RetiredKeysFile string
 
 	// envErr records a configuration error found by FromEnv; Open refuses to start with it.
 	envErr error
@@ -156,6 +165,19 @@ func (c *Config) FromEnv() {
 	}
 	c.intLimitFromEnv("ROLLOUTLAB_MAX_QUEUED_GLOBAL", policy.HardMaxQueuedCampaignsGlobal, &c.MaxQueuedGlobal)
 	c.intLimitFromEnv("ROLLOUTLAB_MAX_INFLIGHT_REQUESTS", MaxInFlightRequestsCeiling, &c.MaxInFlightRequests)
+	if c.SigningKeyFile == "" {
+		c.SigningKeyFile = strings.TrimSpace(os.Getenv("ROLLOUTLAB_SIGNING_KEY_FILE"))
+	}
+	if c.RetiredKeysFile == "" {
+		c.RetiredKeysFile = strings.TrimSpace(os.Getenv("ROLLOUTLAB_SIGNING_RETIRED_KEYS_FILE"))
+	}
+	if c.Engine.Profile == "" {
+		ec, err := lab.EngineConfigFromEnv(os.Getenv, lab.SocketProbe)
+		if err != nil {
+			c.envErr = err
+		}
+		c.Engine = ec
+	}
 	if c.OIDCIssuer == "" {
 		c.OIDCIssuer = os.Getenv("ROLLOUTLAB_OIDC_ISSUER")
 		c.OIDCClientID = os.Getenv("ROLLOUTLAB_OIDC_CLIENT_ID")
@@ -223,6 +245,34 @@ type Plane struct {
 	// Metrics is the plane's Prometheus registry (queue, lease, budget and artifact integrity
 	// instruments); serve and worker expose it with --metrics-listen (RL-NFR-08, §13).
 	Metrics *metrics.Registry
+	// transportErr is a lab transport the profile refuses (a socket in the team profile, plain tcp);
+	// the lab is unavailable with this reason and, in the team profile, serve and worker refuse to start.
+	transportErr error
+	pingErr      error // the configured Docker engine did not answer at start-up
+}
+
+// LabTransport describes how this plane reaches its lab runtime, and the refusal of a transport the
+// profile does not allow (doctor, startup logs).
+func (p *Plane) LabTransport() (string, error) {
+	switch {
+	case p.Cfg.NoLab:
+		return "none (lab disabled)", p.transportErr
+	case p.Cfg.LabMode == lab.LabModeKube:
+		return "kube API (in-cluster service account)", p.transportErr
+	case p.Cfg.LabRuntime != "":
+		return "runtime plugin " + p.Cfg.LabRuntime + " (local socket)", p.transportErr
+	}
+	return p.Cfg.Engine.Transport(), p.transportErr
+}
+
+// ProfileErr is the team-profile violation that must stop serve and worker (a mounted or configured
+// local Docker socket, a runtime plugin socket, plain tcp to the lab engine); nil in the personal
+// profile, where a refused transport only makes the lab unavailable.
+func (p *Plane) ProfileErr() error {
+	if p.Cfg.Engine.Profile == lab.ProfileTeam {
+		return p.transportErr
+	}
+	return nil
 }
 
 // openCAS returns the S3-compatible CAS when ROLLOUTLAB_CAS_S3_ENDPOINT is set (team profile,
@@ -304,7 +354,18 @@ func Open(ctx context.Context, cfg Config) (*Plane, error) {
 	reg.Gauge("rolloutlab_build_info", "RolloutLab build; the value is always 1.", "version").Set(1, Version)
 	cm := metrics.NewCampaign(reg, 0)
 	cas := storage.ObserveCAS(baseCAS, cm.ArtifactIntegrityFailure)
-	signer, err := bundle.LoadOrCreateSigner(filepath.Join(cfg.DataDir, "signing.key"))
+	// The signing key ring (RL-FR-27): the active key signs, retired keys keep verifying their
+	// bundles. ROLLOUTLAB_SIGNING_KEY_FILE reads the key from a secret manager mount (never created).
+	retired := cfg.RetiredKeysFile
+	if retired == "" {
+		retired = filepath.Join(cfg.DataDir, bundle.RetiredKeysName)
+	}
+	var signer *bundle.Signer
+	if cfg.SigningKeyFile != "" {
+		signer, err = bundle.LoadMountedKeyRing(cfg.SigningKeyFile, retired)
+	} else {
+		signer, err = bundle.LoadKeyRing(filepath.Join(cfg.DataDir, "signing.key"), retired)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -313,6 +374,12 @@ func Open(ctx context.Context, cfg Config) (*Plane, error) {
 		bin, _ = compiler.FindPlanner()
 	}
 	p := &Plane{Cfg: cfg, Store: st, CAS: cas, Metrics: reg}
+	dockerLab := !cfg.NoLab && cfg.LabMode != lab.LabModeKube && cfg.LabRuntime == ""
+	p.transportErr = cfg.Engine.Validate(dockerLab)
+	if p.transportErr == nil && cfg.Engine.Profile == lab.ProfileTeam && !cfg.NoLab && cfg.LabRuntime != "" {
+		p.transportErr = domain.E(domain.CodeUnsupported,
+			"ROLLOUTLAB_LAB_RUNTIME: runtime plugins drive a local engine socket, which is for the personal profile only; the team profile uses a dedicated lab host over tcp:// with mutual TLS (docs/guides/lab-host.md)")
+	}
 	p.Auth = &auth.Service{Store: st}
 	if cfg.OIDCIssuer != "" {
 		v, err := auth.NewOIDC(ctx, cfg.OIDCIssuer, cfg.OIDCClientID)
@@ -341,7 +408,7 @@ func Open(ctx context.Context, cfg Config) (*Plane, error) {
 			return nil, err
 		}
 		p.Kube = rt
-	} else if !cfg.NoLab && cfg.LabRuntime != "" {
+	} else if !cfg.NoLab && cfg.LabRuntime != "" && p.transportErr == nil {
 		// A configured runtime plugin that cannot be activated is an error, never a silent fallback
 		// to another engine.
 		rt, err := pluginRuntime(ctx, plugins.Open(cfg.DataDir), cfg.LabRuntime, fileExists)
@@ -349,11 +416,16 @@ func Open(ctx context.Context, cfg Config) (*Plane, error) {
 			return nil, err
 		}
 		p.Docker = rt
-	} else if !cfg.NoLab {
-		if rt, err := lab.NewDockerRuntime(); err == nil {
+	} else if !cfg.NoLab && cfg.LabRuntime == "" && p.transportErr == nil {
+		if rt, err := lab.NewDockerRuntimeFrom(cfg.Engine); err != nil {
+			// Unreadable or malformed lab host certificates: the lab is unavailable with this reason.
+			p.transportErr = err
+		} else {
 			pctx, cancel := context.WithTimeout(ctx, 3*time.Second)
-			if rt.C.Ping(pctx) == nil {
+			if err := rt.C.Ping(pctx); err == nil {
 				p.Docker = rt
+			} else {
+				p.pingErr = err
 			}
 			cancel()
 		}
@@ -413,7 +485,13 @@ func (p *Plane) labRuntime() (lab.Runtime, error) {
 	if p.Kube != nil {
 		return p.Kube, nil
 	}
+	if p.transportErr != nil && p.Docker == nil {
+		return nil, p.transportErr
+	}
 	if p.Docker == nil {
+		if p.pingErr != nil && p.Cfg.LabRuntime == "" {
+			return nil, fmt.Errorf("no reachable container runtime (DOCKER_HOST, %s): %v", p.Cfg.Engine.Transport(), p.pingErr)
+		}
 		return nil, errors.New("no reachable container runtime (DOCKER_HOST)")
 	}
 	if p.Docker.Self == "" {

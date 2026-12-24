@@ -174,6 +174,7 @@ func (s *Server) Handler() http.Handler {
 			r.Get("/tokens", s.listTokens)
 			r.Post("/tokens", s.createToken)
 			r.Delete("/tokens/{principal}", s.revokeToken)
+			r.Post("/tokens/{principal}/rotate", s.rotateToken)
 			r.Get("/policies", s.listPolicies)
 			r.Get("/sources", s.listSources)
 			r.Post("/integrations", s.createIntegration)
@@ -361,6 +362,25 @@ func (s *Server) createToken(w http.ResponseWriter, r *http.Request) {
 		ttl = 30 * 24 * time.Hour
 	}
 	tok, p, err := s.App.CreateServiceToken(r.Context(), pid(r), in.Name, in.Scopes, ttl)
+	if err != nil {
+		s.problem(w, r, err)
+		return
+	}
+	writeJSON(w, 201, map[string]any{"token": tok, "principal": p, "note": "shown once; store it in your CI secret manager"})
+}
+
+// rotateToken replaces a service token; the old one keeps working for graceSeconds (RL-FR-01).
+func (s *Server) rotateToken(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		GraceSeconds int `json:"graceSeconds"`
+	}
+	if r.ContentLength != 0 {
+		if err := decode(r, &in); err != nil {
+			s.problem(w, r, err)
+			return
+		}
+	}
+	tok, p, err := s.App.RotateServiceToken(r.Context(), pid(r), chi.URLParam(r, "principal"), time.Duration(in.GraceSeconds)*time.Second)
 	if err != nil {
 		s.problem(w, r, err)
 		return

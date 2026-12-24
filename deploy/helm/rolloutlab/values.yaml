@@ -35,6 +35,9 @@ worker:
   # it may only create, list and delete lab namespaces and bind the lab-runner role inside them; a
   # ValidatingAdmissionPolicy confines all of that to rl-* namespaces with restricted Pod Security.
   # Use a dedicated lab cluster or dedicated lab nodes (kube.labNodeSelector), never a production cluster.
+  # There is no docker lab mode in the chart: a Docker-engine lab needs the worker attached to the
+  # lab's internal networks on the same engine, so a docker-remote worker runs on the dedicated lab
+  # host itself (deploy/compose/compose.labhost-worker.yaml, docs/guides/lab-host.md), not in a pod.
   labMode: model-only   # model-only | kube
   kube:
     # Worker egress to the Kubernetes API server, required with labMode kube: the API server's
@@ -111,6 +114,32 @@ gracefulShutdown:
   apiTerminationGracePeriodSeconds: 30
   workerTerminationGracePeriodSeconds: 90
   webTerminationGracePeriodSeconds: 30
+# Secrets from a secret manager (Master §17.3, docs/guides/secrets.md). Every secret is mounted as a
+# file named by a *_FILE variable; none is passed as an environment value or an argument. Kubernetes
+# Secrets can be produced by the External Secrets Operator or synced by the CSI Secrets Store driver
+# (examples/external-secrets.yaml, examples/csi-secret-store.yaml); the chart only references names.
+secrets:
+  signingKey:
+    # Secret with key signing.key (hex ed25519 seed) shared by API and workers, mounted 0440 with the
+    # pod fsGroup 10001. Empty keeps the key on the state volume (signing.key, created on first start).
+    # Rotate in the secret manager and list the old public key in retiredKeysConfigMap.
+    secretName: ""
+    # ConfigMap with key signing.retired: retired public keys that keep verifying their bundles
+    # (lines "<key id> <base64 public key> <RFC 3339 time>", written by `rolloutlab keys rotate`).
+    retiredKeysConfigMap: ""
+  # Webhook secrets of CI integrations, mounted into the API pods only. During a rotation the old
+  # secret stays valid until previousUntil (RFC 3339, at most 30 days ahead), then only the new one.
+  webhooks: []
+  #  - env: ROLLOUTLAB_WEBHOOK_SECRET_GITHUB   # the integration's secretEnv
+  #    secretName: rolloutlab-webhook-github
+  #    key: current
+  #    previousKey: previous                     # only while rotating
+  #    previousUntil: "2027-01-15T00:00:00Z"
+  csi:
+    # SecretProviderClass of the CSI Secrets Store driver. API and worker pods mount it read-only at
+    # /mnt/secrets-store, which makes the driver sync its secretObjects into the Kubernetes Secrets the
+    # chart references (api.databaseSecret, secrets.signingKey.secretName, operator.tokenSecret).
+    secretProviderClass: ""
 operator:
   enabled: false
   serverURL: ""   # empty: the in-cluster API (https when api.tls.secretName is set, with its CA)

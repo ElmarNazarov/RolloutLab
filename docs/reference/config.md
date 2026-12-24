@@ -5,7 +5,11 @@
 RolloutLab reads its configuration from flags (see the [CLI reference](cli.md)) and from the
 environment variables below, never from imported projects or bundles. The Helm chart sets them
 from its values. Webhook integrations name the variable that holds their secret themselves
-(`secretEnv` of the integration); those names are chosen by the operator and not listed here.
+(`secretEnv` of the integration, `ROLLOUTLAB_WEBHOOK_SECRET_<NAME>`); those names are chosen by the operator
+and not listed here. For each such NAME the server reads, on every delivery, `NAME_FILE` (mounted secret,
+preferred) or `NAME`; during a rotation also `NAME_PREVIOUS_FILE` or `NAME_PREVIOUS`, accepted until
+`NAME_PREVIOUS_UNTIL` (RFC 3339, at most 30 days ahead; required with a previous secret). Outgoing
+notifications are signed with the current secret ([secrets guide](../guides/secrets.md)).
 
 ## Environment variables
 
@@ -31,18 +35,26 @@ from its values. Webhook integrations name the variable that holds their secret 
 | `ROLLOUTLAB_MAX_SOURCE_RELEASE_BYTES` | `134217728 (128 MiB)` | Analysed source bytes of one release; a positive integer. | `internal/boot/boot.go` |
 | `ROLLOUTLAB_MAX_SOURCE_TREE_BYTES` | `268435456 (256 MiB)` | Analysis cap per source tree; a positive integer. | `internal/boot/boot.go` |
 | `ROLLOUTLAB_REGISTRY_ROOTS` | — | Directories projects may import registries from, separated by the OS path-list separator. `serve --registry-root` overrides it. | `internal/boot/boot.go` |
+| `ROLLOUTLAB_SIGNING_KEY_FILE` | — | Bundle signing key (hex ed25519 seed) mounted by a secret manager instead of the data directory's `signing.key`; never created, may be group-readable, never readable by other users. `keys rotate` refuses with it. | `internal/boot/boot.go` |
+| `ROLLOUTLAB_SIGNING_RETIRED_KEYS_FILE` | `<data dir>/signing.retired` | Retired signing keys that keep verifying the bundles they signed: lines `<key id> <base64 public key> <RFC 3339 time>`, appended by `keys rotate`. | `internal/boot/boot.go` |
 | `ROLLOUTLAB_TRUSTED_KEYS` | — | Extra bundle signing keys trusted by `inspect`, `replay` and `gate --bundle`, comma-separated `ed25519:<64 hex>` fingerprints or base64 ed25519 public keys. The local signing key is always trusted. | `internal/boot/boot.go` |
 
 ### Lab runtime
 
 | Variable | Default | Meaning | Read in |
 |---|---|---|---|
-| `DOCKER_HOST` | `unix:///var/run/docker.sock` | Docker Engine address of the Docker lab. | `internal/lab/docker.go` |
+| `DOCKER_CERT_PATH` | — | Directory with `ca.pem` (lab CA), `cert.pem` and `key.pem` (the worker's client certificate) for the mTLS lab engine. | `internal/lab/engine.go` |
+| `DOCKER_HOST` | `unix:///var/run/docker.sock` | Docker Engine of the Docker lab: the local `unix://` socket (personal profile only) or `tcp://host:2376` of a dedicated lab host with mutual TLS. Plain tcp is refused in every profile. | `internal/lab/engine.go` |
+| `DOCKER_TLS_VERIFY` | — | `1` (any value but empty, `0` or `false`): verify the lab engine's certificate; required with a `tcp://` DOCKER_HOST. | `internal/lab/engine.go` |
 | `ROLLOUTLAB_LABPROXY` | `rolloutlab-labproxy next to the executable` | Lab delay proxy binary the worker builds its proxy image from (proxy latency and stall faults). | `internal/lab/latency.go` |
 | `ROLLOUTLAB_LAB_MODE` | `docker` | Lab runtime: `docker` (the local Docker engine) or `kube` (the worker pod's own cluster). | `internal/boot/boot.go` |
 | `ROLLOUTLAB_LAB_RUNTIME` | — | Installed runtime-adapter plugin for this worker, `name@version/kind@sha256:<digest>`. Exclusive with ROLLOUTLAB_LAB_MODE=kube. Empty: DOCKER_HOST. | `internal/boot/boot.go` |
+| `ROLLOUTLAB_LAB_TLS_CA_FILE` | `DOCKER_CERT_PATH/ca.pem` | CA file that verifies the lab engine's certificate (mounted secret); overrides DOCKER_CERT_PATH. | `internal/lab/engine.go` |
+| `ROLLOUTLAB_LAB_TLS_CERT_FILE` | `DOCKER_CERT_PATH/cert.pem` | Client certificate the worker presents to the lab engine. | `internal/lab/engine.go` |
+| `ROLLOUTLAB_LAB_TLS_KEY_FILE` | `DOCKER_CERT_PATH/key.pem` | Private key of the worker's client certificate (mounted secret, never logged). | `internal/lab/engine.go` |
 | `ROLLOUTLAB_NO_LAB` | — | `1`: model-only, never use a container runtime (same as `--no-lab`); campaigns end `MODEL_ONLY` at best. | `internal/boot/boot.go` |
 | `ROLLOUTLAB_PLANNER` | `next to the executable, ./bin, then PATH` | Path of the `rolloutlab-planner` binary. | `internal/boot/boot.go`, `internal/compiler/planner.go` |
+| `ROLLOUTLAB_PROFILE` | `personal` | Deployment profile: `personal` or `team`. The team profile refuses any local Docker socket (configured, default or mounted) and runtime-plugin sockets; serve and worker exit 4 (`UNSUPPORTED`) and doctor fails its lab-transport check (docs/guides/lab-host.md). | `internal/lab/engine.go` |
 | `ROLLOUTLAB_SELF_CONTAINER` | `detected inside Docker` | Container id of the worker itself, so it can join the internal lab networks. | `internal/lab/lab.go` |
 
 ### Kubernetes lab (worker.labMode kube)
@@ -72,8 +84,8 @@ from its values. Webhook integrations name the variable that holds their secret 
 | `ROLLOUTLAB_OIDC_CLIENT_ID` | — | OIDC client id (audience) the API accepts. | `internal/boot/boot.go` |
 | `ROLLOUTLAB_OIDC_ISSUER` | — | OIDC issuer URL; set enables OIDC bearer tokens on the API. | `internal/boot/boot.go` |
 | `ROLLOUTLAB_SERVER` | — | Default of `--server` (remote mode of status, matrix, gate, recover-check, recovery-trials, report, cancel, export and token); for the operator, the API URL (required). | `cmd/operator/main.go`, `internal/cli/cli.go` |
-| `ROLLOUTLAB_TOKEN` | — | Default of `--token` in remote mode. | `internal/cli/serve.go` |
-| `ROLLOUTLAB_TOKEN_FILE` | — | Operator only: file with the project service token (read, start scopes); required. | `cmd/operator/main.go` |
+| `ROLLOUTLAB_TOKEN` | — | API token of the remote CLI when neither `--token-file` nor ROLLOUTLAB_TOKEN_FILE is given (`--token` is deprecated: the process list shows it). | `internal/cli/serve.go` |
+| `ROLLOUTLAB_TOKEN_FILE` | — | File with the API token: the remote CLI's default of `--token-file` (preferred over ROLLOUTLAB_TOKEN), and for the operator the project service token (read, start scopes; required). A named file that cannot be read or is empty is an error. | `cmd/operator/main.go`, `internal/cli/serve.go` |
 
 ### Point-in-time recovery (rolloutlab-walarchive)
 
@@ -125,7 +137,7 @@ chart's own comments. Install and upgrade steps are in [Deployment](../guides/de
 | `api.tls.secretName` | `""` |  |
 | `api.tls.caKey` | `ca.crt` |  |
 | `worker.replicas` | `1` | Above 1 (needs persistence.accessMode ReadWriteMany across nodes) a PodDisruptionBudget lets a drain evict one worker at a time; the evicted worker releases its campaign lease on SIGTERM. |
-| `worker.labMode` | `model-only` | model-only: no lab, verdict MODEL_ONLY at best. kube: the worker rehearses in this cluster (RL-FR-35). Each lab is a namespace of its own (rl-<hash>) with restricted Pod Security enforced, default-deny network policies, a quota and memory-backed size-capped writable paths. The worker gets its own service account: cluster-wide it may only create, list and delete lab namespaces and bind the lab-runner role inside them; a ValidatingAdmissionPolicy confines all of that to rl-* namespaces with restricted Pod Security. Use a dedicated lab cluster or dedicated lab nodes (kube.labNodeSelector), never a production cluster. model-only \| kube |
+| `worker.labMode` | `model-only` | model-only: no lab, verdict MODEL_ONLY at best. kube: the worker rehearses in this cluster (RL-FR-35). Each lab is a namespace of its own (rl-<hash>) with restricted Pod Security enforced, default-deny network policies, a quota and memory-backed size-capped writable paths. The worker gets its own service account: cluster-wide it may only create, list and delete lab namespaces and bind the lab-runner role inside them; a ValidatingAdmissionPolicy confines all of that to rl-* namespaces with restricted Pod Security. Use a dedicated lab cluster or dedicated lab nodes (kube.labNodeSelector), never a production cluster. There is no docker lab mode in the chart: a Docker-engine lab needs the worker attached to the lab's internal networks on the same engine, so a docker-remote worker runs on the dedicated lab host itself (deploy/compose/compose.labhost-worker.yaml, docs/guides/lab-host.md), not in a pod. model-only \| kube |
 | `worker.kube.apiServerCIDRs` | `[]` | Worker egress to the Kubernetes API server, required with labMode kube: the API server's endpoint addresses (kubectl get endpoints kubernetes -o jsonpath='{.subsets[*].addresses[*].ip}'), e.g. ["172.18.0.2/32"]. No open default; 0.0.0.0/0 and ::/0 are refused. |
 | `worker.kube.apiServerPorts` | `[443, 6443]` |  |
 | `worker.kube.imageUsers` | `""` | Numeric user per infrastructure image, "image=uid:gid,..." (repository, reference or digest); infrastructure images without an entry run as 999:999 (official postgres, rabbitmq, redis). |
@@ -159,6 +171,12 @@ chart's own comments. Install and upgrade steps are in [Deployment](../guides/de
 | `gracefulShutdown.apiTerminationGracePeriodSeconds` | `30` |  |
 | `gracefulShutdown.workerTerminationGracePeriodSeconds` | `90` |  |
 | `gracefulShutdown.webTerminationGracePeriodSeconds` | `30` |  |
+| `secrets` | — | Secrets from a secret manager (Master §17.3, docs/guides/secrets.md). Every secret is mounted as a file named by a *_FILE variable; none is passed as an environment value or an argument. Kubernetes Secrets can be produced by the External Secrets Operator or synced by the CSI Secrets Store driver (examples/external-secrets.yaml, examples/csi-secret-store.yaml); the chart only references names. |
+| `secrets.signingKey.secretName` | `""` | Secret with key signing.key (hex ed25519 seed) shared by API and workers, mounted 0440 with the pod fsGroup 10001. Empty keeps the key on the state volume (signing.key, created on first start). Rotate in the secret manager and list the old public key in retiredKeysConfigMap. |
+| `secrets.signingKey.retiredKeysConfigMap` | `""` | ConfigMap with key signing.retired: retired public keys that keep verifying their bundles (lines "<key id> <base64 public key> <RFC 3339 time>", written by `rolloutlab keys rotate`). |
+| `secrets.webhooks` | `[]` | Webhook secrets of CI integrations, mounted into the API pods only. During a rotation the old secret stays valid until previousUntil (RFC 3339, at most 30 days ahead), then only the new one. |
+| `secrets.csi` | — | - env: ROLLOUTLAB_WEBHOOK_SECRET_GITHUB   # the integration's secretEnv secretName: rolloutlab-webhook-github key: current previousKey: previous                     # only while rotating previousUntil: "2027-01-15T00:00:00Z" |
+| `secrets.csi.secretProviderClass` | `""` | SecretProviderClass of the CSI Secrets Store driver. API and worker pods mount it read-only at /mnt/secrets-store, which makes the driver sync its secretObjects into the Kubernetes Secrets the chart references (api.databaseSecret, secrets.signingKey.secretName, operator.tokenSecret). |
 | `operator.enabled` | `false` |  |
 | `operator.serverURL` | `""` | empty: the in-cluster API (https when api.tls.secretName is set, with its CA) |
 | `operator.tokenSecret` | `rolloutlab-operator-token` | key: token (project service token with read,start scopes) |

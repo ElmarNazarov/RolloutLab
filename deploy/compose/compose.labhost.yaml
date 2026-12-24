@@ -1,0 +1,38 @@
+# RolloutLab team profile with a dedicated lab host (Master §17.3, RL-NFR-12, RL-NFR-20;
+# docs/guides/lab-host.md). Control host, on top of compose.yaml and compose.team.yaml:
+#
+#   ROLLOUTLAB_CONTROL_ADDR=10.0.0.10 docker compose -f deploy/compose/compose.yaml \
+#     -f deploy/compose/compose.team.yaml -f deploy/compose/compose.labhost.yaml up -d --build
+#
+# - No process mounts a Docker socket: the socket mount and the docker group of compose.yaml are
+#   removed, the API runs without an in-process worker and with ROLLOUTLAB_NO_LAB=1, and
+#   ROLLOUTLAB_PROFILE=team makes it refuse to start if a socket is mounted anyway.
+# - Campaigns are claimed by the worker on the lab host (compose.labhost-worker.yaml), which drives
+#   the lab host's own Docker Engine over tcp with mutual TLS.
+# - PostgreSQL and MinIO are published on ROLLOUTLAB_CONTROL_ADDR only (the control host's private
+#   address, never 0.0.0.0) so the lab host's worker can reach them. That link is plaintext in this
+#   reference profile: run it over a private network or a WireGuard tunnel (see the guide).
+# - The bundle signing key is shared by API and worker as a file secret (ROLLOUTLAB_SIGNING_KEY_FILE):
+#   create deploy/compose/secrets/signing_key owned by uid 10001 with mode 0400 (the guide shows how).
+services:
+  metadata:
+    ports: ["${ROLLOUTLAB_CONTROL_ADDR:?set ROLLOUTLAB_CONTROL_ADDR to the control host's private address}:5432:5432"]
+
+  minio:
+    ports: ["${ROLLOUTLAB_CONTROL_ADDR:?set ROLLOUTLAB_CONTROL_ADDR to the control host's private address}:9000:9000"]
+
+  rolloutlab:
+    command: ["serve", "--listen", "0.0.0.0:8480", "--plaintext-behind-proxy", "--worker=false", "--metrics-listen", "0.0.0.0:9480"]
+    environment:
+      ROLLOUTLAB_PROFILE: team
+      ROLLOUTLAB_NO_LAB: "1"
+      ROLLOUTLAB_SIGNING_KEY_FILE: /run/secrets/signing_key
+    secrets: [metadata_dsn, cas_access_key, cas_secret_key, signing_key]
+    group_add: !reset []
+    volumes: !override
+      - state:/var/lib/rolloutlab
+      - ./registries:/registries
+
+secrets:
+  signing_key:
+    file: ./secrets/signing_key

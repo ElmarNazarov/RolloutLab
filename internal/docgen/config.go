@@ -58,7 +58,13 @@ var envDocs = func() map[string]envDoc {
 		"ROLLOUTLAB_PLANNER":                      {lab, "next to the executable, ./bin, then PATH", "Path of the `rolloutlab-planner` binary."},
 		"ROLLOUTLAB_LABPROXY":                     {lab, "rolloutlab-labproxy next to the executable", "Lab delay proxy binary the worker builds its proxy image from (proxy latency and stall faults)."},
 		"ROLLOUTLAB_SELF_CONTAINER":               {lab, "detected inside Docker", "Container id of the worker itself, so it can join the internal lab networks."},
-		"DOCKER_HOST":                             {lab, "unix:///var/run/docker.sock", "Docker Engine address of the Docker lab."},
+		"DOCKER_HOST":                             {lab, "unix:///var/run/docker.sock", "Docker Engine of the Docker lab: the local `unix://` socket (personal profile only) or `tcp://host:2376` of a dedicated lab host with mutual TLS. Plain tcp is refused in every profile."},
+		"DOCKER_TLS_VERIFY":                       {lab, "", "`1` (any value but empty, `0` or `false`): verify the lab engine's certificate; required with a `tcp://` DOCKER_HOST."},
+		"DOCKER_CERT_PATH":                        {lab, "", "Directory with `ca.pem` (lab CA), `cert.pem` and `key.pem` (the worker's client certificate) for the mTLS lab engine."},
+		"ROLLOUTLAB_LAB_TLS_CA_FILE":              {lab, "DOCKER_CERT_PATH/ca.pem", "CA file that verifies the lab engine's certificate (mounted secret); overrides DOCKER_CERT_PATH."},
+		"ROLLOUTLAB_LAB_TLS_CERT_FILE":            {lab, "DOCKER_CERT_PATH/cert.pem", "Client certificate the worker presents to the lab engine."},
+		"ROLLOUTLAB_LAB_TLS_KEY_FILE":             {lab, "DOCKER_CERT_PATH/key.pem", "Private key of the worker's client certificate (mounted secret, never logged)."},
+		"ROLLOUTLAB_PROFILE":                      {lab, "personal", "Deployment profile: `personal` or `team`. The team profile refuses any local Docker socket (configured, default or mounted) and runtime-plugin sockets; serve and worker exit 4 (`UNSUPPORTED`) and doctor fails its lab-transport check (docs/guides/lab-host.md)."},
 		"ROLLOUTLAB_KUBE_WORKER_NAMESPACE":        {kube, "the pod's namespace", "Namespace of the worker pod."},
 		"ROLLOUTLAB_KUBE_WORKER_LABELS":           {kube, "app.kubernetes.io/name=rolloutlab-worker", "Labels of the worker pods, `k=v,...`."},
 		"ROLLOUTLAB_KUBE_NODE_SELECTOR":           {kube, "", "Labels of the dedicated lab nodes, `k=v,...`; lab pods run only there (Helm `worker.kube.labNodeSelector`)."},
@@ -74,8 +80,10 @@ var envDocs = func() map[string]envDoc {
 		"KUBERNETES_SERVICE_HOST":                 {kube, "set by Kubernetes", "In-cluster API server host; the operator uses only the in-cluster address."},
 		"KUBERNETES_SERVICE_PORT":                 {kube, "set by Kubernetes", "In-cluster API server port."},
 		"ROLLOUTLAB_SERVER":                       {srv, "", "Default of `--server` (remote mode of status, matrix, gate, recover-check, recovery-trials, report, cancel, export and token); for the operator, the API URL (required)."},
-		"ROLLOUTLAB_TOKEN":                        {srv, "", "Default of `--token` in remote mode."},
-		"ROLLOUTLAB_TOKEN_FILE":                   {srv, "", "Operator only: file with the project service token (read, start scopes); required."},
+		"ROLLOUTLAB_TOKEN":                        {srv, "", "API token of the remote CLI when neither `--token-file` nor ROLLOUTLAB_TOKEN_FILE is given (`--token` is deprecated: the process list shows it)."},
+		"ROLLOUTLAB_TOKEN_FILE":                   {srv, "", "File with the API token: the remote CLI's default of `--token-file` (preferred over ROLLOUTLAB_TOKEN), and for the operator the project service token (read, start scopes; required). A named file that cannot be read or is empty is an error."},
+		"ROLLOUTLAB_SIGNING_KEY_FILE":             {data, "", "Bundle signing key (hex ed25519 seed) mounted by a secret manager instead of the data directory's `signing.key`; never created, may be group-readable, never readable by other users. `keys rotate` refuses with it."},
+		"ROLLOUTLAB_SIGNING_RETIRED_KEYS_FILE":    {data, "<data dir>/signing.retired", "Retired signing keys that keep verifying the bundles they signed: lines `<key id> <base64 public key> <RFC 3339 time>`, appended by `keys rotate`."},
 		"ROLLOUTLAB_OIDC_ISSUER":                  {srv, "", "OIDC issuer URL; set enables OIDC bearer tokens on the API."},
 		"ROLLOUTLAB_OIDC_CLIENT_ID":               {srv, "", "OIDC client id (audience) the API accepts."},
 		"ROLLOUTLAB_PITR_SPOOL":                   {pitr, "the system temporary directory", "Local staging directory of `rolloutlab-walarchive`."},
@@ -148,6 +156,14 @@ func scanEnv(root string) (map[string][]string, error) {
 								v, _ := strconv.Unquote(lit.Value)
 								add(found, v, rel)
 							}
+						}
+					}
+					// Injected lookups (func parameters named getenv, e.g. lab.EngineConfigFromEnv) count
+					// as reads of their literal argument.
+					if id, ok := x.Fun.(*ast.Ident); ok && id.Name == "getenv" && len(x.Args) > 0 {
+						if lit, ok := x.Args[0].(*ast.BasicLit); ok && lit.Kind == token.STRING {
+							v, _ := strconv.Unquote(lit.Value)
+							add(found, v, rel)
 						}
 					}
 					if id, ok := x.Fun.(*ast.Ident); ok && storagePkg && id.Name == "secretFromEnv" && len(x.Args) > 0 {
@@ -237,7 +253,11 @@ func Config(root string) (string, error) {
 	b.WriteString("RolloutLab reads its configuration from flags (see the [CLI reference](cli.md)) and from the\n")
 	b.WriteString("environment variables below, never from imported projects or bundles. The Helm chart sets them\n")
 	b.WriteString("from its values. Webhook integrations name the variable that holds their secret themselves\n")
-	b.WriteString("(`secretEnv` of the integration); those names are chosen by the operator and not listed here.\n\n")
+	b.WriteString("(`secretEnv` of the integration, `ROLLOUTLAB_WEBHOOK_SECRET_<NAME>`); those names are chosen by the operator\n")
+	b.WriteString("and not listed here. For each such NAME the server reads, on every delivery, `NAME_FILE` (mounted secret,\n")
+	b.WriteString("preferred) or `NAME`; during a rotation also `NAME_PREVIOUS_FILE` or `NAME_PREVIOUS`, accepted until\n")
+	b.WriteString("`NAME_PREVIOUS_UNTIL` (RFC 3339, at most 30 days ahead; required with a previous secret). Outgoing\n")
+	b.WriteString("notifications are signed with the current secret ([secrets guide](../guides/secrets.md)).\n\n")
 	b.WriteString("## Environment variables\n\n")
 	for _, area := range envAreas {
 		var names []string

@@ -74,6 +74,26 @@ describe("Client", () => {
     expect(new URL(seen[seen.length - 1]!.url).pathname).toBe("/v1/projects/demo/tokens/prn%2F..%2Fx");
   });
 
+  it("rotates a project service token with a grace period", async () => {
+    const { f, seen } = fake({
+      "POST /v1/projects/demo/tokens/prn_1/rotate": () =>
+        json({ token: "rlt_new", principal: { id: "prn_2", kind: "service", subject: "svc:ci", name: "ci", revoked: false }, note: "shown once" }, 201),
+      "POST /v1/projects/other/tokens/prn_gone/rotate": () => json({ code: "CONFLICT", detail: "token is revoked", request_id: "req_3" }, 409),
+    });
+    const c = new Client({ baseUrl: "https://rl.example.com", token: "rlt_owner", project: "demo", fetch: f });
+    const r = await c.rotateServiceToken("prn_1", { graceSeconds: 3600 });
+    expect(r.token).toBe("rlt_new");
+    expect(r.principal.id).toBe("prn_2");
+    expect(JSON.parse(await seen[seen.length - 1]!.text())).toEqual({ graceSeconds: 3600 });
+    await c.rotateServiceToken("prn_1");
+    expect(JSON.parse(await seen[seen.length - 1]!.text())).toEqual({ graceSeconds: 0 });
+    await expect(c.rotateServiceToken("prn_gone", { project: "other" })).rejects.toMatchObject({ code: "CONFLICT", status: 409 });
+    const n = seen.length;
+    await expect(c.rotateServiceToken("prn_1", { graceSeconds: 604801 })).rejects.toBeInstanceOf(RangeError);
+    await expect(c.rotateServiceToken("prn_1", { graceSeconds: -1 })).rejects.toBeInstanceOf(RangeError);
+    expect(seen.length).toBe(n);
+  });
+
   it("starts recovery trials for a candidate with an idempotency key", async () => {
     const { f, seen } = fake({
       "POST /v1/projects/demo/campaigns/cmp_1/candidates/cand-01/recovery-trials": () => json({ id: "cmp_2", state: "QUEUED", mode: "full" }, 201),

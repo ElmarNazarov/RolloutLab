@@ -28,6 +28,7 @@ tells whether an operation only reads or changes state.
 | GET | [`/projects/{project}/tokens`](#get-projectsprojecttokens) | List the project's service tokens (principals only; token values are never returned) | read |
 | POST | [`/projects/{project}/tokens`](#post-projectsprojecttokens) | Create a project-bound service token (CI) | write |
 | DELETE | [`/projects/{project}/tokens/{principal}`](#delete-projectsprojecttokensprincipal) | Revoke a project-bound service token (RL-FR-01) | write |
+| POST | [`/projects/{project}/tokens/{principal}/rotate`](#post-projectsprojecttokensprincipalrotate) | Rotate a project-bound service token (RL-FR-01) | write |
 | GET | [`/projects/{project}/policies`](#get-projectsprojectpolicies) | Policies available to the project's releases (registry policy files plus the builtin default) | read |
 | GET | [`/projects/{project}/sources`](#get-projectsprojectsources) | Source trees declared by the project registry (registry-relative paths) | read |
 | POST | [`/projects/{project}/integrations`](#post-projectsprojectintegrations) | Register a signed GitHub/GitLab webhook integration (secret referenced by env name, never stored) | write |
@@ -244,6 +245,28 @@ Requires member.manage (owner or admin). Takes effect on the next authorization 
 | Status | Description | Body |
 |---|---|---|
 | 204 | revoked | — |
+| default | problem+json | `application/problem+json` `Problem` |
+
+### POST /projects/{project}/tokens/{principal}/rotate
+
+Rotate a project-bound service token (RL-FR-01). Effect: `write`. Tag: `projects`.
+
+Requires member.manage (owner or admin). Issues a new token with the same name, scopes and lifetime (returned once) and revokes the old one at once (graceSeconds 0) or lets it expire after graceSeconds (at most 7 days, never later than its own expiry). A revoked or expired token is CONFLICT; a principal of another project is NOT_FOUND. Audited as token.rotate.
+
+| Parameter | In | Type | Required | Description |
+|---|---|---|---|---|
+| `project` | path | string | yes |  |
+| `principal` | path | string | yes | service principal id (prn_...) |
+
+Request body (optional, `application/json`): object.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `graceSeconds` | integer | no |  |
+
+| Status | Description | Body |
+|---|---|---|
+| 201 | OK | `application/json` object |
 | default | problem+json | `application/problem+json` `Problem` |
 
 ### GET /projects/{project}/policies

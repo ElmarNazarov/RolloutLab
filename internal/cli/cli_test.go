@@ -403,7 +403,7 @@ func TestTokenListAndRevokeLocal(t *testing.T) {
 
 // RL-FR-28: unknown token subcommands are a usage error (exit 2).
 func TestTokenUnknownSubcommand(t *testing.T) {
-	code, out := run(t, t.TempDir(), "--project", "wh", "token", "rotate")
+	code, out := run(t, t.TempDir(), "--project", "wh", "token", "frobnicate")
 	if code != ExitPolicy {
 		t.Fatalf("unknown subcommand must exit 2, got %d %s", code, out)
 	}

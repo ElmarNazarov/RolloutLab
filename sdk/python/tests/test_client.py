@@ -60,6 +60,11 @@ class Fake(BaseHTTPRequestHandler):
             self._send(201, {"id": "cmp_1", "state": "QUEUED", "verdict": "PENDING"})
         elif self.path.endswith("/recovery-trials"):
             self._send(201, {"id": "cmp_2", "state": "QUEUED", "verdict": "PENDING", "mode": "full", "trial": json.loads(body or b"{}")})
+        elif self.path.endswith("/tokens/prn_1/rotate"):
+            p = {"id": "prn_2", "kind": "service", "subject": "svc:ci", "name": "ci", "revoked": False}
+            self._send(201, {"token": "rlt_new", "principal": p, "note": "shown once"})
+        elif self.path.endswith("/tokens/prn_gone/rotate"):
+            self._send(409, {"code": "CONFLICT", "detail": "token is revoked", "request_id": "req_3"})
         elif self.path.endswith("/artifacts:delete"):
             self._send(200, {"id": "cmp_1", "state": "COMPLETED", "verdict": "TESTED_PASS"})
         elif self.path.endswith("/approvals"):
@@ -135,6 +140,24 @@ def test_service_tokens(client: Client) -> None:
         client.revoke_service_token("prn/../x")
     assert e.value.code == "NOT_FOUND"
     assert SEEN[-1]["p"] == "/v1/projects/demo-order/tokens/prn%2F..%2Fx"
+
+
+def test_rotate_service_token(client: Client) -> None:
+    """RL-FR-01, RL-FR-28: rotate a service token with a grace period; the new token is returned once."""
+    r = client.rotate_service_token("prn_1", grace_seconds=3600)
+    assert SEEN[-1]["m"] == "POST" and SEEN[-1]["p"] == "/v1/projects/demo-order/tokens/prn_1/rotate"
+    assert json.loads(SEEN[-1]["body"]) == {"graceSeconds": 3600}
+    assert r["token"].startswith("rlt_new") and r["principal"]["id"] == "prn_2"
+    client.rotate_service_token("prn_1")
+    assert json.loads(SEEN[-1]["body"]) == {"graceSeconds": 0}
+    with pytest.raises(RolloutLabError) as e:
+        client.rotate_service_token("prn_gone", project="demo-order")
+    assert e.value.code == "CONFLICT"
+    n = len(SEEN)
+    for bad in (-1, 604801):
+        with pytest.raises(ValueError):
+            client.rotate_service_token("prn_1", grace_seconds=bad)
+    assert len(SEEN) == n  # refused before any request
 
 
 def test_recovery_trials(client: Client) -> None:

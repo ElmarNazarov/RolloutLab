@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -87,12 +88,19 @@ func serveCmd(g *globals) *cobra.Command {
 			if err != nil {
 				log.Warn("planner unavailable", "err", err)
 			}
-			tok, created, err := p.BootstrapToken(ctx, bootstrapSubject)
+			// Team profile: a local Docker socket or plain tcp lab engine stops the server (§17.3).
+			if perr := p.ProfileErr(); perr != nil {
+				return perr
+			}
+			_, created, err := p.BootstrapToken(ctx, bootstrapSubject)
 			if err != nil {
 				return err
 			}
 			if created {
-				fmt.Fprintf(os.Stderr, "bootstrap admin token for %s (stored 0600 in %s/bootstrap-token):\n%s\n", bootstrapSubject, p.Cfg.DataDir, tok)
+				// The token itself never goes to stderr (container logs are collected and kept): it is
+				// read from the 0600 file (§17.3).
+				fmt.Fprintf(os.Stderr, "bootstrap admin token for %s created; it is stored 0600 in %s (use --token-file with that path; it is not logged)\n",
+					bootstrapSubject, filepath.Join(p.Cfg.DataDir, "bootstrap-token"))
 			}
 			hooks := &integrations.Receiver{App: p.App, Store: p.Store, Log: log}
 			// Campaign endings reach the integrations that started them through the outbox (RL-NFR-09).
@@ -188,11 +196,17 @@ func workerCmd(g *globals) *cobra.Command {
 			}
 			defer p.Close()
 			log := logger()
+			// Team profile: a local Docker socket or plain tcp lab engine stops the worker (§17.3),
+			// whatever else failed to open: the refusal is the reason the operator must act on.
+			if perr := p.ProfileErr(); perr != nil {
+				return perr
+			}
 			if err != nil {
 				return &ExitError{ExitInfra, err}
 			}
 			ok, detail := p.LabStatus()
-			log.Info("worker started", "lab", ok, "detail", detail, "worker", p.Cfg.Worker)
+			transport, _ := p.LabTransport()
+			log.Info("worker started", "lab", ok, "detail", detail, "transport", transport, "profile", p.Cfg.Engine.Profile, "worker", p.Cfg.Worker)
 			stopMetrics, _, err := startMetrics(ctx, p.Docker, p.Metrics, metricsListen, log)
 			if err != nil {
 				return &ExitError{ExitInfra, err}
@@ -303,14 +317,36 @@ type remoteClient struct {
 	base    string
 	token   string
 	project string
+	err     error // the token file could not be read
+}
+
+// remoteToken resolves the API token for remote mode without putting it on a command line
+// (§17.3): --token-file, then ROLLOUTLAB_TOKEN_FILE (a mounted CI or secret-manager file), then
+// ROLLOUTLAB_TOKEN; the deprecated --token flag still wins when given. A named but unreadable or
+// empty file fails loudly instead of silently sending no token.
+func (g *globals) remoteToken() (string, error) {
+	if g.token != "" {
+		return g.token, nil
+	}
+	for _, f := range []struct{ name, path string }{{"--token-file", g.tokenFile}, {"ROLLOUTLAB_TOKEN_FILE", os.Getenv("ROLLOUTLAB_TOKEN_FILE")}} {
+		if f.path == "" {
+			continue
+		}
+		b, err := os.ReadFile(f.path)
+		if err != nil {
+			return "", exitf(ExitPolicy, "%s %s cannot be read: %v", f.name, f.path, errors.Unwrap(err))
+		}
+		if tok := strings.TrimSpace(string(b)); tok != "" {
+			return tok, nil
+		}
+		return "", exitf(ExitPolicy, "%s %s is empty", f.name, f.path)
+	}
+	return os.Getenv("ROLLOUTLAB_TOKEN"), nil
 }
 
 func (g *globals) remote(ctx context.Context) *remoteClient {
-	tok := g.token
-	if tok == "" {
-		tok = os.Getenv("ROLLOUTLAB_TOKEN")
-	}
-	return &remoteClient{ctx: ctx, base: strings.TrimRight(g.server, "/"), token: tok, project: g.project}
+	tok, err := g.remoteToken()
+	return &remoteClient{ctx: ctx, base: strings.TrimRight(g.server, "/"), token: tok, project: g.project, err: err}
 }
 
 func (r *remoteClient) raw(method, path string, body any) ([]byte, error) {
@@ -322,6 +358,9 @@ func (r *remoteClient) raw(method, path string, body any) ([]byte, error) {
 
 // rawV1 calls a /v1 path that is not under a project (for example /v1/tokens).
 func (r *remoteClient) rawV1(method, path string, body any) ([]byte, error) {
+	if r.err != nil {
+		return nil, r.err
+	}
 	u, err := url.Parse(r.base + "/v1" + path)
 	if err != nil || (u.Scheme != "https" && !(u.Scheme == "http" && isLoopback(u.Host))) {
 		return nil, exitf(ExitPolicy, "server must be https:// (or http:// on loopback)")

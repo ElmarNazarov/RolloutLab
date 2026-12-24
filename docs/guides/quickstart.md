@@ -124,10 +124,12 @@ While `serve` (or `mcp`, or `worker`) runs on a data dir without PostgreSQL, oth
 on the same data dir fail with `CONFLICT` "data dir ... is in use by another rolloutlab process".
 Only `status`, `matrix`, `gate`, `recover-check`, `recovery-trials` (starts them), `report`, `cancel`, `export` and `token` can be sent to the
 running server, for example
-`rolloutlab --server http://127.0.0.1:8480 --token "$(cat ~/.rolloutlab/bootstrap-token)" status <campaign>`.
-The token is the bootstrap admin token that the first `serve` prints once and stores 0600 in
+`rolloutlab --server http://127.0.0.1:8480 --token-file ~/.rolloutlab/bootstrap-token status <campaign>`
+(release 0.1.1 and earlier: `--token "$(cat ~/.rolloutlab/bootstrap-token)"`).
+The token is the bootstrap admin token that the first `serve` stores 0600 in
 `$ROLLOUTLAB_HOME/bootstrap-token` (default `~/.rolloutlab/bootstrap-token`), or a token created
-with `token create --server ...`; `--token` defaults to `$ROLLOUTLAB_TOKEN`. A token created
+with `token create --server ...`; without `--token-file` the CLI reads `$ROLLOUTLAB_TOKEN_FILE`, then
+`$ROLLOUTLAB_TOKEN`. A token created
 without `--server` lives only in the local data dir and the server rejects it. `plan`, `rehearse`,
 `approve`, `release pin`/`inspect`, `replay` and `inspect` ignore `--server` and always
 open the local data dir: while the server runs, use the web UI, the REST API (`/v1/...`) or the
