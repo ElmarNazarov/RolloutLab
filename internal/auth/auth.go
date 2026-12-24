@@ -302,6 +302,28 @@ func (s *Service) Revoke(ctx context.Context, id string) error {
 	return err
 }
 
+// ExpireBy moves a principal's expiry to t when that is earlier than its current expiry (the grace
+// window of a rotated token, RL-FR-01). It never extends a token.
+func (s *Service) ExpireBy(ctx context.Context, id string, t time.Time) error {
+	rec, err := s.Store.Get(ctx, storage.KindPrincipal, storage.GlobalProject, id)
+	if err != nil {
+		return err
+	}
+	var p Principal
+	if err := rec.Decode(&p); err != nil {
+		return err
+	}
+	if p.ExpiresAt != nil && !t.Before(*p.ExpiresAt) {
+		return nil
+	}
+	t = t.UTC()
+	p.ExpiresAt = &t
+	b, _ := json.Marshal(p)
+	rec.Doc = b
+	_, err = s.Store.Update(ctx, rec, rec.Version)
+	return err
+}
+
 // Membership is a human principal's role in a project.
 type Membership struct {
 	Project string    `json:"project"`

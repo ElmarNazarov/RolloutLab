@@ -19,3 +19,11 @@ S3 CAS and the WAL archive:
     chmod 644 deploy/compose/secrets/cas_access_key deploy/compose/secrets/cas_secret_key
 
 `scripts/compose-init.sh --team` creates them.
+
+With a dedicated lab host (`compose.labhost.yaml`, docs/guides/lab-host.md) the API and the lab-host
+worker share the bundle signing key as a file secret. RolloutLab refuses a mounted key that other
+users can read, so this one file is owned by the container user instead of being world-readable:
+
+    openssl rand -hex 32 > deploy/compose/secrets/signing_key
+    sudo chown 10001 deploy/compose/secrets/signing_key
+    sudo chmod 400 deploy/compose/secrets/signing_key

@@ -89,10 +89,12 @@ type Signature struct {
 	ManifestSHA256 string `json:"manifestSha256"`
 }
 
-// Signer holds the server's signing key.
+// Signer holds the server's signing key. Retired lists the key ids of earlier signing keys of this
+// server (RotateSigningKey): they never sign, but bundles they signed stay trusted (RL-FR-27).
 type Signer struct {
-	Priv ed25519.PrivateKey
-	Pub  ed25519.PublicKey
+	Priv    ed25519.PrivateKey
+	Pub     ed25519.PublicKey
+	Retired []string
 }
 
 // KeyID is the full SHA-256 fingerprint of an ed25519 public key ("ed25519:" + 64 hex). Trust
@@ -144,6 +146,32 @@ func LoadOrCreateSigner(p string) (*Signer, error) {
 	if err != nil {
 		return nil, err
 	}
+	return parseSigner(p, b, false)
+}
+
+// LoadSigner reads an existing ed25519 seed (hex) from p with the same permission checks as
+// LoadOrCreateSigner, but never creates it: a key mounted from a secret manager
+// (ROLLOUTLAB_SIGNING_KEY_FILE) that is missing is an error, not a reason to mint a new identity.
+func LoadSigner(p string) (*Signer, error) {
+	b, err := os.ReadFile(p)
+	if err != nil {
+		return nil, domain.Wrap(domain.CodeInternal, err, "signing key %s cannot be read", p)
+	}
+	return parseSigner(p, b, false)
+}
+
+// LoadMountedSigner is LoadSigner for a key a secret manager mounts (Kubernetes Secret volume with
+// defaultMode 0440 and the pod's fsGroup, CSI secret store): group read is accepted because the
+// mount cannot be owned by the non-root server user, but access by other users is still refused.
+func LoadMountedSigner(p string) (*Signer, error) {
+	b, err := os.ReadFile(p)
+	if err != nil {
+		return nil, domain.Wrap(domain.CodeInternal, err, "signing key %s cannot be read", p)
+	}
+	return parseSigner(p, b, true)
+}
+
+func parseSigner(p string, b []byte, mounted bool) (*Signer, error) {
 	// Known deployment constraint: volumes that add group/other bits to every file (Kubernetes
 	// pod securityContext.fsGroup on the data PVC, Docker Desktop bind mounts showing 0777) make
 	// this check refuse the key. Do not set fsGroup on the data volume and do not bind-mount
@@ -158,7 +186,11 @@ func LoadOrCreateSigner(p string) (*Signer, error) {
 		if err != nil {
 			return nil, err
 		}
-		if fi.Mode().Perm()&0o077 != 0 {
+		if mounted && fi.Mode().Perm()&0o007 != 0 {
+			return nil, domain.E(domain.CodePolicyDenied,
+				"mounted signing key %s has permissions %o; it must not be accessible by other users (Secret defaultMode 0440 or 0400)", p, fi.Mode().Perm())
+		}
+		if !mounted && fi.Mode().Perm()&0o077 != 0 {
 			return nil, domain.E(domain.CodePolicyDenied,
 				"signing key %s has permissions %o; it must not be accessible by group or other (chmod 600)", p, fi.Mode().Perm())
 		}

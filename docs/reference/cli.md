@@ -18,7 +18,7 @@ verdicts are listed in [exit codes and verdicts](exit-codes.md), environment var
 | `-o, --output` | string | `text` | output format: text\|json |
 | `-p, --project` | string | — | project id (defaults to the registry's project or a unique match) |
 | `--server` | string | — | API server URL for remote mode; only status, matrix, gate, recover-check, report, cancel, export and token use it (other commands, retry included, always use the local data dir) |
-| `--token` | string | — | API token for remote mode (default $ROLLOUTLAB_TOKEN) |
+| `--token-file` | string | — | file holding the API token for remote mode (default $ROLLOUTLAB_TOKEN_FILE, then $ROLLOUTLAB_TOKEN) |
 
 ## Commands
 
@@ -38,6 +38,7 @@ verdicts are listed in [exit codes and verdicts](exit-codes.md), environment var
 | [`rolloutlab gate`](#rolloutlab-gate) | Deterministic CI gate: exit 0 only for a tested pass that satisfies the policy |
 | [`rolloutlab init`](#rolloutlab-init) | Create a project registry from a reference example (offline) |
 | [`rolloutlab inspect`](#rolloutlab-inspect) | Verify a bundle's checksums, signature, expiry and safety without executing anything |
+| [`rolloutlab keys`](#rolloutlab-keys) | List the bundle signing key ring, or rotate the signing key (the old key keeps verifying its bundles) |
 | [`rolloutlab matrix`](#rolloutlab-matrix) | Candidate × verdict × recovery matrix with coverage statement |
 | [`rolloutlab mcp`](#rolloutlab-mcp) | Run the MCP server over stdio for the local user (lab-only tools; no approvals) |
 | [`rolloutlab plan`](#rolloutlab-plan) | Model-check a release and rank candidate rollout plans (no lab; verdict MODEL_ONLY at best) |
@@ -56,7 +57,7 @@ verdicts are listed in [exit codes and verdicts](exit-codes.md), environment var
 | [`rolloutlab retry`](#rolloutlab-retry) | Retry a failed or INFRA_ERROR campaign as a new attempt with the same inputs |
 | [`rolloutlab serve`](#rolloutlab-serve) | Run the API server (+ Streamable HTTP MCP at /mcp, signed webhooks) and optionally a worker |
 | [`rolloutlab status`](#rolloutlab-status) | Show campaign job state, verdict and gate (job state is separate from verdict) |
-| [`rolloutlab token`](#rolloutlab-token) | Create (shown once), list or revoke project-bound service tokens for CI, or (--user) list and revoke user tokens such as the bootstrap admin token (local data dir, or the server with --server) |
+| [`rolloutlab token`](#rolloutlab-token) | Create (shown once), list, revoke or rotate project-bound service tokens for CI, or (--user) list and revoke user tokens such as the bootstrap admin token (local data dir, or the server with --server) |
 | [`rolloutlab worker`](#rolloutlab-worker) | Run a campaign worker (claims queued campaigns, holds leases, reaps orphaned labs) |
 
 ## rolloutlab approve
@@ -230,6 +231,19 @@ Verify a bundle's checksums, signature, expiry and safety without executing anyt
 ```text
 rolloutlab inspect <bundle.zip> [flags]
 ```
+
+## rolloutlab keys
+
+List the bundle signing key ring, or rotate the signing key (the old key keeps verifying its bundles).
+
+```text
+rolloutlab keys list|rotate [flags]
+```
+
+keys list   shows the active signing key and the retired keys that still verify bundles.
+keys rotate retires the active key (its public key is added to signing.retired) and creates a new
+            key that signs from now on. Restart serve and worker processes so they sign with it.
+With ROLLOUTLAB_SIGNING_KEY_FILE the key belongs to the secret manager: rotate it there (docs/guides/secrets.md).
 
 ## rolloutlab matrix
 
@@ -441,14 +455,15 @@ rolloutlab status <campaign> [flags]
 
 ## rolloutlab token
 
-Create (shown once), list or revoke project-bound service tokens for CI, or (--user) list and revoke user tokens such as the bootstrap admin token (local data dir, or the server with --server).
+Create (shown once), list, revoke or rotate project-bound service tokens for CI, or (--user) list and revoke user tokens such as the bootstrap admin token (local data dir, or the server with --server).
 
 ```text
-rolloutlab token create|list|revoke [principal-id] [flags]
+rolloutlab token create|list|revoke|rotate [principal-id] [flags]
 ```
 
 | Flag | Type | Default | Description |
 |---|---|---|---|
+| `--grace` | duration | `0s` | rotate: how long the old token keeps working (0: revoked at once; at most 168h) |
 | `--name` | string | `ci` | token name (create) |
 | `--scope` | stringSlice | `[read,start]` | scopes: read,start,webhook (create) |
 | `--ttl` | duration | `720h0m0s` | lifetime (create) |

@@ -44,7 +44,10 @@ prints whether the lab resources were removed or why the reap failed.
   one (stored 0600 in `<data-dir>/bootstrap-token`) when the server starts again. To lock a user
   out of a project without revoking its token, remove its membership (the owner membership is
   protected: promote another owner first).
-* Rotate webhook secrets (`ROLLOUTLAB_WEBHOOK_SECRET_*`) and restart the API after a leak.
+* Rotate webhook secrets (`ROLLOUTLAB_WEBHOOK_SECRET_*`) after a leak: with `_FILE` mounts the new
+  secret applies on the next delivery; during a planned rotation the previous secret stays valid
+  until `_PREVIOUS_UNTIL`. Service tokens: `rolloutlab token rotate --project p <id> [--grace 1h]`;
+  bundle signing key: `rolloutlab keys rotate`. Procedures: [secrets.md](secrets.md).
 
 ## Evidence retention and deletion
 

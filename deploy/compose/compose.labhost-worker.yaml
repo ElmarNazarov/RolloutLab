@@ -1,0 +1,68 @@
+# RolloutLab lab-host worker (team profile; Master §17.3, RL-NFR-12; docs/guides/lab-host.md).
+# Runs ON the dedicated lab host, next to the labs, as an ordinary container without a Docker socket:
+#
+#   # on the lab host, in a checkout or a copy of deploy/compose
+#   ROLLOUTLAB_CONTROL_ADDR=10.0.0.10 docker compose -f compose.labhost-worker.yaml up -d
+#   docker compose -f compose.labhost-worker.yaml exec worker rolloutlab doctor --require-lab
+#
+# The worker reaches the lab host's Docker Engine at tcp://labhost:2376 with mutual TLS (server
+# certificate verified against the lab CA, client certificate presented); "labhost" resolves to the
+# host gateway (rootful) or ROLLOUTLAB_LABHOST_ADDR (rootless Docker: the host's LAN address). It
+# attaches itself to each lab's internal network to drive traffic and oracle queries, exactly as the
+# personal profile does, and claims campaigns from the control host's PostgreSQL.
+#
+# Secrets (files next to this compose file, created as described in the guide; keys owned by uid
+# 10001 with mode 0400 because Compose bind-mounts file secrets with their host permissions):
+#   secrets/labhost/ca.pem, cert.pem, key.pem   from scripts/labhost/gen-certs.sh (client side)
+#   secrets/metadata_dsn                        postgresql://rolloutlab:...@CONTROL_ADDR:5432/rolloutlab
+#   secrets/cas_access_key, cas_secret_key      the control host's object store credentials
+#   secrets/signing_key                         the same signing key as the control host
+name: rolloutlab-labhost
+
+services:
+  worker:
+    image: ${ROLLOUTLAB_IMAGE:-rolloutlab/rolloutlab:dev}
+    command: ["worker"]
+    environment:
+      ROLLOUTLAB_PROFILE: team
+      DOCKER_HOST: tcp://labhost:2376
+      DOCKER_TLS_VERIFY: "1"
+      ROLLOUTLAB_LAB_TLS_CA_FILE: /run/secrets/labhost_ca
+      ROLLOUTLAB_LAB_TLS_CERT_FILE: /run/secrets/labhost_cert
+      ROLLOUTLAB_LAB_TLS_KEY_FILE: /run/secrets/labhost_key
+      ROLLOUTLAB_DATABASE_URL_FILE: /run/secrets/metadata_dsn
+      ROLLOUTLAB_CAS_S3_ENDPOINT: http://${ROLLOUTLAB_CONTROL_ADDR:?set ROLLOUTLAB_CONTROL_ADDR to the control host's private address}:9000
+      ROLLOUTLAB_CAS_S3_BUCKET: rolloutlab-cas
+      ROLLOUTLAB_CAS_S3_ACCESS_KEY_FILE: /run/secrets/cas_access_key
+      ROLLOUTLAB_CAS_S3_SECRET_KEY_FILE: /run/secrets/cas_secret_key
+      ROLLOUTLAB_SIGNING_KEY_FILE: /run/secrets/signing_key
+      ROLLOUTLAB_REGISTRY_ROOTS: /registries:/opt/rolloutlab/examples
+    extra_hosts: ["labhost:${ROLLOUTLAB_LABHOST_ADDR:-host-gateway}"]
+    secrets: [labhost_ca, labhost_cert, labhost_key, metadata_dsn, cas_access_key, cas_secret_key, signing_key]
+    volumes:
+      - state:/var/lib/rolloutlab
+      - ./registries:/registries:ro
+    restart: unless-stopped
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+
+volumes:
+  state: {}
+
+secrets:
+  labhost_ca:
+    file: ./secrets/labhost/ca.pem
+  labhost_cert:
+    file: ./secrets/labhost/cert.pem
+  labhost_key:
+    file: ./secrets/labhost/key.pem
+  metadata_dsn:
+    file: ./secrets/metadata_dsn
+  cas_access_key:
+    file: ./secrets/cas_access_key
+  cas_secret_key:
+    file: ./secrets/cas_secret_key
+  signing_key:
+    file: ./secrets/signing_key

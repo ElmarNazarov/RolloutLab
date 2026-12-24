@@ -904,7 +904,7 @@ func (e *Engine) trustedKeys() []string {
 		keys = append(keys, e.TrustedKeys()...)
 	}
 	if e.Signer != nil {
-		keys = append(keys, bundle.KeyID(e.Signer.Pub))
+		keys = append(keys, e.Signer.VerifyKeyIDs()...)
 	}
 	return keys
 }

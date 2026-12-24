@@ -57,3 +57,69 @@ readOnlyRootFilesystem: true
 capabilities: {drop: [ALL]}
 seccompProfile: {type: RuntimeDefault}
 {{- end -}}
+{{- /* Secrets from a secret manager (Master §17.3; docs/guides/secrets.md): every secret reaches the
+pods as a mounted file named by a *_FILE variable, never as an environment value or an argument. */ -}}
+{{- define "rl.secretEnv" -}}
+{{- if .Values.secrets.signingKey.secretName }}
+- {name: ROLLOUTLAB_SIGNING_KEY_FILE, value: /secrets/signing/signing.key}
+{{- end }}
+{{- if .Values.secrets.signingKey.retiredKeysConfigMap }}
+- {name: ROLLOUTLAB_SIGNING_RETIRED_KEYS_FILE, value: /secrets/signing-retired/signing.retired}
+{{- end }}
+{{- end -}}
+{{- define "rl.webhookEnv" -}}
+{{- range .Values.secrets.webhooks }}
+{{- if not (regexMatch "^ROLLOUTLAB_WEBHOOK_SECRET_[A-Z0-9_]{1,64}$" (toString .env)) }}{{- fail "secrets.webhooks[].env must match ROLLOUTLAB_WEBHOOK_SECRET_[A-Z0-9_]{1,64}" }}{{- end }}
+- {name: {{ printf "%s_FILE" .env }}, value: {{ printf "/secrets/webhooks/%s/current" .env | quote }}}
+{{- if .previousKey }}
+- {name: {{ printf "%s_PREVIOUS_FILE" .env }}, value: {{ printf "/secrets/webhooks/%s/previous" .env | quote }}}
+- {name: {{ printf "%s_PREVIOUS_UNTIL" .env }}, value: {{ required "secrets.webhooks[].previousUntil (RFC 3339) is required with previousKey: the rotation grace window must end" .previousUntil | quote }}}
+{{- end }}
+{{- end }}
+{{- end -}}
+{{- define "rl.secretMounts" -}}
+{{- if .Values.secrets.signingKey.secretName }}
+- {name: signing-key, mountPath: /secrets/signing, readOnly: true}
+{{- end }}
+{{- if .Values.secrets.signingKey.retiredKeysConfigMap }}
+- {name: signing-retired, mountPath: /secrets/signing-retired, readOnly: true}
+{{- end }}
+{{- if .Values.secrets.csi.secretProviderClass }}
+- {name: secrets-store, mountPath: /mnt/secrets-store, readOnly: true}
+{{- end }}
+{{- end -}}
+{{- define "rl.webhookMounts" -}}
+{{- range $i, $w := .Values.secrets.webhooks }}
+- {name: {{ printf "webhook-%d" $i }}, mountPath: {{ printf "/secrets/webhooks/%s" $w.env | quote }}, readOnly: true}
+{{- end }}
+{{- end -}}
+{{- define "rl.secretVolumes" -}}
+{{- with .Values.secrets.signingKey.secretName }}
+# 0440 with the pod fsGroup: the server user reads the key, other users cannot (bundle.LoadMountedSigner).
+- {name: signing-key, secret: {secretName: {{ . }}, defaultMode: 0440, items: [{key: signing.key, path: signing.key}]}}
+{{- end }}
+{{- with .Values.secrets.signingKey.retiredKeysConfigMap }}
+- {name: signing-retired, configMap: {name: {{ . }}, items: [{key: signing.retired, path: signing.retired}]}}
+{{- end }}
+{{- with .Values.secrets.csi.secretProviderClass }}
+- name: secrets-store
+  csi: {driver: secrets-store.csi.k8s.io, readOnly: true, volumeAttributes: {secretProviderClass: {{ . }}}}
+{{- end }}
+{{- end -}}
+{{- define "rl.webhookVolumes" -}}
+{{- range $i, $w := .Values.secrets.webhooks }}
+- name: {{ printf "webhook-%d" $i }}
+  secret:
+    secretName: {{ required "secrets.webhooks[].secretName is required" $w.secretName }}
+    items:
+      - {key: {{ default "current" $w.key }}, path: current}
+      {{- if $w.previousKey }}
+      - {key: {{ $w.previousKey }}, path: previous}
+      {{- end }}
+{{- end }}
+{{- end -}}
+{{- define "rl.podSecurityContext" -}}
+{{- if .Values.secrets.signingKey.secretName }}
+securityContext: {fsGroup: 10001, fsGroupChangePolicy: OnRootMismatch}
+{{- end }}
+{{- end -}}

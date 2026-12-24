@@ -79,12 +79,45 @@ All notable changes are recorded here. The project follows semantic versioning f
   RL-NFR-04 notes were missing theirs) (SD-07).
 - Stale-evidence warnings for every evidence file named in traceability (benchmark results, drill
   and load reports) recorded before its producing script or harness last changed (SD-07).
+- Bundle signing key ring (RL-FR-27): `rolloutlab keys list|rotate`; rotation retires the active
+  key into `signing.retired` (public keys only) and creates a new one, and retired keys keep
+  verifying the bundles they signed. `ROLLOUTLAB_SIGNING_KEY_FILE` loads a key mounted by a secret
+  manager (never created; group read allowed, other read refused) and
+  `ROLLOUTLAB_SIGNING_RETIRED_KEYS_FILE` the retired keys.
+- Webhook secret rotation (RL-FR-28): secrets are read per delivery from `NAME_FILE` or `NAME`, and
+  `NAME_PREVIOUS[_FILE]` stays valid until `NAME_PREVIOUS_UNTIL` (at most 30 days ahead).
+- Service token rotation (RL-FR-01): `rolloutlab token rotate --project p <id> [--grace 1h]` and
+  `POST /v1/projects/{p}/tokens/{principal}/rotate`; the old token is revoked at once or expires
+  after a grace window of at most 7 days. The SDKs wrap it: Python
+  `Client.rotate_service_token(principal_id, grace_seconds=0)` and TypeScript
+  `rotateServiceToken(principalId, { graceSeconds })` (both refuse a grace outside 0 to 7 days
+  before sending).
+- Helm: `secrets.signingKey`, `secrets.webhooks` (with rotation) and `secrets.csi` values mount
+  secrets as files; External Secrets Operator and CSI secret store examples under
+  `deploy/helm/rolloutlab/examples/`; `docs/guides/secrets.md` lists every secret and its rotation.
 
 ### Fixed
 - SIGTERM now stops `serve`, `worker` and `mcp` gracefully like Ctrl-C: before, only an interrupt was
   handled, so a worker stopped by Kubernetes or Docker died at once and its campaign waited for lease
   expiry instead of being released and re-queued (RL-NFR-10). Compose waits 100 s before SIGKILL.
 - The Rust workspace crates are marked `publish = false` (they ship only inside RolloutLab).
+### Security
+- Team profile without a Docker socket (Master §17.3, RL-NFR-12, RL-NFR-20): `ROLLOUTLAB_PROFILE=team`
+  makes `serve` and `worker` refuse a configured, default or merely mounted local Docker socket and
+  runtime-plugin sockets (`UNSUPPORTED`, exit 4); labs run on a dedicated Linux lab host whose
+  Docker Engine the worker reaches over `tcp://` with mutual TLS (`DOCKER_TLS_VERIFY`,
+  `DOCKER_CERT_PATH` or `ROLLOUTLAB_LAB_TLS_{CA,CERT,KEY}_FILE`); rootless Docker supported.
+  `doctor` reports the profile and the lab transport (rootless or rootful engine) and fails the
+  transport check in the team profile. New `deploy/compose/compose.labhost.yaml` (control host, no
+  socket) and `compose.labhost-worker.yaml` (lab host), `scripts/labhost/gen-certs.sh`,
+  `docs/guides/lab-host.md`; threat model T16.
+- Plain `tcp://` (or `http://`) Docker endpoints are refused in every profile: a remote engine
+  needs mutual TLS. **Behaviour change**: a personal install that pointed `DOCKER_HOST` at an
+  unauthenticated tcp port now has no lab until it uses the local socket or mTLS.
+- Secrets (§17.3, threat model T17): `serve` no longer prints the bootstrap admin token, only the
+  path of its 0600 file; the remote CLI reads its token from `--token-file` or
+  `ROLLOUTLAB_TOKEN_FILE` (`--token` is deprecated because the process list shows it); the AI
+  provider key can come from `ROLLOUTLAB_AI_API_KEY_FILE`.
 
 ## [0.1.1] - 2026-12-22
 

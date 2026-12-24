@@ -17,5 +17,8 @@ print(c.matrix(job["id"]), c.gate(job["id"]))
 * `wait` returns on terminal **or** blocked states (`WAITING_APPROVAL`, `WAITING_INPUT`); a
   verdict is evidence only when the gate says `passed`.
 * Approvals are refused for service tokens; a human reviewer approves in the UI, CLI or API.
+* An owner or admin rotates a CI service token with
+  `rotate_service_token(principal_id, grace_seconds=3600)`: the new token is in the response once;
+  the old one keeps working for the grace period (at most 7 days, `0` revokes it at once).
 
 See `examples/ci_gate.py`.

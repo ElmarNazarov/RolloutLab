@@ -163,6 +163,18 @@ export class Client {
   async revokeServiceToken(principalId: string, project?: string): Promise<void> {
     await this.raw("DELETE", `/tokens/${enc(principalId)}`, undefined, {}, project);
   }
+  /** Rotates a project service token (RL-FR-01, RL-FR-28). The new token is returned once. The old
+   * token is revoked at once (graceSeconds 0) or stays valid for graceSeconds (at most 7 days, never
+   * past its own expiry) while CI picks up the new one. Requires member.manage; a revoked or expired
+   * token is CONFLICT. */
+  async rotateServiceToken(principalId: string, opts: { graceSeconds?: number; project?: string } = {}): Promise<{ token: string; principal: ServiceToken; note: string }> {
+    const graceSeconds = opts.graceSeconds ?? 0;
+    if (!Number.isInteger(graceSeconds) || graceSeconds < 0 || graceSeconds > 604800) {
+      throw new RangeError("graceSeconds must be an integer between 0 and 604800 (7 days)");
+    }
+    const res = await this.raw("POST", `/tokens/${enc(principalId)}/rotate`, { graceSeconds }, {}, opts.project);
+    return (await res.json()) as { token: string; principal: ServiceToken; note: string };
+  }
   audit(cursor?: string) {
     return this.json<Page<Record<string, unknown>>>("GET", `/audit${cursor ? `?cursor=${enc(cursor)}` : ""}`);
   }
@@ -192,4 +204,5 @@ export const COVERED: ReadonlyArray<readonly [string, string]> = [
   ["get", "/projects/{project}/audit"],
   ["get", "/projects/{project}/tokens"],
   ["delete", "/projects/{project}/tokens/{principal}"],
+  ["post", "/projects/{project}/tokens/{principal}/rotate"],
 ];
