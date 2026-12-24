@@ -1,6 +1,6 @@
 # Analyze — 012 Metrics, fair queue, overload and alerts
 
-This folder was backfilled after delivery from PR #23 (986f90a) and PR #30 (29c7227); it was not
+This folder was backfilled after delivery from PR #23 (b3b1c18) and PR #30 (f611261); it was not
 written before coding as SD-03 asks.
 
 - IDs used: RL-NFR-08, RL-FR-34, RL-NFR-10, SD-03; all exist in the requirement index (specs/revision-manifest.json) and traceability.yaml.

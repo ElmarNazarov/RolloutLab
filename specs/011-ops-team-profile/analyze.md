@@ -1,6 +1,6 @@
 # Analyze — 011 Team profile operations
 
-This folder was backfilled after delivery from PR #22 (1962b49) and PR #33 (0ba2d12); it was not
+This folder was backfilled after delivery from PR #22 (1eba44e) and PR #33 (70b8ea6); it was not
 written before coding as SD-03 asks.
 
 - IDs used: RL-NFR-11, RL-NFR-20, RL-T-30, SD-03; all exist in the requirement index (specs/revision-manifest.json) and traceability.yaml.
