@@ -11,10 +11,11 @@
 - [x] Lab-only: every target is the local lab database; no new endpoints, no published ports.
 - [x] Unit tests, gofmt and go vet pass for the touched packages.
 - [x] Docker lab tests TestDockerMySQLLab, TestDockerFlywayRunner and TestDockerAlembicRunner green.
-- [ ] Docker lab test TestDockerPostgresMatrix green on postgres:16.10 and 17.6 - its version assertion
+- [x] Docker lab test TestDockerPostgresMatrix green on postgres:16.10 and 17.6 - its version assertion
       read pgx int32 values as -1; fixed (TestOracleCountAndImageMajor); the Docker re-run passed.
-- [ ] CI `lab-db-matrix` job green on both PostgreSQL images.
-- [x] Traceability: RL-FR-11, RL-FR-13 and RL-FR-20 partial with gaps until the Docker tests are green.
+- [x] CI `lab-db-matrix` job green on both PostgreSQL images (CI run 51153587284 on main, commit 0ba2d12).
+- [x] Traceability: RL-FR-11, RL-FR-13 and RL-FR-20 were partial with gaps until the Docker tests were green;
+      they are implemented.
 - [x] Tests first for the MySQL backfill flow, the Flyway undo reverse step, Alembic graphs and the
       kube runner (each failed to build before its implementation).
 - [x] MySQL backfill checked against a MySQL 8.4.6 server (TestInterruptResumeMySQL run inside the
@@ -31,5 +32,5 @@
 - [x] Atomic MySQL restore checked against a MySQL 8.4.6 server (TestRestoreMySQLLocalServer run inside
       the server container): truncated dump, failing statement and manifest mismatch leave the
       database unchanged; a good restore swaps all tables; a view is refused as UNSUPPORTED.
-- [ ] Docker lab test TestDockerMySQLRestoreAtomic green.
-- [ ] Kind test TestKindMigrationRunner green (scripts/dev/kind-e2e.sh).
+- [x] Docker lab test TestDockerMySQLRestoreAtomic green (traceability RL-FR-13).
+- [x] Kind test TestKindMigrationRunner green (scripts/dev/kind-e2e.sh, CI run 50919961392).

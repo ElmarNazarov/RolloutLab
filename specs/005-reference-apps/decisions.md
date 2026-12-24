@@ -13,7 +13,7 @@
 - D5: base images are pinned by exact tag like the FastAPI image (`golang:1.27.5-bookworm`,
   `debian:12.12-slim`, `node:22.21.1-bookworm-slim`); dependencies are pinned by `go.sum` and
   `package-lock.json`; the processes run as uid 10001.
-- D6: Kafka is not added to the lab here (owner scope of RL-FR-16); the inventory recognises Kafka clients so
+- D6: Kafka is not added to the lab here (owner scope of RL-FR-16; it was added later by specs/003-lab-events-cache); the inventory recognises Kafka clients so
   a Kafka project gets channel facts and `event:` unknowns instead of silence.
 - D7: route facts are compared with the API contracts listed in the release (as for API change
   classification); channel facts with event contracts that are listed in the release or approved.

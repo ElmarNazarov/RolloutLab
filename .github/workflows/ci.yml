@@ -19,6 +19,9 @@ jobs:
         with: {python-version: "3.13"}
       - run: python3 -m unittest -q scripts/spec/test_check.py
       - run: python3 scripts/spec/check.py
+      # SD-03: feature folders specs/NNN-*/ have the six Spec Kit files and checked task tables.
+      - run: python3 -m unittest -q scripts/spec/test_check_features.py
+      - run: python3 scripts/spec/check_features.py
 
   # RL-FR-36: every workflow passes actionlint (pinned image digest; it also runs shellcheck on run:
   # blocks), the release workflow pins every action by full commit SHA, and the release helpers

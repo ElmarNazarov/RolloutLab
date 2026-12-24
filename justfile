@@ -108,10 +108,13 @@ lint:
     cd sdk/typescript && npx tsc --noEmit
     cd apps/web && npx tsc --noEmit
 
-# Requirements/traceability/repository consistency, schema meta check, stale evidence (SD-02, SD-07).
+# Requirements/traceability/repository consistency, schema meta check, stale evidence (SD-02, SD-07);
+# feature folders specs/NNN-*/ complete and linked to traceability (SD-03).
 spec-check:
     python3 -m unittest -q scripts/spec/test_check.py
     python3 scripts/spec/check.py
+    python3 -m unittest -q scripts/spec/test_check_features.py
+    python3 scripts/spec/check_features.py
 
 # Requirement -> status / tests / gaps table (Master §16.4).
 spec-trace:
