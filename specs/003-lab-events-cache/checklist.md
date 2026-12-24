@@ -6,5 +6,5 @@
 - [x] Out-of-order never on a channel some contract does not allow (TestOutOfOrderOnlyWhereAllowed).
 - [x] Encoding failures, never-replayed corpora and seeds without a cache are UNSUPPORTED, never PASS.
 - [x] No assumed flag key; invalidation uses the contract key pattern.
-- [x] Docker tests (T11, T12) green: TestDockerKafkaBrokerLag, TestDockerRabbitExchanges, TestDockerMemcachedCache, TestDockerBrokerCacheAndNetworkFaults, TestDockerRehearsalKafkaAvroCorpus, TestDockerRehearsalEventsCacheAndFaults.
+- [x] Docker tests (T-003-11, T-003-12) green: TestDockerKafkaBrokerLag, TestDockerRabbitExchanges, TestDockerMemcachedCache, TestDockerBrokerCacheAndNetworkFaults, TestDockerRehearsalKafkaAvroCorpus, TestDockerRehearsalEventsCacheAndFaults.
 - [x] Traceability and compatibility updated; docs carry only requirement IDs.

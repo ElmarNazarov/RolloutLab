@@ -1,0 +1,14 @@
+# Tasks — 015 Signed release, SBOM, provenance
+
+| ID | Status | Task | Requirements | Files | Tests | PR |
+|---|---|---|---|---|---|---|
+| T-015-01 | done | Release check: tag format, every version string and a dated CHANGELOG section agree; notes from the CHANGELOG | RL-FR-36 | scripts/release/release.py; CHANGELOG.md | scripts/release/test_release.py::test_check_accepts_consistent_versions; scripts/release/test_release.py::test_check_rejects_malformed_tag; scripts/release/test_release.py::test_check_reports_each_mismatched_version; scripts/release/test_release.py::test_check_requires_dated_changelog_section; scripts/release/test_release.py::test_notes_extracts_only_the_version_section | #12 |
+| T-015-02 | done | Cross-compiled Go binaries and deterministic archives with SHA256SUMS | RL-FR-36 | scripts/release/build-go.sh; scripts/release/release.py | scripts/release/test_release.py::test_package_builds_archives_and_checksums; scripts/release/test_release.py::test_package_is_deterministic; scripts/release/test_release.py::test_package_fails_on_missing_binary | #12 |
+| T-015-03 | done | Tag-triggered release workflow: multi-arch image with provenance and SBOM attestations, syft SPDX SBOMs, keyless cosign signing and in-run verification | RL-FR-36; SD-11 | .github/workflows/release.yml | .github/workflows/release.yml | #12 |
+| T-015-04 | done | Every action pinned by commit SHA; actionlint and pin check in CI job workflows | RL-FR-36; RL-NFR-19 | .github/workflows/ci.yml; .github/workflows/release.yml | scripts/release/test_release.py::test_pins_flag_tags_and_branches; scripts/release/test_release.py::test_release_workflow_is_fully_pinned | #12 |
+| T-015-05 | done | Release verification guide; v0.1.0 published under owner authority and recorded | RL-FR-36; SD-11 | docs/guides/verify-release.md; README.md | .github/workflows/release.yml | #12; #18 |
+| T-015-06 | done | 0.1.1 runtime image on distroless Debian 13 pinned by digest, uid 10001 | RL-NFR-19; RL-FR-36 | deploy/docker/Dockerfile | .github/workflows/ci.yml | #25 |
+| T-015-07 | done | Both macOS planner targets built on one runner; 0.1.1 notes cover the fixes merged before publication | RL-FR-36 | .github/workflows/release.yml; CHANGELOG.md | scripts/release/test_release.py::test_repository_changelog_has_current_release_notes; .github/workflows/release.yml | #32 |
+| T-015-08 | open | Secret scanning and licence audit jobs in CI | RL-NFR-19; RL-FR-36 | .github/workflows/ci.yml | — | — |
+| T-015-09 | open | Remaining image findings: one high glibc CVE without a Debian fix, the busybox of the debug variant not covered by trivy, example images not rebuilt | RL-NFR-19 | deploy/docker/Dockerfile | — | — |
+| T-015-10 | open | v1 freeze: signed v1 packages and images, clean install verified, owner approves the release | RL-FR-36; SD-11 | .github/workflows/release.yml | — | — |

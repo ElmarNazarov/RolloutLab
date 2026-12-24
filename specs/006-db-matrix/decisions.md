@@ -24,7 +24,8 @@
   input bound to the recipe approval (RL-FR-02).
 - D9: Docker lab tests use `flyway/flyway:11.14.1`, `mysql:8.4.6`, `postgres:16.10-bookworm`,
   `postgres:17.6-bookworm` and the reference runner `deploy/runners/alembic`; the tests pin each by
-  its local image id. Requirement statuses stay `partial` until those tests are green.
+  its local image id. Requirement statuses stayed `partial` until those tests were green; they passed and RL-FR-11, RL-FR-13
+  and RL-FR-20 are implemented.
 - D10: MySQL backfill runs through the database's own client like every MySQL step (D2): one script
   per batch holding one transaction, `SELECT ... FOR UPDATE` in a derived table to lock the next
   keys and a multi-table `UPDATE` joined to a materialised derived table, so every assignment reads

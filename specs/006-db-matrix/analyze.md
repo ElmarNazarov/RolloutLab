@@ -1,7 +1,7 @@
 # Analyze
 
 - IDs used: RL-FR-02, RL-FR-04, RL-FR-11, RL-FR-13, RL-FR-14, RL-FR-20, RL-FR-22, RL-FR-23, RL-NFR-12,
-  RL-NFR-16, RL-NFR-19, RL-T-03, SD-03, SD-05; all exist in requirements.yaml.
+  RL-NFR-16, RL-NFR-19, RL-FR-35, RL-T-03, SD-03, SD-05; all exist in requirements.yaml.
 - Database and migration-tool requirements: RL-FR-11 (lab database container), RL-FR-13 (migration
   phase execution, runners), RL-FR-04 (change classifier for alembic/flyway), RL-FR-20 (oracle on MySQL),
   RL-NFR-16 (compatibility matrix). RL-FR-33 (plugin adapters, Liquibase) is unchanged.
@@ -15,7 +15,7 @@
   `-ignoreMigrationPatterns=*:missing`; the MySQL entrypoint initialises on a read-only root
   filesystem with only `/var/lib/mysql`, `/var/run/mysqld` and `/tmp` writable; the pinned Python
   package versions of the reference Alembic runner resolve.
-- Remaining: the Docker lab test TestDockerMySQLRestoreAtomic and the kind test
-  TestKindMigrationRunner have not run yet; restores of MySQL databases with views, routines,
-  triggers or events are UNSUPPORTED.
+- The Docker lab test TestDockerMySQLRestoreAtomic and the kind test TestKindMigrationRunner (CI run
+  50919961392) pass (traceability RL-FR-13). Remaining scope limit: restores of MySQL databases with
+  views, routines, triggers or events are UNSUPPORTED.
 - RL-FR-35 owns the kube lab; the runner pods (scenario 9) extend it for RL-FR-13 only.

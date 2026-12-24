@@ -87,4 +87,5 @@
   Security, the lab-scope admission policy), lab RBAC, pod exec, network policy enforcement of
   partitions (TestKindLabFaultsKafkaMemcached), proxy pods and the full rehearsal path on a real API
   server, kubelet and containerd; it does not prove other CNIs, multi-node placement on real nodes,
-  registry pulls (IfNotPresent) or node loss.
+  registry pulls (IfNotPresent) or node loss. Later, PR #21 made the kind cluster multi-node and added
+  placement, node-loss and restore drills on kind (010-cluster-lab-nodes); a real dedicated cluster stays a gap.
