@@ -68,6 +68,12 @@ const (
 	// RESOURCE_LIMIT and the queue status (RL-NFR-08). Set per plane (ROLLOUTLAB_MAX_QUEUED_PER_PROJECT).
 	DefaultQueuedCampaigns = 20
 	HardMaxQueuedCampaigns = 500
+
+	// Backlog of campaigns waiting for a worker across all projects of a plane: beyond it every
+	// submission is shed with a server-scoped RESOURCE_LIMIT (HTTP 503, RL-NFR-08 load shedding).
+	// Set per plane (ROLLOUTLAB_MAX_QUEUED_GLOBAL).
+	DefaultQueuedCampaignsGlobal = 200
+	HardMaxQueuedCampaignsGlobal = 10_000
 )
 
 // ConcurrentCampaigns is the effective per-project cap on campaigns running at the same time (RL-NFR-01).

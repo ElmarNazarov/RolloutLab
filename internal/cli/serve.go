@@ -97,11 +97,14 @@ func serveCmd(g *globals) *cobra.Command {
 			hooks := &integrations.Receiver{App: p.App, Store: p.Store, Log: log}
 			// Campaign endings reach the integrations that started them through the outbox (RL-NFR-09).
 			p.Engine.Sinks = append(p.Engine.Sinks, &integrations.Notifier{Store: p.Store})
-			srv := &api.Server{App: p.App, Log: log, Webhook: hooks.Handler()}
+			// Load shedding (RL-NFR-08): a bound on concurrently served requests over the whole mux
+			// (API, /mcp, webhooks; /healthz exempt) answers 503 with Retry-After beyond it.
+			srv := &api.Server{App: p.App, Log: log, Webhook: hooks.Handler(),
+				MaxInFlight: p.Cfg.MaxInFlightRequests, OnShed: p.Engine.Metrics.RequestShed}
 			mux := http.NewServeMux()
 			mux.Handle("/mcp", mcpserver.HTTPHandler(p.App, boot.Version))
 			mux.Handle("/", srv.Handler())
-			hs := &http.Server{Addr: listen, Handler: mux, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 120 * time.Second}
+			hs := &http.Server{Addr: listen, Handler: srv.Shed(mux), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 120 * time.Second}
 			// A process that drives Docker labs joins every lab network: bind the API only to the
 			// addresses that exist now, outside lab networks, before any lab is created, so lab
 			// guests can never reach the API, /mcp or the webhook receiver (RL-FR-11, RL-NFR-12).

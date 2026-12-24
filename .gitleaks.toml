@@ -1,0 +1,21 @@
+# gitleaks configuration (RL-NFR-19, technical specification 17.4: CI secret scanning). The secret-scan
+# job of .github/workflows/supply-chain.yml scans the full git history with gitleaks v8.30.1 and
+# --redact, so a finding never prints the matched value. The default rules apply; the allowlists below
+# are scoped to one file and the rules that fire on it, and each covers only deliberately fake test
+# fixtures. A real credential is never allowlisted: rotate it, then remove it from the history.
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = """Redaction canaries of the AI prompt scrubber tests (ai/tests/test_ai.py, CANARIES): a made-up \
+AWS access key id and an unsigned demo JWT that the tests plant in a registry and then assert never reach \
+the model prompt. They grant access to nothing."""
+targetRules = ["aws-access-token", "jwt"]
+paths = ['''^ai/tests/test_ai\.py$''']
+
+[[allowlists]]
+description = """Lab credential scrubber test (internal/lab/hardening_test.go): an unsigned demo JWT that the test \
+asserts rewriteEnv removes from lab container environments. It grants access to nothing."""
+targetRules = ["jwt"]
+paths = ['''^internal/lab/hardening_test\.go$''']

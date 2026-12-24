@@ -62,6 +62,12 @@ type Config struct {
 	// MaxQueuedPerProject bounds a project's backlog of campaigns waiting for a worker (RL-NFR-08);
 	// read from ROLLOUTLAB_MAX_QUEUED_PER_PROJECT, zero uses policy.DefaultQueuedCampaigns.
 	MaxQueuedPerProject int
+	// MaxQueuedGlobal bounds the campaigns waiting for a worker across all projects (RL-NFR-08 load
+	// shedding); read from ROLLOUTLAB_MAX_QUEUED_GLOBAL, zero uses policy.DefaultQueuedCampaignsGlobal.
+	MaxQueuedGlobal int
+	// MaxInFlightRequests bounds the requests the API serves at the same time (RL-NFR-08 load
+	// shedding); read from ROLLOUTLAB_MAX_INFLIGHT_REQUESTS, zero uses api.DefaultMaxInFlight.
+	MaxInFlightRequests int
 
 	// envErr records a configuration error found by FromEnv; Open refuses to start with it.
 	envErr error
@@ -148,10 +154,30 @@ func (c *Config) FromEnv() {
 			c.MaxQueuedPerProject = n
 		}
 	}
+	c.intLimitFromEnv("ROLLOUTLAB_MAX_QUEUED_GLOBAL", policy.HardMaxQueuedCampaignsGlobal, &c.MaxQueuedGlobal)
+	c.intLimitFromEnv("ROLLOUTLAB_MAX_INFLIGHT_REQUESTS", MaxInFlightRequestsCeiling, &c.MaxInFlightRequests)
 	if c.OIDCIssuer == "" {
 		c.OIDCIssuer = os.Getenv("ROLLOUTLAB_OIDC_ISSUER")
 		c.OIDCClientID = os.Getenv("ROLLOUTLAB_OIDC_CLIENT_ID")
 	}
+}
+
+// MaxInFlightRequestsCeiling is the largest accepted ROLLOUTLAB_MAX_INFLIGHT_REQUESTS.
+const MaxInFlightRequestsCeiling = 65_536
+
+// intLimitFromEnv fills an unset limit from the named variable; a value that is not a number from 1
+// to ceiling is a configuration error, never silently ignored.
+func (c *Config) intLimitFromEnv(name string, ceiling int, dst *int) {
+	v := strings.TrimSpace(os.Getenv(name))
+	if *dst != 0 || v == "" {
+		return
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n <= 0 || n > ceiling {
+		c.envErr = domain.E(domain.CodeInvalidInput, "%s must be a number from 1 to %d, got %q", name, ceiling, v)
+		return
+	}
+	*dst = n
 }
 
 // sourceLimitFromEnv fills an unset byte limit from the named variable; a value that is not a
@@ -335,7 +361,7 @@ func Open(ctx context.Context, cfg Config) (*Plane, error) {
 	p.Engine = &campaign.Engine{Store: st, CAS: cas, Planner: &compiler.Planner{Binary: bin, Timeout: 5 * time.Minute}, Signer: signer,
 		Worker: cfg.Worker, LeaseTTL: time.Minute, WorkDir: filepath.Join(cfg.DataDir, "work"), Version: Version}
 	p.Engine.Runtime = p.labRuntime
-	p.Engine.Metrics, p.Engine.MaxQueuedPerProject = cm, cfg.MaxQueuedPerProject
+	p.Engine.Metrics, p.Engine.MaxQueuedPerProject, p.Engine.MaxQueuedGlobal = cm, cfg.MaxQueuedPerProject, cfg.MaxQueuedGlobal
 	cm.SetQueueLimit(p.Engine.QueueLimit())
 	cm.CollectQueue(func() []metrics.QueueSample {
 		qctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

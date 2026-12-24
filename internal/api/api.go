@@ -40,6 +40,10 @@ type Server struct {
 	SSEMaxDuration time.Duration
 	// SSEPoll is the event poll (and credential re-check) interval (0: 1 second).
 	SSEPoll time.Duration
+	// MaxInFlight bounds concurrently served requests in Shed (0: DefaultMaxInFlight; negative: no
+	// bound). OnShed, when set, is called for every shed request with its reason (metrics).
+	MaxInFlight int
+	OnShed      func(reason string)
 }
 
 type ctxKey string
@@ -99,6 +103,11 @@ func (s *Server) problem(w http.ResponseWriter, r *http.Request, err error) {
 	var de *domain.Error
 	if errors.As(err, &de) {
 		p.Detail, p.Fields = de.Message, de.Fields
+		// Load shedding (RL-NFR-08): a refusal scoped to the whole server, not to the caller's project
+		// (the global campaign backlog), is 503 Service Unavailable; the per-project backlog stays 429.
+		if code == domain.CodeResourceLimit && de.Fields["scope"] == "server" {
+			p.Status = http.StatusServiceUnavailable
+		}
 		// Overload (RL-NFR-08): a refused submission tells the client when to retry.
 		if n, err := strconv.Atoi(de.Fields["retryAfterSeconds"]); code == domain.CodeResourceLimit && err == nil && n > 0 && n <= 3600 {
 			w.Header().Set("Retry-After", strconv.Itoa(n))

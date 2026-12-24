@@ -25,6 +25,7 @@ from its values. Webhook integrations name the variable that holds their secret 
 | `ROLLOUTLAB_DATABASE_URL` | — | PostgreSQL DSN of the metadata store (team profile). Empty: the file-backed store in the data directory. | `internal/boot/boot.go` |
 | `ROLLOUTLAB_DATABASE_URL_FILE` | — | File with the PostgreSQL DSN (mounted secret), read when ROLLOUTLAB_DATABASE_URL is empty. A named file that cannot be read or is empty stops start-up. | `internal/boot/boot.go` |
 | `ROLLOUTLAB_HOME` | `~/.rolloutlab (image: /var/lib/rolloutlab)` | Local data directory: file-backed metadata (personal mode), file CAS, bundle signing key, installed plugins. `--data-dir` overrides it. | `internal/boot/boot.go` |
+| `ROLLOUTLAB_MAX_QUEUED_GLOBAL` | `200` | Campaigns of all projects together that may wait for a worker, 1 to 10000; beyond it every submission is shed with HTTP 503 `RESOURCE_LIMIT` (scope server) and Retry-After (Helm `loadShedding.maxQueuedGlobal`). | `internal/boot/boot.go` |
 | `ROLLOUTLAB_MAX_QUEUED_PER_PROJECT` | `20` | Campaigns of one project that may wait for a worker, 1 to 500; beyond it submissions get HTTP 429 `RESOURCE_LIMIT`. | `internal/boot/boot.go` |
 | `ROLLOUTLAB_MAX_SOURCE_FILE_BYTES` | `67108864 (64 MiB)` | Analysis hard cap per source file; a positive integer. Read only from the server environment. | `internal/boot/boot.go` |
 | `ROLLOUTLAB_MAX_SOURCE_RELEASE_BYTES` | `134217728 (128 MiB)` | Analysed source bytes of one release; a positive integer. | `internal/boot/boot.go` |
@@ -67,6 +68,7 @@ from its values. Webhook integrations name the variable that holds their secret 
 
 | Variable | Default | Meaning | Read in |
 |---|---|---|---|
+| `ROLLOUTLAB_MAX_INFLIGHT_REQUESTS` | `256` | Requests one API process serves at the same time, 1 to 65536 (API, /mcp, webhooks); beyond it a request gets HTTP 503 `RESOURCE_LIMIT` (reason server_busy) with Retry-After at once. /healthz and event streams are exempt (Helm `loadShedding.maxInFlightRequests`). | `internal/boot/boot.go` |
 | `ROLLOUTLAB_OIDC_CLIENT_ID` | — | OIDC client id (audience) the API accepts. | `internal/boot/boot.go` |
 | `ROLLOUTLAB_OIDC_ISSUER` | — | OIDC issuer URL; set enables OIDC bearer tokens on the API. | `internal/boot/boot.go` |
 | `ROLLOUTLAB_SERVER` | — | Default of `--server` (remote mode of status, matrix, gate, recover-check, recovery-trials, report, cancel, export and token); for the operator, the API URL (required). | `cmd/operator/main.go`, `internal/cli/cli.go` |
@@ -112,6 +114,7 @@ chart's own comments. Install and upgrade steps are in [Deployment](../guides/de
 | `web.enabled` | `true` |  |
 | `web.image.repository` | `rolloutlab/web` |  |
 | `web.image.tag` | `dev` |  |
+| `web.replicas` | `1` | stateless; above 1 a PodDisruptionBudget keeps all but one replica up during drains |
 | `api.replicas` | `1` | >1 needs a ReadWriteMany volume (persistence.accessMode) for the shared CAS |
 | `api.databaseSecret` | `rolloutlab-metadata` | Existing Secret with key DATABASE_URL (team profile uses PostgreSQL metadata). |
 | `api.oidc.issuer` | `""` | when set, the API pods may reach the issuer over HTTPS for discovery/JWKS |
@@ -121,7 +124,7 @@ chart's own comments. Install and upgrade steps are in [Deployment](../guides/de
 | `api.tls` | — | Name of a kubernetes.io/tls Secret (keys tls.crt, tls.key). When set, the API serves HTTPS itself; when empty it runs --plaintext-behind-proxy and TLS must terminate at the ingress. With TLS the in-cluster clients (web UI, operator) use https://rolloutlab-api:8480 and trust the CA read from key caKey of the same Secret (cert-manager writes ca.crt; for a self-signed certificate use tls.crt). The certificate must include the DNS name rolloutlab-api. |
 | `api.tls.secretName` | `""` |  |
 | `api.tls.caKey` | `ca.crt` |  |
-| `worker.replicas` | `1` |  |
+| `worker.replicas` | `1` | Above 1 (needs persistence.accessMode ReadWriteMany across nodes) a PodDisruptionBudget lets a drain evict one worker at a time; the evicted worker releases its campaign lease on SIGTERM. |
 | `worker.labMode` | `model-only` | model-only: no lab, verdict MODEL_ONLY at best. kube: the worker rehearses in this cluster (RL-FR-35). Each lab is a namespace of its own (rl-<hash>) with restricted Pod Security enforced, default-deny network policies, a quota and memory-backed size-capped writable paths. The worker gets its own service account: cluster-wide it may only create, list and delete lab namespaces and bind the lab-runner role inside them; a ValidatingAdmissionPolicy confines all of that to rl-* namespaces with restricted Pod Security. Use a dedicated lab cluster or dedicated lab nodes (kube.labNodeSelector), never a production cluster. model-only \| kube |
 | `worker.kube.apiServerCIDRs` | `[]` | Worker egress to the Kubernetes API server, required with labMode kube: the API server's endpoint addresses (kubectl get endpoints kubernetes -o jsonpath='{.subsets[*].addresses[*].ip}'), e.g. ["172.18.0.2/32"]. No open default; 0.0.0.0/0 and ::/0 are refused. |
 | `worker.kube.apiServerPorts` | `[443, 6443]` |  |
@@ -144,6 +147,18 @@ chart's own comments. Install and upgrade steps are in [Deployment](../guides/de
 | `metrics.prometheusRule.enabled` | `false` |  |
 | `metrics.prometheusRule.labels` | `{}` |  |
 | `maxQueuedPerProject` | `""` | Per-project backlog of campaigns waiting for a worker; beyond it submissions get HTTP 429 with the queue status (RL-NFR-08). Empty: the built-in default (20). |
+| `loadShedding` | — | Load shedding beyond the per-project 429 (RL-NFR-08, specification 17.4). Empty: built-in default. |
+| `loadShedding.maxInFlightRequests` | `""` | Requests one API pod serves at the same time (default 256, at most 65536); beyond it the API answers 503 with Retry-After at once. /healthz and campaign event streams are exempt. |
+| `loadShedding.maxQueuedGlobal` | `""` | Campaigns waiting for a worker across all projects (default 200, at most 10000); beyond it every submission gets 503 RESOURCE_LIMIT (scope server) with the global queue status and Retry-After. |
+| `topologySpread` | — | Spread the replicas of each component over nodes. ScheduleAnyway keeps single-node clusters working; DoNotSchedule makes the spread a hard requirement. |
+| `topologySpread.enabled` | `true` |  |
+| `topologySpread.topologyKey` | `kubernetes.io/hostname` |  |
+| `topologySpread.whenUnsatisfiable` | `ScheduleAnyway` |  |
+| `gracefulShutdown` | — | Graceful shutdown (specification 17.4 graceful drain): a preStop pause lets endpoints drop a terminating pod before it gets SIGTERM (API and web; 0 turns it off; needs Kubernetes >= 1.30). The API then drains in-flight requests for up to 20 s; a worker cancels its campaign, releases the lease and tears down its lab. |
+| `gracefulShutdown.preStopSleepSeconds` | `5` |  |
+| `gracefulShutdown.apiTerminationGracePeriodSeconds` | `30` |  |
+| `gracefulShutdown.workerTerminationGracePeriodSeconds` | `90` |  |
+| `gracefulShutdown.webTerminationGracePeriodSeconds` | `30` |  |
 | `operator.enabled` | `false` |  |
 | `operator.serverURL` | `""` | empty: the in-cluster API (https when api.tls.secretName is set, with its CA) |
 | `operator.tokenSecret` | `rolloutlab-operator-token` | key: token (project service token with read,start scopes) |

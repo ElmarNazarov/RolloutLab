@@ -33,6 +33,7 @@ type Campaign struct {
 	leaseLost         *CounterVec
 	poisoned          *CounterVec
 	integrity         *CounterVec
+	requestsShed      *CounterVec
 
 	mu        sync.Mutex
 	queueFunc func() []QueueSample
@@ -43,6 +44,12 @@ const (
 	LeaseQueued          = "queued"           // a campaign that waited in the queue
 	LeaseRequeueExpired  = "requeue_expired"  // a campaign whose worker died (expired lease)
 	LeaseRequeueReleased = "requeue_released" // a campaign released by a graceful worker shutdown
+)
+
+// Load-shedding reasons (rolloutlab_requests_shed_total, RL-NFR-08).
+const (
+	ShedInFlight    = "in_flight_limit"   // the API was serving its maximum of concurrent requests
+	ShedGlobalQueue = "global_queue_full" // the campaign backlog of all projects was at its limit
 )
 
 // Budget resources.
@@ -72,8 +79,12 @@ func NewCampaign(r *Registry, projectLabels int) *Campaign {
 	m.leaseLost = r.Counter("rolloutlab_lease_lost_total", "Runs of this worker cancelled because their lease was lost to another worker or attempt.")
 	m.poisoned = r.Counter("rolloutlab_campaigns_poisoned_total", "Campaigns failed as INFRA_ERROR after their worker lease expired too often.")
 	m.integrity = r.Counter("rolloutlab_artifact_integrity_failures_total", "Artifact store reads whose content no longer matched its digest (corruption).", "op")
+	m.requestsShed = r.Counter("rolloutlab_requests_shed_total", "Requests refused by load shedding with HTTP 503 and Retry-After (in_flight_limit: the API was at its concurrent request limit; global_queue_full: the campaign backlog of all projects was full).", "reason")
 	// Series that alerts read with increase() exist from the first scrape, so a first failure counts.
 	m.integrity.Add(0, "get")
+	for _, reason := range []string{ShedInFlight, ShedGlobalQueue} {
+		m.requestsShed.Add(0, reason)
+	}
 	for _, reason := range []string{LeaseQueued, LeaseRequeueExpired, LeaseRequeueReleased} {
 		m.leaseAcquired.Add(0, reason)
 	}
@@ -191,6 +202,13 @@ func (m *Campaign) LeaseLost() {
 func (m *Campaign) Poisoned() {
 	if m != nil {
 		m.poisoned.Inc()
+	}
+}
+
+// RequestShed counts a request refused by load shedding (ShedInFlight or ShedGlobalQueue).
+func (m *Campaign) RequestShed(reason string) {
+	if m != nil {
+		m.requestsShed.Inc(reason)
 	}
 }
 

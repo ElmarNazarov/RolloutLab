@@ -33,7 +33,9 @@ SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 # Release targets: <os>_<arch>. The lab delay proxy runs inside Linux lab containers, so only the
 # Linux archives carry it (it is looked up next to the rolloutlab executable).
 TARGETS = ["linux_amd64", "linux_arm64", "darwin_amd64", "darwin_arm64", "windows_amd64"]
-DOCS = ["LICENSE", "README.md", "CHANGELOG.md"]
+# THIRD_PARTY_NOTICES.md lists the Go modules and Rust crates compiled into the binaries with their
+# licences (generated and checked by scripts/ci/licenses.sh in the supply-chain workflow).
+DOCS = ["LICENSE", "THIRD_PARTY_NOTICES.md", "README.md", "CHANGELOG.md"]
 
 
 def fail(msg: str) -> None:

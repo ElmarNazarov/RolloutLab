@@ -379,7 +379,7 @@ Validate inputs, approvals and drift. Effect: `read`. Tag: `releases`.
 
 Start a rehearsal campaign (lab-only effect). Effect: `lab-job`. Tag: `campaigns`.
 
-A submission beyond the project's backlog limit (campaigns waiting for a worker) is refused with 429 RESOURCE_LIMIT; the problem fields queued, queueLimit, running and retryAfterSeconds report the queue status and a Retry-After header is set (RL-NFR-08).
+A submission beyond the project's backlog limit (campaigns waiting for a worker) is refused with 429 RESOURCE_LIMIT; the problem fields queued, queueLimit, running and retryAfterSeconds report the queue status and a Retry-After header is set (RL-NFR-08). When the backlog of all projects together is at the server's global limit the submission is shed with 503 RESOURCE_LIMIT (fields scope=server, queuedGlobal, globalQueueLimit, retryAfterSeconds; Retry-After). Any request beyond the server's concurrent request limit gets 503 RESOURCE_LIMIT (fields reason=server_busy, maxInFlight, retryAfterSeconds) with Retry-After before it is processed.
 
 | Parameter | In | Type | Required | Description |
 |---|---|---|---|---|
@@ -397,6 +397,7 @@ Request body (required, `application/json`): object.
 |---|---|---|
 | 201 | OK | `application/json` `Campaign` |
 | 429 | problem+json | `application/problem+json` `Problem` |
+| 503 | problem+json | `application/problem+json` `Problem` |
 | default | problem+json | `application/problem+json` `Problem` |
 
 ### GET /projects/{project}/campaigns

@@ -27,11 +27,38 @@ All notable changes are recorded here. The project follows semantic versioning f
   published release the install guide verified, and fails when the guides do not name the latest
   release. `scripts/ci/doc_steps.py` markers can assert a block's exit code and output
   (`<!-- ci:run exit=4 expect="MODEL_ONLY" -->`) without changing the commands readers see.
+- Supply-chain CI workflow `.github/workflows/supply-chain.yml` (RL-NFR-19), every action pinned by
+  commit SHA and every image by digest: **secret scan** with gitleaks v8.30.1 over the full history
+  (redacted; `.gitleaks.toml` allowlists only two fake test fixtures, by file and rule); **licence
+  audit** (`scripts/ci/licenses.sh`: go-licenses v2.0.1, cargo-deny 0.22.3 with `deny.toml` for
+  licences, bans, advisories and sources, npm lockfiles, pip-licenses 5.5.0) failing on a licence
+  outside the permissive allow list or a stale notices file; **SBOMs** with syft v1.58.0 of the source
+  tree, the Python runtime dependencies and the built image, checked for their Go, Rust, npm and Python
+  components and kept as workflow artifacts.
+- `THIRD_PARTY_NOTICES.md` (Go modules, Rust crates, npm and Python packages with their licences),
+  generated and checked in CI and shipped in every release archive (RL-FR-36).
+- Release: SLSA build provenance for the archives and `SHA256SUMS` with
+  `actions/attest-build-provenance` v4.2.2; `gh attestation verify` in
+  `docs/guides/verify-release.md` (RL-FR-36).
+- Load shedding beyond the per-project 429 (RL-NFR-08): a bound on concurrently served API requests
+  (`ROLLOUTLAB_MAX_INFLIGHT_REQUESTS`, default 256) and a global backlog of queued campaigns
+  (`ROLLOUTLAB_MAX_QUEUED_GLOBAL`, default 200), both answering 503 `RESOURCE_LIMIT` with
+  `Retry-After` (`/healthz` and event streams exempt), counted in `rolloutlab_requests_shed_total`
+  with the `RolloutLabRequestsShed` alert; Helm `loadShedding.*` and Compose variables.
+- Helm cluster resilience (specification 17.4): PodDisruptionBudgets for workers and web above one
+  replica, soft topology spread by hostname, preStop pause and grace periods (`gracefulShutdown.*`),
+  `web.replicas`; rendered-manifest assertions in the new ci `helm-chart` job.
 
 ### Changed
 - The README quick start runs the signed release image instead of building it; the quick start
   guide defines `rolloutlab` as a function around the release image, carries the campaign and
   candidate ids in variables instead of placeholders and passes `--approve` to `replay`.
+
+### Fixed
+- SIGTERM now stops `serve`, `worker` and `mcp` gracefully like Ctrl-C: before, only an interrupt was
+  handled, so a worker stopped by Kubernetes or Docker died at once and its campaign waited for lease
+  expiry instead of being released and re-queued (RL-NFR-10). Compose waits 100 s before SIGKILL.
+- The Rust workspace crates are marked `publish = false` (they ship only inside RolloutLab).
 
 ## [0.1.1] - 2026-12-22
 

@@ -1,0 +1,83 @@
+# Supply-chain checks (RL-NFR-19, technical specification 17.4: secret scan, licence audit, SBOM).
+# Runs on pull requests and main pushes with read-only permissions and no secrets. Every action is
+# pinned by full commit SHA and every image by digest (checked by scripts/release/release.py pins in
+# the ci workflow); every tool has an exact version.
+name: supply-chain
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: supply-chain-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  GITLEAKS_IMAGE: ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
+  SYFT_IMAGE: anchore/syft:v1.58.0@sha256:1be4f32a53fdf0e20751603b88a26853044648089a017cc5cad7f5778a9fda03
+  PY_IMAGE: python:3.13.18-slim-bookworm@sha256:e7eb637a371cde6969075753238611dfda78dc9eeea4b5790708ebf4f1addee7
+
+jobs:
+  # gitleaks over the full history of the checked-out ref (fetch-depth 0). --redact: a finding names
+  # the rule, file, line and commit, never the value. Allowlists in .gitleaks.toml cover only fake
+  # test fixtures, each with its justification.
+  secret-scan:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {fetch-depth: 0, persist-credentials: false}
+      - name: gitleaks v8.30.1 (full history, redacted)
+        run: |
+          docker run --rm -v "$PWD:/repo" -w /repo \
+            -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0=/repo \
+            "$GITLEAKS_IMAGE" git --config /repo/.gitleaks.toml --redact --no-banner --exit-code 1 /repo
+
+  # Licence audit of everything that ships: Go modules in the binaries (go-licenses v2.0.1), Rust
+  # crates in the planner (cargo-deny 0.22.3 with deny.toml: licences, bans, advisories, sources), npm
+  # production packages (lockfiles) and Python runtime dependencies (pip-licenses 5.5.0). A disallowed
+  # licence fails, and so does a THIRD_PARTY_NOTICES.md that no longer matches the dependencies.
+  licenses:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - run: python3 -m unittest -v scripts/ci/test_licenses.py
+      - run: bash scripts/ci/licenses.sh --check
+
+  # SPDX SBOMs (syft v1.58.0) of the source tree, the Python runtime dependencies and the built
+  # control-plane image, kept as workflow artifacts; each is checked for the components it must list.
+  sbom:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - run: python3 -m unittest -v scripts/ci/test_sbom_check.py
+      - name: source tree SBOM (Go, Rust, npm and Python manifests)
+        run: |
+          mkdir -p sbom
+          docker run --rm -v "$PWD:/src" -w /src "$SYFT_IMAGE" scan dir:/src --exclude ./.git --exclude ./sbom \
+            -o spdx-json=/src/sbom/rolloutlab-source.spdx.json -q
+          python3 scripts/ci/sbom_check.py sbom/rolloutlab-source.spdx.json \
+            --require golang=50 --require cargo=20 --require npm=50 --require pypi \
+            --expect pkg:golang/github.com/go-chi/chi/v5 --expect pkg:cargo/petgraph --expect pkg:npm/next
+      # ai/ and sdk/python declare version ranges, not a lockfile: the SBOM lists what they resolve to.
+      - name: Python runtime dependencies SBOM (rolloutlab-ai, Python SDK)
+        run: |
+          docker run --rm -v "$PWD:/src" -w /src -e PIP_DISABLE_PIP_VERSION_CHECK=1 -e PIP_ROOT_USER_ACTION=ignore "$PY_IMAGE" sh -euc '
+            cp -r ai sdk/python /tmp/ && python -m venv /src/sbom/pyenv && /src/sbom/pyenv/bin/pip install -q /tmp/ai /tmp/python'
+          docker run --rm -v "$PWD:/src" -w /src "$SYFT_IMAGE" scan dir:/src/sbom/pyenv \
+            -o spdx-json=/src/sbom/rolloutlab-python-runtime.spdx.json -q
+          python3 scripts/ci/sbom_check.py sbom/rolloutlab-python-runtime.spdx.json --require pypi=4 \
+            --expect pkg:pypi/pydantic@ --expect pkg:pypi/pyyaml@ --expect pkg:pypi/rolloutlab-ai@
+          sudo rm -rf sbom/pyenv
+      - name: control-plane image SBOM
+        run: |
+          docker build -q -f deploy/docker/Dockerfile -t rolloutlab/rolloutlab:sbom .
+          docker save -o sbom/image.tar rolloutlab/rolloutlab:sbom
+          docker run --rm -v "$PWD:/src" -w /src "$SYFT_IMAGE" scan docker-archive:/src/sbom/image.tar \
+            -o spdx-json=/src/sbom/rolloutlab-image.spdx.json -q
+          rm sbom/image.tar
+          python3 scripts/ci/sbom_check.py sbom/rolloutlab-image.spdx.json --require golang=30 --require deb \
+            --expect pkg:golang/github.com/go-chi/chi/v5 --expect pkg:golang/github.com/jackc/pgx/v5
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: {name: sbom-spdx, path: sbom/*.spdx.json, if-no-files-found: error}
