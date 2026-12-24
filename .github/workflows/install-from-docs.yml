@@ -1,8 +1,13 @@
 # RL-NFR-20, RL-T-30: follow the public install guide (docs/guides/install.md) on a fresh
 # GitHub-hosted runner with the published release: download, cosign verify-blob, sha256sum, image
 # pull and signature check, Compose quick start and the first campaign on the warehouse example.
+# Then, against that verified release, the README quick start and the quick start guide
+# (docs/guides/quickstart.md: doctor, init, pin, inspect, plan, approve and rehearse, matrix,
+# recover-check, recovery-trials, export, inspect, replay, gate) with the documented verdicts and
+# exit codes (scripts/ci/doc_steps.py: expect= and exit= marker checks).
 # Every block marked <!-- ci:run --> runs in order in an empty directory; the first step that does
-# not work fails the job. Evidence of a clean host, not of an independent third-party install.
+# not work fails the job. The guides must name the latest published release. Evidence of a clean
+# host, not of an independent third-party install.
 # Actions are pinned by full commit SHA.
 name: install-from-docs
 on:
@@ -10,10 +15,10 @@ on:
   schedule:
     - cron: "17 5 * * 1"
   pull_request:
-    paths: [docs/guides/install.md, scripts/ci/doc_steps.py, scripts/ci/test_doc_steps.py, .github/workflows/install-from-docs.yml]
+    paths: [README.md, docs/guides/install.md, docs/guides/quickstart.md, scripts/ci/doc_steps.py, scripts/ci/test_doc_steps.py, .github/workflows/install-from-docs.yml]
   push:
     branches: [main]
-    paths: [docs/guides/install.md, scripts/ci/doc_steps.py, scripts/ci/test_doc_steps.py, .github/workflows/install-from-docs.yml]
+    paths: [README.md, docs/guides/install.md, docs/guides/quickstart.md, scripts/ci/doc_steps.py, scripts/ci/test_doc_steps.py, .github/workflows/install-from-docs.yml]
 permissions:
   contents: read
 concurrency:
@@ -23,7 +28,7 @@ concurrency:
 jobs:
   install:
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 100
     steps:
       # Only the guide and its runner come from the checkout; the install uses release assets.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -31,8 +36,23 @@ jobs:
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         with: {cosign-release: v3.1.7}
       - run: python3 -m unittest -v scripts/ci/test_doc_steps.py
+      - name: the guides install the latest published release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          latest="$(gh api "repos/$REPO/releases/latest" --jq .tag_name)"
+          documented="v$(sed -n 's/^VERSION=//p' docs/guides/install.md | head -n 1)"
+          echo "latest release $latest, install guide $documented"
+          test "$latest" = "$documented"
       - name: follow docs/guides/install.md
         run: python3 scripts/ci/doc_steps.py run docs/guides/install.md --workdir "$RUNNER_TEMP/install"
+      # The install guide verified the image signature and that the version tag is the signed image;
+      # the README and the quick start guide then run that release exactly as written.
+      - name: follow the README quick start
+        run: python3 scripts/ci/doc_steps.py run README.md --workdir "$RUNNER_TEMP/readme"
+      - name: follow docs/guides/quickstart.md
+        run: python3 scripts/ci/doc_steps.py run docs/guides/quickstart.md --workdir "$RUNNER_TEMP/quickstart"
       - name: diagnostics
         if: failure()
         run: |
@@ -41,4 +61,5 @@ jobs:
       - name: clean up
         if: always()
         run: |
-          cd "$RUNNER_TEMP/install"/RolloutLab-*/deploy/compose 2>/dev/null && docker compose down -v || true
+          (cd "$RUNNER_TEMP/install"/RolloutLab-*/deploy/compose 2>/dev/null && docker compose down -v) || true
+          docker volume rm rolloutlab-quickstart || true
