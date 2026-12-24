@@ -50,6 +50,8 @@ var envDocs = func() map[string]envDoc {
 		"ROLLOUTLAB_MAX_SOURCE_TREE_BYTES":        {data, "268435456 (256 MiB)", "Analysis cap per source tree; a positive integer."},
 		"ROLLOUTLAB_MAX_SOURCE_RELEASE_BYTES":     {data, "134217728 (128 MiB)", "Analysed source bytes of one release; a positive integer."},
 		"ROLLOUTLAB_MAX_QUEUED_PER_PROJECT":       {data, "20", "Campaigns of one project that may wait for a worker, 1 to 500; beyond it submissions get HTTP 429 `RESOURCE_LIMIT`."},
+		"ROLLOUTLAB_MAX_QUEUED_GLOBAL":            {data, "200", "Campaigns of all projects together that may wait for a worker, 1 to 10000; beyond it every submission is shed with HTTP 503 `RESOURCE_LIMIT` (scope server) and Retry-After (Helm `loadShedding.maxQueuedGlobal`)."},
+		"ROLLOUTLAB_MAX_INFLIGHT_REQUESTS":        {srv, "256", "Requests one API process serves at the same time, 1 to 65536 (API, /mcp, webhooks); beyond it a request gets HTTP 503 `RESOURCE_LIMIT` (reason server_busy) with Retry-After at once. /healthz and event streams are exempt (Helm `loadShedding.maxInFlightRequests`)."},
 		"ROLLOUTLAB_NO_LAB":                       {lab, "", "`1`: model-only, never use a container runtime (same as `--no-lab`); campaigns end `MODEL_ONLY` at best."},
 		"ROLLOUTLAB_LAB_MODE":                     {lab, "docker", "Lab runtime: `docker` (the local Docker engine) or `kube` (the worker pod's own cluster)."},
 		"ROLLOUTLAB_LAB_RUNTIME":                  {lab, "", "Installed runtime-adapter plugin for this worker, `name@version/kind@sha256:<digest>`. Exclusive with ROLLOUTLAB_LAB_MODE=kube. Empty: DOCKER_HOST."},
