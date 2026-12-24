@@ -8,7 +8,7 @@ Workers claimed queued campaigns oldest first, so one noisy project could starve
 project could queue without bound; operators had no metrics or alerts for the queue, leases,
 budgets or artifact integrity. RL-NFR-08 asks for 20 small admitted jobs on a documented cluster
 with a fair queue, overload that returns the budget status, measured and not promised; RL-FR-34
-asks for operational alerts (Master 13). PR #30 later recorded the fairness measurement on the
+asks for operational alerts (technical specification §13, private). PR #30 later recorded the fairness measurement on the
 Compose install and on the kind cluster.
 
 ## Requirements

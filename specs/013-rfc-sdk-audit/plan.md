@@ -1,6 +1,7 @@
 # Plan — 013 RFCs, SDK/OpenAPI conformance, MCP App, audit scope
 
-1. `docs/rfcs`: RFCs 0001–0004 (deviations) and 0005 (SD-01 packet), index in `docs/rfcs/README.md`;
+1. RFCs 0001–0004 (deviations) and 0005 (SD-01 packet) with an RFC index, now kept in the internal
+   repository;
    `docs/adr/0009-operator-without-controller-runtime.md`; `internal/compiler/irreversible_test.go`
    for every clause of the rule.
 2. `internal/api/openapi.yaml` and `schemas/result/campaign-result.v1.schema.json`: document Gate,

@@ -1,7 +1,7 @@
 # Analyze
 
 - IDs used: RL-FR-35, RL-FR-11, RL-FR-12, RL-FR-16, RL-FR-17, RL-FR-19, RL-FR-34, RL-T-29, RL-NFR-10, RL-NFR-12, SD-06; all exist in
-  requirements.yaml. RL-FR-35 is changed in traceability.yaml; PR #21 also changed RL-T-29 (lost lab pods, drills).
+  the requirement index (specs/revision-manifest.json). RL-FR-35 is changed in traceability.yaml; PR #21 also changed RL-T-29 (lost lab pods, drills).
 - Every test named in tasks.md exists with that exact name and is declared under RL-FR-35, except the lost-pod and
   retry tests of T-004-24, which are declared under RL-T-29.
 - Conflict check: the Docker lab keeps its behaviour; the writable-path refactor produces the same mounts

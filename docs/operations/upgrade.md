@@ -1,7 +1,7 @@
 # Upgrades and rollback
 
 This page covers upgrading a RolloutLab install whose metadata lives in PostgreSQL (Compose, team
-and Helm profiles), and rolling back (Master §13; RL-NFR-20). The personal profile without
+and Helm profiles), and rolling back (RL-NFR-20). The personal profile without
 PostgreSQL keeps its state in `state.json`; back up the data directory before you upgrade it.
 
 ## How the metadata schema is versioned

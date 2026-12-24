@@ -57,7 +57,7 @@ readOnlyRootFilesystem: true
 capabilities: {drop: [ALL]}
 seccompProfile: {type: RuntimeDefault}
 {{- end -}}
-{{- /* Secrets from a secret manager (Master §17.3; docs/guides/secrets.md): every secret reaches the
+{{- /* Secrets from a secret manager (docs/guides/secrets.md): every secret reaches the
 pods as a mounted file named by a *_FILE variable, never as an environment value or an argument. */ -}}
 {{- define "rl.secretEnv" -}}
 {{- if .Values.secrets.signingKey.secretName }}

@@ -1,6 +1,6 @@
 # Secrets: loading, secret managers and rotation
 
-Master §17.3: secrets live in an approved secret manager, never in environment dumps, command
+Secrets live in an approved secret manager, never in environment dumps, command
 lines or logs, and they are rotated. This guide lists every secret RolloutLab reads, how to supply
 it from a file (Docker secret, Kubernetes Secret, External Secrets Operator, CSI secret store) and
 how to rotate it.

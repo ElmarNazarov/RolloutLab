@@ -61,7 +61,7 @@ bucket-scoped users. To use another S3-compatible service, set the `ROLLOUTLAB_C
 
 ### Team Compose profile with a dedicated lab host (no Docker socket)
 
-The socket mount above is acceptable only on your own workstation (Master §17.3). For a team, add
+The socket mount above is acceptable only on your own workstation (personal profile). For a team, add
 `deploy/compose/compose.labhost.yaml` on the control host (no socket, no in-process worker,
 `ROLLOUTLAB_PROFILE=team`) and run `deploy/compose/compose.labhost-worker.yaml` on a dedicated Linux
 lab host, where the worker drives the host's Docker Engine over tcp with mutual TLS (rootless Docker

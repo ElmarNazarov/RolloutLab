@@ -1,7 +1,7 @@
 # RolloutBench OSS scenarios
 
 Real schema changes from open-source projects, rehearsed at pinned upstream commits. They answer the
-stage-0 question of the specification (Master §1, §15): on a real project, does the final state pass
+stage-0 question of the specification (technical specification §1, §15, private): on a real project, does the final state pass
 while the transition breaks, and does an alternative order really pass?
 Requirements: RL-NFR-06, RL-T-08, RL-T-23 (and RL-FR-06 for the `uuid` fixture generator they needed).
 

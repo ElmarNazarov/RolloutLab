@@ -1,6 +1,6 @@
 # Team profile: labs on a dedicated lab host (no Docker socket)
 
-Master §17.3 allows the Docker socket only in the local personal profile: whoever holds the socket
+The Docker socket is allowed only in the local personal profile: whoever holds the socket
 is root on that host. In the team profile RolloutLab never mounts a socket. Labs run on a
 **dedicated Linux lab host**; the RolloutLab worker runs on that host as an ordinary container and
 drives the host's Docker Engine over **tcp with mutual TLS**. The control plane (API, web UI,

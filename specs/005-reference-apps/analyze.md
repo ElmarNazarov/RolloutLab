@@ -1,7 +1,7 @@
 # Analyze
 
 - IDs used: RL-FR-04, RL-FR-05, RL-FR-07, RL-FR-08, RL-FR-09, RL-FR-10, RL-FR-11, RL-FR-12, RL-FR-16, RL-FR-29,
-  RL-NFR-16, RL-T-07, RL-T-11, RL-T-12; all exist in requirements.yaml and traceability.yaml.
+  RL-NFR-16, RL-T-07, RL-T-11, RL-T-12; all exist in the requirement index (specs/revision-manifest.json) and traceability.yaml.
 - Every test named in tasks.md exists with that exact name and is declared in traceability (RL-FR-04, RL-FR-08,
   RL-FR-10, RL-FR-12, RL-FR-16).
 - RL-FR-16 stayed partial at the time of this analysis: Kafka was not in the lab, out-of-order delivery was not

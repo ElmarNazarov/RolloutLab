@@ -1,6 +1,6 @@
 # 005 Reference apps (RL-FR-04, RL-FR-10, RL-FR-12, RL-FR-16, RL-FR-08, RL-FR-29)
 
-The support matrix (Master §2, App row) names reference FastAPI, Go HTTP and NestJS services and
+The support matrix (technical specification §2 (private), App row) names reference FastAPI, Go HTTP and NestJS services and
 workers consuming Kafka/RabbitMQ. Until now only the FastAPI warehouse existed. This feature adds a
 Go net/http service with a RabbitMQ worker and a NestJS service with the same domain and the same
 rollout scenario, and teaches the inventory to read their sources.
@@ -65,4 +65,4 @@ rollout scenario, and teaches the inventory to read their sources.
   contract declares an encoding.
 - Resolving cross-file constants, router composition (`include_router`, NestJS `RouterModule`
   prefixes, global prefixes) or OpenAPI import; the approved contract stays the expectation.
-- gRPC (Master §2 API row).
+- gRPC (technical specification §2 (private), API row).

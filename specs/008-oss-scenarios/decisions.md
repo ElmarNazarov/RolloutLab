@@ -7,7 +7,7 @@
   still uses during the rollout; a small, non-independent sample (stated in benchmarks/oss/README.md).
 - D2: upstream is pinned by full commit SHA-1 and fetched with git only; `fetch.sh` re-hashes the commit
   objects, compares vendored files byte for byte and checks every derived statement. Nothing from upstream is
-  built or run (constitution; no execution path for foreign or bundle-supplied code). The lab runs in the
+  built or run (engineering rule in CONTRIBUTING.md; no execution path for foreign or bundle-supplied code). The lab runs in the
   isolated Docker lab (docs/adr/0002-docker-engine-lab-with-internal-networks.md).
 - D3 (reversible): instead of the full upstream applications, a shared Go `harness/` serves the upstream
   data-access statements of each revision (verbatim for miniflux, derived from the ORM model and call site for

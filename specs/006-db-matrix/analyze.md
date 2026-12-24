@@ -1,7 +1,7 @@
 # Analyze
 
 - IDs used: RL-FR-02, RL-FR-04, RL-FR-11, RL-FR-13, RL-FR-14, RL-FR-20, RL-FR-22, RL-FR-23, RL-NFR-12,
-  RL-NFR-16, RL-NFR-19, RL-FR-35, RL-T-03, SD-03, SD-05; all exist in requirements.yaml.
+  RL-NFR-16, RL-NFR-19, RL-FR-35, RL-T-03, SD-03, SD-05; all exist in the requirement index (specs/revision-manifest.json).
 - Database and migration-tool requirements: RL-FR-11 (lab database container), RL-FR-13 (migration
   phase execution, runners), RL-FR-04 (change classifier for alembic/flyway), RL-FR-20 (oracle on MySQL),
   RL-NFR-16 (compatibility matrix). RL-FR-33 (plugin adapters, Liquibase) is unchanged.

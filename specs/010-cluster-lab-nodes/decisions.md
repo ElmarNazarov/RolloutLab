@@ -11,10 +11,10 @@
   through `rolloutlab retry`, not an in-place resume of the lab.
 - D5: kube lab on the worker's cluster with the operator outside controller-runtime
   ([ADR 0009](../../docs/adr/0009-operator-without-controller-runtime.md),
-  [RFC 0004](../../docs/rfcs/0004-operator-without-controller-runtime.md)); campaign attempts
+  RFC 0004 (internal)); campaign attempts
   and leases follow
   [ADR 0003](../../docs/adr/0003-durable-campaigns-without-workflow-engine.md) and
-  [RFC 0001](../../docs/rfcs/0001-durable-campaigns-instead-of-temporal.md).
+  RFC 0001 (internal).
 - D6 (awaiting owner): a dedicated non-kind cluster for the drills needs owner-provided
   infrastructure.
 - D0 (ADR 0010): this folder uses the local Spec Kit templates

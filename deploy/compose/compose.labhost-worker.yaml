@@ -1,4 +1,4 @@
-# RolloutLab lab-host worker (team profile; Master §17.3, RL-NFR-12; docs/guides/lab-host.md).
+# RolloutLab lab-host worker (team profile; RL-NFR-12; docs/guides/lab-host.md).
 # Runs ON the dedicated lab host, next to the labs, as an ordinary container without a Docker socket:
 #
 #   # on the lab host, in a checkout or a copy of deploy/compose

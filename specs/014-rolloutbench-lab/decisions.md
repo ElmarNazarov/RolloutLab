@@ -14,4 +14,4 @@
   can still replay earlier bundles.
 - D7 (ADR 0002): lab campaigns run on the Docker engine lab with internal networks —
   docs/adr/0002-docker-engine-lab-with-internal-networks.md.
-- No RFC applies: the benchmark follows Master §12.
+- No RFC applies: the benchmark follows technical specification §12 (private).

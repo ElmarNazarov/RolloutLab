@@ -1,6 +1,6 @@
 # Support policy
 
-Requirements: RL-NFR-20; Master specification §13 (supported version matrix with EOL dates and patch policy).
+Requirements: RL-NFR-20 (supported version matrix with EOL dates and patch policy).
 
 This document states which RolloutLab releases receive fixes, which dependency versions RolloutLab is
 tested against, where those versions stand upstream, and how security fixes are delivered. The

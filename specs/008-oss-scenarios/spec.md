@@ -1,6 +1,6 @@
 # 008 Real open-source scenarios (RL-NFR-06, RL-T-08, RL-T-23, RL-FR-06)
 
-Stage 0 of the Master specification (§1, §15) asks for at least three reproducible scenarios from real
+Stage 0 of the technical specification (§1, §15, private) asks for at least three reproducible scenarios from real
 open-source projects with licenses, a comparison with the nearest analogs on the same workloads, and a
 go/no-go case where the final state passes, the transition breaks and an alternative order really
 passes. This feature adds them under `benchmarks/oss/`.

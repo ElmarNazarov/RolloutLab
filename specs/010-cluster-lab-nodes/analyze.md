@@ -4,7 +4,7 @@ This folder was backfilled after delivery from PR #21 (345301b) and PR #31 (37c7
 written before coding as SD-03 asks. PR #21 also extended specs/004-cluster-lab (scenario 9, tasks
 T-004-23 to T-004-25); this folder describes the same work as its own feature and does not replace 004.
 
-- IDs used: RL-FR-35, RL-NFR-12, RL-T-29, SD-03; all exist in requirements.yaml and traceability.yaml.
+- IDs used: RL-FR-35, RL-NFR-12, RL-T-29, SD-03; all exist in the requirement index (specs/revision-manifest.json) and traceability.yaml.
 - Coverage: scenario 1 maps to T-010-01, T-010-07 and T-010-08; scenarios 2 and 3 to T-010-02 and
   T-010-06; scenario 4 to T-010-03, T-010-04 and T-010-08; scenario 5 to T-010-05 and T-010-08;
   scenario 6 to T-010-08. Every done task names files and tests that exist.

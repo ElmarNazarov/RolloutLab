@@ -1,6 +1,6 @@
 # Analyze
 
-- IDs used: RL-FR-27, RL-FR-04, RL-FR-10, RL-T-02, RL-NFR-19, SD-03, SD-05; all exist in requirements.yaml and traceability.yaml.
+- IDs used: RL-FR-27, RL-FR-04, RL-FR-10, RL-T-02, RL-NFR-19, SD-03, SD-05; all exist in the requirement index (specs/revision-manifest.json) and traceability.yaml.
 - Every test named in tasks.md exists with that exact name and is declared in traceability (RL-FR-27, RL-FR-04, RL-FR-10).
 - Conflict check: the tree cap was raised from 64 MiB to 256 MiB only so a maximal file fits; the release budget (128 MiB)
   bounds the total. The zip limits of §17.3 are unchanged and now also enforced by `bundle.Build`.

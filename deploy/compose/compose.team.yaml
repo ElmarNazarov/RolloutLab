@@ -1,4 +1,4 @@
-# RolloutLab team profile overlay (RL-NFR-20, RL-NFR-11; Master §13/§17): private S3-compatible CAS
+# RolloutLab team profile overlay (RL-NFR-20, RL-NFR-11): private S3-compatible CAS
 # and point-in-time recovery of the metadata PostgreSQL. Use it on top of compose.yaml:
 #
 #   scripts/compose-init.sh --team

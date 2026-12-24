@@ -1,8 +1,9 @@
 # Requirement traceability matrix (SD-02, SD-07, SD-09, SD-12): ID -> feature -> task -> test -> PR -> release.
-# Checked by `just spec-check` (scripts/spec/check.py): every ID of requirements.yaml appears once,
+# Checked by `just spec-check` (scripts/spec/check.py): every requirement ID of the public index
+# specs/revision-manifest.json (generated from the private technical specification) appears once,
 # artifact paths exist, tests are named `path::test` and declared in that file (exact name), links
 # resolve. Items containing commas or brackets are double-quoted.
-# status (Master §16.3 lifecycle):
+# status (lifecycle of technical specification §16.3):
 #   planned      required, no specification or code yet (lists its gaps)
 #   specified    specification written (feature spec.md), not ready for coding (lists its gaps)
 #   ready        spec/decisions/plan/checklist/tasks/analyze done, coding may start (lists its gaps)
@@ -557,7 +558,7 @@ entries:
     tasks: [T-011-08, T-011-09, T-011-11, T-011-13]
   SD-01:
     status: blocked
-    artifacts: [.specify/memory/constitution.md, docs/specifications/technical-specification.md, docs/rfcs/0005-sd01-irreversibility-and-enumeration-incomplete.md, docs/rfcs/0001-durable-campaigns-instead-of-temporal.md, docs/rfcs/0002-builtin-finite-solver-instead-of-z3.md, docs/rfcs/0003-minimal-web-stack.md, docs/rfcs/0004-operator-without-controller-runtime.md, docs/approvals/README.md]
+    artifacts: [specs/revision-manifest.json, specs/revision-manifest.schema.json, docs/approvals/README.md]
     gaps: ["Constitution and Master revision are drafts until the owner approves them; the Master 8.4 irreversibility rule and the enumerationIncomplete planner gap (RL-FR-07, RL-FR-26) are implementation clarifications that have not had an explicit owner review; RFC 0005 is the review packet.", "Master §6/§10/§15 still name Temporal, Z3, Tailwind/TanStack Query/React Flow/pnpm and controller-runtime; the deviations are proposed to the owner as RFCs 0001-0004 (status Proposed) and the Master is unchanged until the owner decides.", "No approval record exists in docs/approvals: the owner records the decisions on the constitution, the Master and RFCs 0001-0005 with a pull request (docs/approvals/README.md); until then spec-check warns that they await approval."]
     prs: [24]
     releases: [v0.1.1]
@@ -569,9 +570,9 @@ entries:
     tests: [scripts/spec/test_check.py::test_go_exact_name, scripts/spec/test_check.py::test_flow_list_quotes]
   SD-03:
     status: implemented
-    artifacts: [docs/adr, docs/adr/0010-local-spec-kit-templates.md, .specify/templates, specs/README.md, scripts/spec/check_features.py, scripts/spec/backfill_features.py]
+    artifacts: [docs/adr, docs/adr/0010-local-spec-kit-templates.md, specs/README.md, scripts/spec/check_features.py, scripts/spec/backfill_features.py]
     tests: [scripts/spec/test_check_features.py::test_valid_folder_passes, scripts/spec/test_check_features.py::test_missing_file_reported, scripts/spec/test_check_features.py::test_task_id_format_folder_number_and_uniqueness, scripts/spec/test_check_features.py::test_unknown_requirement_anywhere_in_folder, scripts/spec/test_check_features.py::test_done_task_files_and_tests_must_exist, scripts/spec/test_check_features.py::test_readme_must_link_every_folder, scripts/spec/test_check.py::test_feature_and_task_links, scripts/spec/test_check.py::test_invalid_links]
-    notes: "Feature folders specs/001-* to specs/017-* each have spec, decisions, plan, checklist, tasks and analyze from the local Spec Kit templates in .specify/templates (ADR 0010); tasks are T-NNN-MM rows naming requirement IDs, files, tests and the delivering PR. scripts/spec/check_features.py checks the folders; traceability entries name their features and tasks (backfilled by scripts/spec/backfill_features.py) and spec-check rejects links to folders or tasks that do not exist."
+    notes: "Feature folders specs/001-* to specs/017-* each have spec, decisions, plan, checklist, tasks and analyze from the local Spec Kit templates kept with the internal specification (ADR 0010); tasks are T-NNN-MM rows naming requirement IDs, files, tests and the delivering PR. scripts/spec/check_features.py checks the folders; traceability entries name their features and tasks (backfilled by scripts/spec/backfill_features.py) and spec-check rejects links to folders or tasks that do not exist."
     gaps: ["56 of 98 traceability entries link to a feature folder; the other 42 (mostly parts built before feature folders existed: planner, policy, campaigns, API, web UI) have none, and spec-check does not yet require one (SD-02).", "Folders 009 to 017 were backfilled from merged PRs after delivery, and 001-008 were written alongside the code, so readiness before coding (Master §16.3) was not enforced as a gate.", "Master §16.3 contracts, test-plan and acceptance documents per feature are folded into spec, tasks and analyze; ADR 0010 (local Spec Kit templates instead of the pinned GitHub Spec Kit tool) awaits the owner's confirmation under SD-01."]
     features: [001-bundle-hardening, 004-cluster-lab]
     tasks: [T-001-11, T-004-26]
@@ -585,7 +586,7 @@ entries:
     tasks: [T-013-05, T-013-06, T-013-07]
   SD-05:
     status: verified
-    artifacts: [AGENTS.md]
+    artifacts: [CONTRIBUTING.md]
     tests: [internal/rehearsal/recovery_test.go::TestRecoveryErrorClassification, internal/inventory/inventory_test.go::TestHostileHealthPathRejected, internal/campaign/integrity_test.go::TestDecideUnknownRecoveryBlocks]
     review: Positive, negative, missing-information and denial cases are present for planner, policy, oracle and recovery.
   SD-06:
@@ -593,9 +594,9 @@ entries:
     artifacts: [.github/pull_request_template.md]
   SD-07:
     status: implemented
-    artifacts: [scripts/spec/check.py, scripts/spec/test_check.py, scripts/spec/requirements.txt, scripts/spec/Dockerfile, docs/approvals/approval.schema.json, docs/approvals/README.md, .github/workflows/ci.yml, justfile]
-    tests: [scripts/spec/test_check.py::test_go_exact_name, scripts/spec/test_check.py::test_invalid, scripts/spec/test_check.py::test_full_meta_validation, scripts/spec/test_check.py::test_missing_jsonschema_is_a_clear_error, scripts/spec/test_check.py::test_stale_and_version, scripts/spec/test_check.py::test_stale_directory_and_missing_engine, scripts/spec/test_check.py::test_stale_evidence_listed_as_warning, scripts/spec/test_check.py::test_approved_document_then_changed, scripts/spec/test_check.py::test_accepted_entry_needs_matching_record, scripts/spec/test_check.py::test_rfc_marked_accepted_needs_record, scripts/spec/test_check.py::test_commit_revision, scripts/spec/test_check.py::test_no_records_warns_only, scripts/spec/test_check.py::test_unknown_status_rejected, scripts/spec/test_check.py::test_invalid_links]
-    notes: "spec-check detects missing artifacts and tests, unmapped and orphan IDs, invalid lifecycle statuses and links, schemas invalid against the full Draft 2020-12 meta-schema (jsonschema 4.26.0, hash-pinned), unapproved changes (an approved document or accepted entry whose digest no longer matches its approval record), and stale evidence: benchmark results older than their producers fail; any other evidence file named here whose producing script or harness changed later is listed as a warning."
+    artifacts: [scripts/spec/check.py, scripts/spec/test_check.py, scripts/spec/extract_requirements.py, scripts/spec/requirements.txt, scripts/spec/Dockerfile, specs/revision-manifest.json, specs/revision-manifest.schema.json, docs/approvals/approval.schema.json, docs/approvals/README.md, .github/workflows/ci.yml, justfile]
+    tests: [scripts/spec/test_check.py::test_go_exact_name, scripts/spec/test_check.py::test_invalid, scripts/spec/test_check.py::test_full_meta_validation, scripts/spec/test_check.py::test_missing_jsonschema_is_a_clear_error, scripts/spec/test_check.py::test_stale_and_version, scripts/spec/test_check.py::test_stale_directory_and_missing_engine, scripts/spec/test_check.py::test_stale_evidence_listed_as_warning, scripts/spec/test_check.py::test_approved_document_then_changed, scripts/spec/test_check.py::test_accepted_entry_needs_matching_record, scripts/spec/test_check.py::test_rfc_marked_accepted_needs_record, scripts/spec/test_check.py::test_commit_revision, scripts/spec/test_check.py::test_no_records_warns_only, scripts/spec/test_check.py::test_unknown_status_rejected, scripts/spec/test_check.py::test_invalid_links, scripts/spec/test_check.py::test_manifest_records_ids_digests_and_statuses_without_text, scripts/spec/test_check.py::test_stale_requirements_and_manifest, scripts/spec/test_check.py::test_main_with_and_without_internal, scripts/spec/test_check.py::test_approvals_verified_from_the_manifest_without_internal]
+    notes: "spec-check detects missing artifacts and tests, unmapped and orphan IDs, invalid lifecycle statuses and links, schemas invalid against the full Draft 2020-12 meta-schema (jsonschema 4.26.0, hash-pinned), unapproved changes (an approved document or accepted entry whose digest no longer matches its approval record), and stale evidence: benchmark results older than their producers fail; any other evidence file named here whose producing script or harness changed later is listed as a warning. The internal specification documents (Master, requirements.yaml, constitution, RFCs) are read from RL_INTERNAL_DIR (default .internal, a clone of the private repository); without them the gate works from the public specs/revision-manifest.json and prints SKIPPED for the freshness check that needs their text, never a pass."
     gaps: ["The gate checks approval records for schema and content digest, not the approver's identity: that rests on the record's pull request being authored by the approver under branch protection; optional detached signatures are not verified.", "Stale evidence other than the benchmark results is a warning, with producers found by reference (scripts and harness code naming the file, plus a known list); dependency (Cargo.lock) or toolchain changes are not detected.", "Semantic review of a change stays a human task (SD-08)."]
     prs: [10, 17, 34]
     releases: [v0.1.0, v0.1.1]
@@ -605,22 +606,22 @@ entries:
   SD-09:
     status: implemented
     artifacts: [docs/specifications/traceability.yaml, scripts/spec/check.py, docs/approvals/README.md]
-    tests: [scripts/spec/test_check.py::test_accepted_entry_needs_matching_record, scripts/spec/test_check.py::test_verified_needs_tests_and_no_gaps]
-    notes: "just spec-release-check fails while any requirement is not accepted or the constitution and Master lack an approval; accepted needs a matching approval record."
+    tests: [scripts/spec/test_check.py::test_accepted_entry_needs_matching_record, scripts/spec/test_check.py::test_verified_needs_tests_and_no_gaps, scripts/spec/test_check.py::test_release_gate_fails_without_internal]
+    notes: "just spec-release-check fails while any requirement is not accepted or the constitution and Master lack an approval; accepted needs a matching approval record. The release gate fails, not skips, when the internal specification is missing."
     gaps: ["No requirement is accepted: acceptance needs the owner's (or a maintainer's) approval records in docs/approvals, and none exists.", "Implemented and blocked entries above list their open gaps; final acceptance is not claimed."]
     prs: [10, 11, 17]
     releases: [v0.1.0, v0.1.1]
   SD-10:
     status: implemented
-    artifacts: [CONTRIBUTING.md, docs/rfcs/README.md, docs/rfcs/0000-template.md]
-    notes: Deviations from the Master are proposed as RFCs (docs/rfcs, index in README.md); all are Proposed and await the owner.
+    artifacts: [CONTRIBUTING.md, specs/revision-manifest.json]
+    notes: "Deviations from the technical specification are proposed as RFCs, kept with the internal specification in the private repository; their status and digest are public in specs/revision-manifest.json (all Proposed, awaiting the owner). A behaviour change not covered by a requirement starts as a GitHub issue (CONTRIBUTING.md)."
     prs: [24]
     releases: [v0.1.1]
     features: [013-rfc-sdk-audit]
     tasks: [T-013-03, T-013-04]
   SD-11:
     status: implemented
-    artifacts: [AGENTS.md]
+    artifacts: [CONTRIBUTING.md]
     review: "Remote pushes, pull requests and releases happen only under the owner's authority: the repository is public on GitHub and release v0.1.0 was published under owner authority (RL-FR-36). Agents work in the repository only and never send secrets."
     prs: [12, 18]
     releases: [v0.1.0, v0.1.1]

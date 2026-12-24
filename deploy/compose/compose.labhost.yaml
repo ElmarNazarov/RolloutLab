@@ -1,4 +1,4 @@
-# RolloutLab team profile with a dedicated lab host (Master §17.3, RL-NFR-12, RL-NFR-20;
+# RolloutLab team profile with a dedicated lab host (RL-NFR-12, RL-NFR-20;
 # docs/guides/lab-host.md). Control host, on top of compose.yaml and compose.team.yaml:
 #
 #   ROLLOUTLAB_CONTROL_ADDR=10.0.0.10 docker compose -f deploy/compose/compose.yaml \

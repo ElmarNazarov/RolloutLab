@@ -31,8 +31,8 @@ third-party upstream sources vendored for benchmarks (`benchmarks/oss/*/_upstrea
 ## Threat model
 
 [threat-model.md](threat-model.md) lists assets, attacker assumptions, the threat matrix (entry,
-mitigation, verification ID, residual risk) and verdict-integrity rules. Master §11 is the
-project-specific safety and failure matrix; `SECURITY.md` is the one-page summary.
+mitigation, verification ID, residual risk) and verdict-integrity rules. The technical specification §11
+(private) is the project-specific safety and failure matrix; `SECURITY.md` is the one-page summary.
 
 ## Trust boundaries
 
@@ -46,7 +46,7 @@ project-specific safety and failure matrix; `SECURITY.md` is the one-page summar
 4. **Lab guest → evidence.** Observations are sanitized before they reach the CAS; traces are
    referenced by digest.
 5. **Imported bundle → replay.** Manifests and signatures are validated before anything runs;
-   scripts inside a bundle are never executed as shell text (AGENTS.md rule).
+   scripts inside a bundle are never executed as shell text (CONTRIBUTING.md engineering rule).
 6. **Model provider.** Off by default; when enabled, only sanitized snippets leave the host after
    opt-in; model output is schema-validated data with provenance.
 7. **MCP host → server.** Server-side project scopes on every tool and resource, opaque validated

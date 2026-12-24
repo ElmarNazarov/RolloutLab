@@ -118,7 +118,9 @@ spec-image:
 
 # Requirements/traceability/repository consistency, lifecycle and links, Draft 2020-12 schema
 # validation, approval records and unapproved changes, stale evidence (SD-02, SD-07, SD-12);
-# feature folders specs/NNN-*/ complete and linked to traceability (SD-03).
+# feature folders specs/NNN-*/ complete and linked to traceability (SD-03). The freshness of the
+# requirement index against the internal Master needs RL_INTERNAL_DIR (default .internal); without
+# it that one check prints SKIPPED, everything else runs.
 spec-check:
     python3 -m unittest -q scripts/spec/test_check.py
     python3 scripts/spec/check.py
@@ -130,7 +132,7 @@ spec-check:
 docs-reference:
     go run ./internal/docgen/gen
 
-# Requirement -> status, tests, gaps, features, tasks, PRs, releases (Master §16.4).
+# Requirement -> status, tests, gaps, features, tasks, PRs, releases (SD-02, SD-12).
 spec-trace:
     python3 scripts/spec/check.py --trace
 
@@ -138,8 +140,9 @@ spec-trace:
 spec-contract-check:
     python3 scripts/spec/check.py --contracts
 
-# Release gate (SD-09): all checks, and fails while any requirement is not accepted or the
-# constitution, the Master or a proposed RFC awaits the owner's decision.
+# Release gate (SD-09): all checks, and fails while any requirement is not accepted, the
+# constitution, the Master or a proposed RFC awaits the owner's decision, or the internal
+# specification (RL_INTERNAL_DIR, default .internal) is not available.
 spec-release-check:
     python3 scripts/spec/check.py --release
 
@@ -148,6 +151,9 @@ spec-backfill:
     python3 scripts/spec/backfill_features.py
     python3 scripts/spec/backfill_prs.py
 
+# Re-extract requirements.yaml in the internal clone (RL_INTERNAL_DIR, default .internal: a clone of
+# the private ElmarNazarov/RolloutLab-internal) and the public specs/revision-manifest.json from the
+# internal Master, constitution and RFCs. Commit each file in its own repository.
 spec-extract:
     python3 scripts/spec/extract_requirements.py
 

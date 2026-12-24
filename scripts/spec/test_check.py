@@ -4,6 +4,8 @@ Needs the pinned jsonschema of scripts/spec/requirements.txt (the rl-spec image 
 
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import os
 import shutil
@@ -16,11 +18,15 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import check  # noqa: E402
+import extract_requirements  # noqa: E402
 
 # Tests build temporary repositories: a GIT_DIR/GIT_WORK_TREE pointing at the real checkout (as in
 # the containerised spec run of a worktree) would make git answer for the wrong repository.
 for _var in ("GIT_DIR", "GIT_WORK_TREE"):
     os.environ.pop(_var, None)
+# Tests build their own internal documents (fixtures in temporary directories): a real internal
+# clone named by RL_INTERNAL_DIR must not leak into them.
+os.environ.pop(check.INTERNAL_ENV, None)
 
 
 class TestDeclared(unittest.TestCase):
@@ -297,12 +303,14 @@ class TestApprovals(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = TempRoot()
         self.root = self._tmp.__enter__()
-        (self.root / ".specify" / "memory").mkdir(parents=True)
-        (self.root / ".specify" / "memory" / "constitution.md").write_text("# Constitution\n", encoding="utf-8")
-        (self.root / "docs" / "specifications").mkdir(parents=True)
-        (self.root / "docs" / "specifications" / "technical-specification.md").write_text("# Master\n", encoding="utf-8")
-        (self.root / "docs" / "rfcs").mkdir(parents=True)
-        (self.root / "docs" / "rfcs" / "0001-x.md").write_text("# RFC\n\n- Status: Proposed\n", encoding="utf-8")
+        # The internal documents live in <root>/.internal (the default RL_INTERNAL_DIR).
+        self.internal = self.root / ".internal"
+        (self.internal / ".specify" / "memory").mkdir(parents=True)
+        (self.internal / ".specify" / "memory" / "constitution.md").write_text("# Constitution\n", encoding="utf-8")
+        (self.internal / "docs" / "specifications").mkdir(parents=True)
+        (self.internal / "docs" / "specifications" / "technical-specification.md").write_text("# Master\n", encoding="utf-8")
+        (self.internal / "docs" / "rfcs").mkdir(parents=True)
+        (self.internal / "docs" / "rfcs" / "0001-x.md").write_text("# RFC\n\n- Status: Proposed\n", encoding="utf-8")
         (self.root / "docs" / "approvals").mkdir(parents=True)
         shutil.copy(SCHEMA, self.root / "docs" / "approvals" / "approval.schema.json")
         self.tr = {"RL-FR-01": {"status": "verified", "tests": ["a::b"]}}
@@ -334,13 +342,13 @@ class TestApprovals(unittest.TestCase):
         errs, warns = self.run_check()
         self.assertEqual(errs, [])
         self.assertEqual(len(warns), 2)  # master still awaiting, RFC proposed
-        (self.root / ".specify" / "memory" / "constitution.md").write_text("# Constitution\nchanged\n", encoding="utf-8")
+        (self.internal / ".specify" / "memory" / "constitution.md").write_text("# Constitution\nchanged\n", encoding="utf-8")
         errs, _ = self.run_check()
         self.assertTrue(any("unapproved change" in e and "constitution" in e for e in errs), errs)
 
     def test_line_endings_do_not_change_the_digest(self) -> None:
         digest = check.current_digest("master", self.tr)
-        (self.root / "docs" / "specifications" / "technical-specification.md").write_bytes(b"# Master\r\n")
+        (self.internal / "docs" / "specifications" / "technical-specification.md").write_bytes(b"# Master\r\n")
         self.assertEqual(check.current_digest("master", self.tr), digest)
 
     def test_rejected_and_owner_only(self) -> None:
@@ -367,7 +375,7 @@ class TestApprovals(unittest.TestCase):
         self.assertNotEqual(d, check.entry_digest({"status": "accepted", "tests": ["a::c"]}))
 
     def test_rfc_marked_accepted_needs_record(self) -> None:
-        (self.root / "docs" / "rfcs" / "0001-x.md").write_text("# RFC\n\n- Status: Accepted\n", encoding="utf-8")
+        (self.internal / "docs" / "rfcs" / "0001-x.md").write_text("# RFC\n\n- Status: Accepted\n", encoding="utf-8")
         errs, _ = self.run_check()
         self.assertTrue(any("rfc-0001" in e for e in errs), errs)
         self.record("APR-0001", "rfc-0001", check.current_digest("rfc-0001", self.tr))
@@ -402,12 +410,13 @@ class TestApprovals(unittest.TestCase):
         _, errs = check.load_approvals()
         self.assertTrue(any("exactly one subject" in e for e in errs), errs)
 
-    # A commit revision approves the subject's content at that commit.
+    # A commit revision approves the subject's content at that commit; a document's commit is found
+    # in the internal clone's history.
     def test_commit_revision(self) -> None:
         env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
         with mock.patch.dict(os.environ, env, clear=True):
             def git(*a: str) -> str:
-                return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *a], cwd=self.root,
+                return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *a], cwd=self.internal,
                                       capture_output=True, text=True, check=True).stdout
             try:
                 git("init", "-q")
@@ -420,12 +429,234 @@ class TestApprovals(unittest.TestCase):
             errs, warns = self.run_check()
             self.assertEqual(errs, [])
             self.assertFalse([w for w in warns if "awaiting approval" in w], warns)
-            (self.root / "docs" / "specifications" / "technical-specification.md").write_text("# Master v2\n", encoding="utf-8")
+            (self.internal / "docs" / "specifications" / "technical-specification.md").write_text("# Master v2\n", encoding="utf-8")
             errs, _ = self.run_check()
             self.assertTrue(any("master" in e and "unapproved change" in e for e in errs), errs)
             self.record("APR-0001", "master", "commit:" + "0" * 40)
             errs, _ = self.run_check()
             self.assertTrue(any("cannot verify" in e for e in errs), errs)
+
+
+SCHEMAS_DIR = Path(__file__).resolve().parents[2]
+
+
+class InternalRepo:
+    """A temporary repository with internal documents in <root>/.internal and the public files the
+    gate reads (traceability, revision manifest, schemas); check.ROOT points at it."""
+
+    MASTER = ("# Master\n\n## 4. Functions\n\n| RL-FR-01 | Login | deny across projects |\n\n"
+              "- SD-07: gate\n- SD-09: release\n- SD-12: audit\n")
+
+    def __enter__(self) -> "InternalRepo":
+        self._tmp = TempRoot()
+        self.root = self._tmp.__enter__()
+        self.internal = self.root / ".internal"
+        self.write(self.internal / check.MASTER_REL, self.MASTER)
+        self.write(self.internal / ".specify" / "memory" / "constitution.md", "# Constitution\n")
+        self.write(self.internal / "docs" / "rfcs" / "0000-template.md", "# RFC 0000\n\n- Status: draft\n")
+        self.write(self.internal / "docs" / "rfcs" / "0001-x.md", "# RFC 1\n\n- Status: Proposed\n")
+        self.write(self.root / "Cargo.toml", '[workspace.package]\nversion = "0.1.0"\n')
+        self.write(self.root / "t_test.go", "package t\n\nfunc TestLogin(t *testing.T) {}\n")
+        self.write(self.root / "docs" / "specifications" / "traceability.yaml",
+                   "version: 1\nentries:\n  RL-FR-01:\n    status: verified\n    tests: [t_test.go::TestLogin]\n"
+                   + "".join(f"  {s}:\n    status: verified\n    tests: [t_test.go::TestLogin]\n    review: x\n" for s in ("SD-07", "SD-09", "SD-12")))
+        for rel in ("docs/approvals/approval.schema.json", check.MANIFEST_SCHEMA):
+            (self.root / rel).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(SCHEMAS_DIR / rel, self.root / rel)
+        self.extract()
+        self._evidence = mock.patch.object(check, "EVIDENCE", {})
+        self._evidence.start()
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self._evidence.stop()
+        self._tmp.__exit__()
+
+    @staticmethod
+    def write(p: Path, text: str) -> None:
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(text, encoding="utf-8")
+
+    def extract(self) -> dict[str, int]:
+        return extract_requirements.write_all(self.root, self.internal)
+
+    def record(self, rid: str, subject: str, revision: str, role: str = "owner") -> None:
+        self.write(self.root / "docs" / "approvals" / f"{rid}.yaml",
+                   f"id: {rid}\nsubject: [{subject}]\nrevision: {revision}\napprover: owner-login\n"
+                   f"role: {role}\ndecision: approved\ndate: 2026-12-24\n")
+
+    def main(self, *argv: str) -> tuple[int, str, str]:
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = check.main(list(argv))
+        return rc, out.getvalue(), err.getvalue()
+
+
+SKIP_LINE = ("SKIPPED: requirements freshness against the Master (internal specification not available: "
+             "set RL_INTERNAL_DIR or clone ElmarNazarov/RolloutLab-internal into .internal)")
+
+
+class TestInternalDocuments(unittest.TestCase):
+    # SD-07, SD-09, SD-12: the internal documents come from RL_INTERNAL_DIR (default .internal); the
+    # public revision manifest stands in for them; the check that needs their text is SKIPPED, never a
+    # pass, and the release gate fails without them.
+    def test_internal_dir_default_and_env(self) -> None:
+        with TempRoot() as root:
+            self.assertEqual(check.internal_dir(), root / ".internal")
+            self.assertFalse(check.internal_available())
+            with tempfile.TemporaryDirectory() as other:
+                InternalRepo.write(Path(other) / check.MASTER_REL, "# Master\n")
+                with mock.patch.dict(os.environ, {check.INTERNAL_ENV: other}):
+                    self.assertEqual(check.internal_dir(), Path(other).resolve())
+                    self.assertTrue(check.internal_available())
+
+    def test_manifest_records_ids_digests_and_statuses_without_text(self) -> None:
+        with InternalRepo() as repo:
+            self.assertEqual(repo.extract(), {"RL-FR": 1, "RL-NFR": 0, "RL-T": 0, "SD": 3})
+            manifest, errs = check.load_manifest()
+            self.assertEqual(errs, [])
+            assert manifest is not None
+            self.assertEqual(manifest["requirements"], ["RL-FR-01", "SD-07", "SD-09", "SD-12"])
+            docs = manifest["documents"]
+            self.assertEqual(sorted(docs), ["constitution", "master", "rfc-0001"])
+            self.assertEqual(docs["rfc-0001"]["status"], "Proposed")
+            self.assertEqual(docs["master"]["digest"], check.text_digest(InternalRepo.MASTER.encode()))
+            text = (repo.root / check.MANIFEST).read_text(encoding="utf-8")
+            self.assertNotIn("Login", text)
+            self.assertNotIn("deny across projects", text)
+            self.assertEqual(check.check_freshness(repo.internal, manifest), [])
+
+    def test_line_endings_do_not_make_the_manifest_stale(self) -> None:
+        with InternalRepo() as repo:
+            p = repo.internal / check.MASTER_REL
+            p.write_bytes(p.read_bytes().replace(b"\n", b"\r\n"))
+            manifest, _ = check.load_manifest()
+            self.assertEqual(check.check_freshness(repo.internal, manifest), [])
+
+    def test_stale_requirements_and_manifest(self) -> None:
+        with InternalRepo() as repo:
+            InternalRepo.write(repo.internal / check.MASTER_REL, InternalRepo.MASTER + "| RL-FR-02 | Next | x |\n")
+            manifest, _ = check.load_manifest()
+            errs = check.check_freshness(repo.internal, manifest)
+            self.assertTrue(any("requirements.yaml is stale" in e for e in errs), errs)
+            self.assertTrue(any("master" in e and "digest" in e for e in errs), errs)
+            repo.extract()
+            manifest, _ = check.load_manifest()
+            self.assertEqual(check.check_freshness(repo.internal, manifest), [])
+            InternalRepo.write(repo.internal / "docs" / "rfcs" / "0001-x.md", "# RFC 1\n\n- Status: Rejected\n")
+            InternalRepo.write(repo.internal / "docs" / "rfcs" / "0002-y.md", "# RFC 2\n\n- Status: Proposed\n")
+            errs = check.check_freshness(repo.internal, manifest)
+            self.assertTrue(any("rfc-0001 digest, status changed" in e for e in errs), errs)
+            self.assertTrue(any("rfc-0002" in e and "not recorded" in e for e in errs), errs)
+
+    def test_invalid_manifest_is_an_error(self) -> None:
+        with InternalRepo() as repo:
+            p = repo.root / check.MANIFEST
+            doc = json.loads(p.read_text(encoding="utf-8"))
+            doc["documents"]["master"]["digest"] = "sha256:abc"
+            doc["requirements"].append("RL-XX-01")
+            p.write_text(json.dumps(doc), encoding="utf-8")
+            manifest, errs = check.load_manifest()
+            self.assertIsNone(manifest)
+            self.assertEqual(len(errs), 2, errs)
+            p.unlink()
+            _, errs = check.load_manifest()
+            self.assertTrue(errs and "missing" in errs[0], errs)
+
+    def test_approvals_verified_from_the_manifest_without_internal(self) -> None:
+        with InternalRepo() as repo:
+            tr = check.parse_traceability((repo.root / "docs/specifications/traceability.yaml").read_text(encoding="utf-8"))
+            repo.record("APR-0001", "constitution", check.current_digest("constitution", tr) or "")
+            repo.record("APR-0002", "rfc-0001", check.current_digest("rfc-0001", tr) or "")
+            shutil.rmtree(repo.internal)
+            self.assertFalse(check.internal_available())
+            recs, errs = check.load_approvals()
+            a_errs, warns = check.check_approvals(recs, tr)
+            self.assertEqual(errs + a_errs, [])
+            self.assertEqual([w for w in warns if "awaiting approval" in w and "master" in w].__len__(), 1, warns)
+            # A changed public record is an unapproved change too.
+            p = repo.root / check.MANIFEST
+            doc = json.loads(p.read_text(encoding="utf-8"))
+            doc["documents"]["rfc-0001"]["digest"] = "sha256:" + "0" * 64
+            p.write_text(json.dumps(doc), encoding="utf-8")
+            a_errs, _ = check.check_approvals(recs, tr)
+            self.assertTrue(any("rfc-0001" in e and "unapproved change" in e for e in a_errs), a_errs)
+
+    def test_document_commit_revision_is_skipped_without_internal(self) -> None:
+        with InternalRepo() as repo:
+            repo.record("APR-0001", "master", "commit:" + "1" * 40)
+            shutil.rmtree(repo.internal)
+            tr = check.parse_traceability((repo.root / "docs/specifications/traceability.yaml").read_text(encoding="utf-8"))
+            recs, _ = check.load_approvals()
+            skips: list[str] = []
+            a_errs, _ = check.check_approvals(recs, tr, skips=skips)
+            self.assertEqual(a_errs, [])
+            self.assertTrue(skips and "master" in skips[0], skips)
+
+    def test_main_with_and_without_internal(self) -> None:
+        with InternalRepo() as repo:
+            rc, out, err = repo.main()
+            self.assertEqual(rc, 0, err)
+            self.assertNotIn("SKIPPED", out + err)
+            shutil.rmtree(repo.internal)
+            rc, out, err = repo.main()
+            self.assertEqual(rc, 0, err)
+            self.assertIn("spec-check: " + SKIP_LINE, out)
+            self.assertIn("1 check(s) SKIPPED", out)
+            self.assertNotIn("FRESH", out)
+
+    def test_named_internal_dir_must_exist(self) -> None:
+        with InternalRepo() as repo:
+            with mock.patch.dict(os.environ, {check.INTERNAL_ENV: str(repo.root / "missing")}):
+                rc, _, err = repo.main()
+            self.assertEqual(rc, 1)
+            self.assertIn("RL_INTERNAL_DIR=", err)
+
+    def test_stale_manifest_fails_with_internal(self) -> None:
+        with InternalRepo() as repo:
+            InternalRepo.write(repo.internal / ".specify" / "memory" / "constitution.md", "# Constitution v2\n")
+            rc, _, err = repo.main()
+            self.assertEqual(rc, 1)
+            self.assertIn("revision-manifest.json is stale: constitution digest changed", err)
+
+    def test_release_gate_fails_without_internal(self) -> None:
+        with InternalRepo() as repo:
+            tr_path = repo.root / "docs" / "specifications" / "traceability.yaml"
+            tr_path.write_text(tr_path.read_text(encoding="utf-8").replace("verified", "accepted"), encoding="utf-8")
+            InternalRepo.write(repo.internal / "docs" / "rfcs" / "0001-x.md", "# RFC 1\n\n- Status: Accepted\n")
+            repo.extract()
+            tr = check.parse_traceability(tr_path.read_text(encoding="utf-8"))
+            subjects = ["constitution", "master", "rfc-0001", *tr]
+            for n, s in enumerate(subjects, 1):
+                rev = check.entry_digest(tr[s]) if s in tr else check.current_digest(s, tr) or ""
+                repo.record(f"APR-{n:04d}", s, rev, role="maintainer" if s in tr else "owner")
+            rc, out, err = repo.main("--release")
+            self.assertEqual(rc, 0, err)
+            shutil.rmtree(repo.internal)
+            rc, out, err = repo.main("--release")
+            self.assertEqual(rc, 1)
+            self.assertIn("release: requirements freshness against the Master needs the internal specification", err)
+            self.assertNotIn("SKIPPED", out)
+            rc, out, _ = repo.main()
+            self.assertEqual(rc, 0)
+            self.assertIn(SKIP_LINE, out)
+
+    def test_digest_reads_the_manifest_without_internal(self) -> None:
+        with InternalRepo() as repo:
+            rc, with_internal, _ = repo.main("--digest", "master")
+            self.assertEqual(rc, 0)
+            shutil.rmtree(repo.internal)
+            rc, without, err = repo.main("--digest", "master")
+            self.assertEqual(rc, 0)
+            self.assertEqual(with_internal, without)
+            self.assertIn("read from specs/revision-manifest.json", err)
+
+    def test_extract_needs_internal(self) -> None:
+        with TempRoot():
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                self.assertEqual(extract_requirements.main([]), 1)
+            self.assertIn("internal specification not available", err.getvalue())
 
 
 class TestEvidenceWarnings(unittest.TestCase):

@@ -24,6 +24,8 @@ test-results/
 *.tsbuildinfo
 # runtime state
 /.rolloutlab/
+# local clone of the private internal specification repository (RL_INTERNAL_DIR default)
+/.internal/
 # RolloutBench lab harness state (signing key, CAS, bundles) and model-only dry runs
 /benchmarks/results/lab/.state/
 /benchmarks/results/lab-model-dryrun/

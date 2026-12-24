@@ -9,7 +9,7 @@
   `benchmarks/results/lab/rolloutbench-lab-v1.json`): 74/74 campaigns as expected; false
   `TESTED_PASS` 0; holdout alternatives found and lab-confirmed 9/9 (target 0.70); replay identical
   73/74 (target 0.95; 74/74 on the earlier 0.1.0 catalogue); the one mismatch was the IR
-  nondeterminism fixed in PR #29 (folder 017). Master's ">= 60 campaigns" is met by count (74).
+  nondeterminism fixed in PR #29 (folder 017). The technical specification's ">= 60 campaigns" is met by count (74).
 - Not independent, stated plainly:
   - "The families and bases were chosen by the RolloutLab authors; this is not an independent
     benchmark." (`benchmarks/lab/README.md`).
@@ -22,7 +22,7 @@
 - Other gaps (from `benchmarks/lab/README.md` and traceability): "Event and cache breaks remain
   contract-level only (model-detected, not lab-observable)"; gRPC/OpenAPI field changes are not in
   v1; the model-on arm is NOT_RUN (no model configured).
-- Conflicts: none with the constitution; NOT_RUN and weak verdicts are never counted as a pass.
+- Conflicts: none with the constitution (private); NOT_RUN and weak verdicts are never counted as a pass.
 - Open assumptions: the holdout commitment in `benchmarks/lab/README.md` (sha256:cf9b8db7…) differs
   from the one in `benchmarks/lab/manifest.json` and the results summary (sha256:56b69dac…), which
   belong to the 0.1.1 catalogue (input digests changed with the example dependency upgrades, PR #25);

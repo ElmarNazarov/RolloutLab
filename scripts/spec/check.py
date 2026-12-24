@@ -1,9 +1,19 @@
 #!/usr/bin/env python3
 """Spec gate (SD-02, SD-07, SD-09, SD-12): requirements <-> traceability <-> repository consistency.
 
+The Master specification, the extracted requirement texts (requirements.yaml), the constitution and
+the RFCs are internal documents kept in a private repository. The gate reads them from RL_INTERNAL_DIR
+(default <repo>/.internal, a local clone of ElmarNazarov/RolloutLab-internal with the same relative
+paths). Without them it works from the public record specs/revision-manifest.json (requirement IDs,
+document digests, RFC statuses; no specification text) and reports the one check that needs the
+private text as SKIPPED - never as a pass; --release fails instead.
+
 Checks
-  * requirements.yaml is fresh (master_sha256 matches the Master specification);
-  * every requirement ID appears exactly once in traceability.yaml, and nothing else does;
+  * internal documents present: requirements.yaml is fresh (master_sha256 matches the Master) and
+    specs/revision-manifest.json matches the Master, the constitution, the RFCs and requirements.yaml
+    (otherwise SKIPPED; a failure under --release);
+  * the revision manifest validates against specs/revision-manifest.schema.json;
+  * every requirement ID of the manifest appears exactly once in traceability.yaml, and nothing else does;
   * lifecycle (Master §16.3): status is one of planned, specified, ready, implemented, verified,
     accepted, blocked; verified needs tests; verified and accepted carry no gaps; planned,
     specified, ready and blocked list their gaps; accepted needs an approval record whose revision
@@ -20,7 +30,8 @@ Checks
     Draft 2020-12 meta-schema (full validation with the pinned jsonschema package, formats
     included), has no unknown keyword or empty enum, and every $ref resolves;
   * approvals (SD-07, SD-12): approval records validate against docs/approvals/approval.schema.json;
-    an approved document (constitution, Master, RFCs marked Accepted/Approved, accepted entries)
+    document digests and RFC statuses come from the internal files when present, else from the
+    revision manifest; an approved document (constitution, Master, RFCs marked Accepted/Approved, accepted entries)
     whose current digest no longer matches its latest approval is an unapproved change (failure);
     a document with no record is reported as awaiting approval (warning);
   * stale evidence: recorded benchmark results are not older than the source that produces them
@@ -30,8 +41,8 @@ Checks
 
 Modes: default (all checks), --trace (print ID, status, features, tasks, tests, PRs, releases),
 --contracts (schema checks only), --release (all checks, and fail while any requirement is not
-accepted or the constitution/Master are not approved), --digest SUBJECT (print the revision an
-approval record of SUBJECT must carry).
+accepted, the constitution/Master are not approved or the internal documents are missing),
+--digest SUBJECT (print the revision an approval record of SUBJECT must carry).
 Exit code 0 when clean (warnings allowed), 1 otherwise. Needs the jsonschema package pinned in
 scripts/spec/requirements.txt.
 """
@@ -42,6 +53,7 @@ import argparse
 import functools
 import hashlib
 import json
+import os
 import re
 import subprocess
 import sys
@@ -59,6 +71,17 @@ except ImportError:  # pragma: no cover - exercised by test_missing_jsonschema_i
 ROOT = Path(__file__).resolve().parents[2]
 SPEC = ROOT / "docs" / "specifications"
 APPROVALS = "docs/approvals"
+# Public record of the internal documents (requirement IDs, digests, RFC statuses; no text).
+MANIFEST = "specs/revision-manifest.json"
+MANIFEST_SCHEMA = "specs/revision-manifest.schema.json"
+# Paths inside the internal directory (the same as they were in this repository).
+MASTER_REL = "docs/specifications/technical-specification.md"
+REQUIREMENTS_REL = "docs/specifications/requirements.yaml"
+RFCS_REL = "docs/rfcs"
+INTERNAL_ENV = "RL_INTERNAL_DIR"
+INTERNAL_HINT = ("internal specification not available: set RL_INTERNAL_DIR or clone "
+                 "ElmarNazarov/RolloutLab-internal into .internal")
+FRESHNESS = "requirements freshness against the Master"
 ID_RE = re.compile(r"\b(RL-(?:FR|NFR|T)-\d{2}|SD-\d{2})\b")
 # Master §16.3 lifecycle.
 STATUSES = ("planned", "specified", "ready", "implemented", "verified", "accepted", "blocked")
@@ -293,13 +316,31 @@ def git_tags() -> set[str] | None:
 
 # --- approvals (SD-07, SD-12) --------------------------------------------------------------------
 
-DOCUMENTS = {"constitution": ".specify/memory/constitution.md", "master": "docs/specifications/technical-specification.md"}
-APPROVED_RFC = re.compile(r"^- Status:\s*(Accepted|Approved)\b", re.M)
-PROPOSED_RFC = re.compile(r"^- Status:\s*Proposed\b", re.M)
+DOCUMENTS = {"constitution": ".specify/memory/constitution.md", "master": MASTER_REL}
+RFC_STATUS = re.compile(r"^- Status:\s*([A-Za-z]+)", re.M)
+
+
+# --- internal documents and the public revision manifest -----------------------------------------
+
+
+def internal_dir(root: Path | None = None) -> Path:
+    """Directory holding the internal documents: RL_INTERNAL_DIR, else <repo>/.internal."""
+    env = os.environ.get(INTERNAL_ENV, "").strip()
+    return Path(env).expanduser().resolve() if env else (root or ROOT) / ".internal"
+
+
+def internal_available(root: Path | None = None) -> bool:
+    return (internal_dir(root) / MASTER_REL).is_file()
+
+
+def raw_sha256(data: bytes) -> str:
+    """master_sha256 of requirements.yaml: hex sha256 with line endings normalised to LF."""
+    return hashlib.sha256(data.replace(b"\r\n", b"\n")).hexdigest()
 
 
 def rfc_files(root: Path | None = None) -> dict[str, Path]:
-    base = (root or ROOT) / "docs" / "rfcs"
+    """RFC files of the internal directory (rfc-NNNN -> path); 0000 is the template."""
+    base = internal_dir(root) / RFCS_REL
     out = {}
     for p in sorted(base.glob("[0-9][0-9][0-9][0-9]-*.md")) if base.is_dir() else []:
         if p.name[:4] != "0000":
@@ -308,15 +349,118 @@ def rfc_files(root: Path | None = None) -> dict[str, Path]:
 
 
 def subject_path(subject: str, root: Path | None = None) -> Path | None:
-    root = root or ROOT
     if subject in DOCUMENTS:
-        return root / DOCUMENTS[subject]
+        return internal_dir(root) / DOCUMENTS[subject]
     return rfc_files(root).get(subject)
 
 
 def text_digest(data: bytes) -> str:
     """sha256 of a text document with line endings normalised (checkouts with CRLF stay equal)."""
     return "sha256:" + hashlib.sha256(data.replace(b"\r\n", b"\n")).hexdigest()
+
+
+def internal_documents(internal: Path) -> dict[str, dict[str, str]]:
+    """Subject -> {path, digest[, sha256 | status]} computed from the internal files."""
+    docs: dict[str, dict[str, str]] = {}
+    for s, rel in DOCUMENTS.items():
+        p = internal / rel
+        if p.is_file():
+            data = p.read_bytes()
+            docs[s] = {"path": rel, "digest": text_digest(data)}
+            if s == "master":
+                docs[s]["sha256"] = raw_sha256(data)
+    base = internal / RFCS_REL
+    for p in sorted(base.glob("[0-9][0-9][0-9][0-9]-*.md")) if base.is_dir() else []:
+        if p.name[:4] == "0000":
+            continue
+        data = p.read_bytes()
+        m = RFC_STATUS.search(data.decode("utf-8"))
+        docs[f"rfc-{p.name[:4]}"] = {"path": f"{RFCS_REL}/{p.name}", "status": m.group(1) if m else "",
+                                     "digest": text_digest(data)}
+    return docs
+
+
+def build_manifest(internal: Path, ids: list[str]) -> dict[str, object]:
+    """The public revision manifest for the internal documents and the requirement IDs."""
+    return {
+        "$schema": "./revision-manifest.schema.json",
+        "about": ("Public record of the internal specification documents (kept in a private repository): "
+                  "requirement IDs, document digests and RFC statuses, no specification text. Generated by "
+                  "scripts/spec/extract_requirements.py; checked by scripts/spec/check.py."),
+        "version": 1,
+        "documents": internal_documents(internal),
+        "requirements": list(ids),
+    }
+
+
+def render_manifest(manifest: dict[str, object]) -> str:
+    return json.dumps(manifest, indent=2, ensure_ascii=False) + "\n"
+
+
+def load_manifest(root: Path | None = None) -> tuple[dict[str, object] | None, list[str]]:
+    """The revision manifest, validated against its schema (None and errors when unusable)."""
+    root = root or ROOT
+    p = root / MANIFEST
+    if not p.is_file():
+        return None, [f"{MANIFEST} is missing: generate it with scripts/spec/extract_requirements.py"]
+    try:
+        doc = json.loads(p.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        return None, [f"{MANIFEST}: invalid JSON: {exc}"]
+    if jsonschema is None:
+        return None, [f"{MANIFEST}: {MISSING_JSONSCHEMA}"]
+    schema = json.loads((root / MANIFEST_SCHEMA).read_text(encoding="utf-8"))
+    validator = jsonschema.Draft202012Validator(schema, format_checker=jsonschema.Draft202012Validator.FORMAT_CHECKER)
+    errs = [f"{MANIFEST}: /{'/'.join(map(str, e.absolute_path))}: {e.message}"
+            for e in sorted(validator.iter_errors(doc), key=lambda x: list(x.absolute_path))]
+    if errs:
+        return None, errs
+    ids = doc["requirements"]
+    if len(ids) != len(set(ids)):
+        return None, [f"{MANIFEST}: duplicate requirement IDs"]
+    return doc, []
+
+
+def check_freshness(internal: Path, manifest: dict[str, object] | None) -> list[str]:
+    """requirements.yaml and the revision manifest against the internal documents."""
+    errs: list[str] = []
+    req = internal / REQUIREMENTS_REL
+    if not req.is_file():
+        return [f"{REQUIREMENTS_REL} is missing in {internal}: run scripts/spec/extract_requirements.py"]
+    sha, ids = parse_requirements(req.read_text(encoding="utf-8"))
+    if raw_sha256((internal / MASTER_REL).read_bytes()) != sha:
+        errs.append("requirements.yaml is stale: re-run scripts/spec/extract_requirements.py")
+    if len(ids) != len(set(ids)):
+        errs.append("duplicate IDs in requirements.yaml")
+    if manifest is None:
+        return errs
+    want = build_manifest(internal, ids)
+    stale = f"{MANIFEST} is stale"
+    fix = "re-run scripts/spec/extract_requirements.py"
+    if manifest["requirements"] != want["requirements"]:
+        errs.append(f"{stale}: requirement IDs differ from requirements.yaml; {fix}")
+    have_docs = manifest["documents"]
+    want_docs = want["documents"]
+    assert isinstance(have_docs, dict) and isinstance(want_docs, dict)
+    for s in sorted(set(have_docs) | set(want_docs)):
+        if s not in want_docs:
+            errs.append(f"{stale}: {s} is not an internal document; {fix}")
+        elif s not in have_docs:
+            errs.append(f"{stale}: {s} ({want_docs[s]['path']}) is not recorded; {fix}")
+        elif have_docs[s] != want_docs[s]:
+            fields = sorted(k for k in set(have_docs[s]) | set(want_docs[s]) if have_docs[s].get(k) != want_docs[s].get(k))
+            errs.append(f"{stale}: {s} {', '.join(fields)} changed; {fix}")
+    return errs
+
+
+def documents(root: Path | None = None) -> dict[str, dict[str, str]]:
+    """Subject -> record of the internal documents: from the files when they are present, else from
+    the public revision manifest (empty when neither is usable)."""
+    if internal_available(root):
+        return internal_documents(internal_dir(root))
+    manifest, _ = load_manifest(root)
+    docs = manifest["documents"] if manifest else {}
+    return docs if isinstance(docs, dict) else {}
 
 
 def entry_digest(e: dict[str, object]) -> str:
@@ -329,22 +473,32 @@ def entry_digest(e: dict[str, object]) -> str:
 def current_digest(subject: str, tr: dict[str, dict[str, object]], root: Path | None = None) -> str | None:
     if ID_RE.fullmatch(subject):
         return entry_digest(tr[subject]) if subject in tr else None
-    p = subject_path(subject, root)
-    return text_digest(p.read_bytes()) if p and p.is_file() else None
+    d = documents(root).get(subject)
+    return d["digest"] if d else None
 
 
-def digest_at_commit(subject: str, commit: str) -> str | None:
-    """Digest of subject as it was at commit (None when git cannot show it)."""
+def digest_at_commit(subject: str, commit: str, root: Path | None = None) -> str | None:
+    """Digest of subject as it was at commit (None when git cannot show it). Documents are looked up
+    in this repository's history (before they moved out) and then in the internal clone's history."""
+    root = root or ROOT
     if ID_RE.fullmatch(subject):
         out = git("show", f"{commit}:docs/specifications/traceability.yaml")
         if out is None:
             return None
         old = parse_traceability(out)
         return entry_digest(old[subject]) if subject in old else None
-    p = subject_path(subject)
-    if p is None:
+    d = documents(root).get(subject)
+    if d is None:
         return None
-    out = git("show", f"{commit}:{p.relative_to(ROOT).as_posix()}")
+    out = git("show", f"{commit}:{d['path']}")
+    internal = internal_dir(root)
+    if out is None and (internal / ".git").exists():
+        env = {k: v for k, v in os.environ.items() if k not in ("GIT_DIR", "GIT_WORK_TREE")}
+        try:
+            out = subprocess.run(["git", "show", f"{commit}:{d['path']}"], cwd=internal, env=env,
+                                 capture_output=True, text=True, check=True).stdout
+        except (OSError, subprocess.CalledProcessError):
+            out = None
     return None if out is None else text_digest(out.encode())
 
 
@@ -412,12 +566,17 @@ def load_approvals(root: Path | None = None) -> tuple[list[dict[str, object]], l
 
 
 def check_approvals(recs: list[dict[str, object]], tr: dict[str, dict[str, object]],
-                    root: Path | None = None) -> tuple[list[str], list[str]]:
-    """Unapproved changes are errors; documents never approved are warnings (awaiting approval)."""
+                    root: Path | None = None, skips: list[str] | None = None) -> tuple[list[str], list[str]]:
+    """Unapproved changes are errors; documents never approved are warnings (awaiting approval).
+    Document digests and RFC statuses come from documents(): the internal files, else the revision
+    manifest. A commit revision of a document that only the internal history could verify is added
+    to skips (when given) instead of failing while the internal documents are absent."""
     root = root or ROOT
     errs: list[str] = []
     warns: list[str] = []
-    rfcs = rfc_files(root)
+    docs = documents(root)
+    rfcs = {s: d for s, d in docs.items() if s.startswith("rfc-")}
+    have_internal = internal_available(root)
     by_subject: dict[str, list[dict[str, object]]] = {}
     for r in recs:
         for s in as_list(r["subject"]):
@@ -443,7 +602,7 @@ def check_approvals(recs: list[dict[str, object]], tr: dict[str, dict[str, objec
         cur = current_digest(s, tr, root)
         if rev.startswith("sha256:"):
             return cur == rev
-        old = digest_at_commit(s, rev.split(":", 1)[1])
+        old = digest_at_commit(s, rev.split(":", 1)[1], root)
         return None if old is None else old == cur
 
     def verdict(s: str, must: bool, label: str) -> None:
@@ -455,20 +614,26 @@ def check_approvals(recs: list[dict[str, object]], tr: dict[str, dict[str, objec
             (errs if must else warns).append(f"{label}: latest decision {r['__file__']} is {r['decision']}")
             return
         ok = matches(s, r)
-        if ok is None:
+        if ok is None and skips is not None and not have_internal and not ID_RE.fullmatch(s):
+            skips.append(f"{label}: approval {r['__file__']} at {r['revision']}")
+        elif ok is None:
             errs.append(f"{label}: cannot verify {r['__file__']}: revision {r['revision']} is not in the git history")
         elif not ok:
             errs.append(f"{label}: unapproved change - the current content no longer matches {r['__file__']} "
                         f"(revision {r['revision']}); the owner must record a new approval")
 
     for s in DOCUMENTS:
+        if s not in docs:
+            errs.append(f"{s} ({DOCUMENTS[s]}): no digest in the internal documents or in {MANIFEST}")
+            continue
         verdict(s, False, f"{s} ({DOCUMENTS[s]})")
-    for s, p in rfcs.items():
-        text = p.read_text(encoding="utf-8")
-        label = f"{s} ({p.relative_to(root).as_posix()})"
-        if APPROVED_RFC.search(text) or s in by_subject:
-            verdict(s, bool(APPROVED_RFC.search(text)), label)
-        elif PROPOSED_RFC.search(text):
+    for s, d in rfcs.items():
+        status = d.get("status", "")
+        label = f"{s} ({d['path']})"
+        approved = status in ("Accepted", "Approved")
+        if approved or s in by_subject:
+            verdict(s, approved, label)
+        elif status == "Proposed":
             warns.append(f"{label}: proposed, awaiting the owner's decision")
     for rid, e in tr.items():
         if e.get("status") == "accepted" or rid in by_subject:
@@ -557,7 +722,7 @@ def meta_check(doc: object, registry: object | None = None) -> list[str]:
 
 def schema_files(root: Path | None = None) -> list[Path]:
     root = root or ROOT
-    extra = [root / APPROVALS / "approval.schema.json"]
+    extra = [root / APPROVALS / "approval.schema.json", root / MANIFEST_SCHEMA]
     return sorted((root / "schemas").glob("*/*.json")) + [p for p in extra if p.is_file()]
 
 
@@ -789,9 +954,11 @@ def main(argv: list[str] | None = None) -> int:
         print(f"spec-contract-check: {'FAILED' if errors else 'OK'} - {n} schemas (Draft 2020-12 meta validation)",
               file=sys.stderr if errors else sys.stdout)
         return 1 if errors else 0
-    req_text = (SPEC / "requirements.yaml").read_text(encoding="utf-8")
-    sha, ids = parse_requirements(req_text)
-    tr_text = (SPEC / "traceability.yaml").read_text(encoding="utf-8")
+    manifest, m_errs = load_manifest()
+    errors.extend(m_errs)
+    ids = [str(i) for i in manifest["requirements"]] if manifest else []  # type: ignore[union-attr]
+    spec = ROOT / "docs" / "specifications"
+    tr_text = (spec / "traceability.yaml").read_text(encoding="utf-8")
     tr = parse_traceability(tr_text)
     errors.extend(check_quoting(tr_text))
     if args.digest:
@@ -800,13 +967,18 @@ def main(argv: list[str] | None = None) -> int:
             print(f"spec-check: unknown subject {args.digest!r} (constitution, master, rfc-NNNN or a requirement ID)",
                   file=sys.stderr)
             return 1
+        if not ID_RE.fullmatch(args.digest) and not internal_available():
+            print(f"spec-check: note: digest read from {MANIFEST} ({INTERNAL_HINT})", file=sys.stderr)
         print(d)
         return 0
-    master = SPEC / "technical-specification.md"
-    if hashlib.sha256(master.read_bytes()).hexdigest() != sha:
-        errors.append("requirements.yaml is stale: re-run scripts/spec/extract_requirements.py")
-    if len(ids) != len(set(ids)):
-        errors.append("duplicate IDs in requirements.yaml")
+    skipped: list[str] = []
+    internal = internal_dir()
+    if internal_available():
+        errors.extend(check_freshness(internal, manifest))
+    elif os.environ.get(INTERNAL_ENV, "").strip():
+        errors.append(f"{INTERNAL_ENV}={internal} does not contain {MASTER_REL}")
+    else:
+        skipped.append(FRESHNESS)
     known = set(ids)
 
     if "__duplicates__" in tr:
@@ -853,11 +1025,13 @@ def main(argv: list[str] | None = None) -> int:
 
     recs, rec_errs = load_approvals()
     errors.extend(rec_errs)
-    a_errs, a_warns = check_approvals(recs, tr)
+    approval_skips: list[str] = []
+    a_errs, a_warns = check_approvals(recs, tr, skips=approval_skips)
+    skipped.extend(f"approval digest check of {s}" for s in approval_skips)
     errors.extend(a_errs)
     warnings.extend(a_warns)
 
-    skip = {SPEC / "requirements.yaml", SPEC / "technical-specification.md", SPEC / "traceability.yaml"}
+    skip = {spec / "requirements.yaml", spec / "technical-specification.md", spec / "traceability.yaml", ROOT / MANIFEST}
     for f in tracked_files():
         if f in skip or not f.is_file() or f.suffix in {".png", ".zip", ".ico", ".lock"} or f.name == "package-lock.json":
             continue
@@ -881,18 +1055,23 @@ def main(argv: list[str] | None = None) -> int:
             if st != "accepted":
                 errors.append(f"{rid}: {st} - a release requires every requirement accepted (SD-09)")
         errors.extend(f"release: {w}" for w in a_warns)
+        errors.extend(f"release: {s} needs the internal specification ({INTERNAL_HINT})" for s in skipped)
+        skipped = []
 
     total = len(ids)
     summary = ", ".join(f"{k}={counts[k]}" for k in sorted(counts, key=lambda s: STATUSES.index(s) if s in STATUSES else 99))
     for w in warnings:
         print("spec-check: warning:", w, file=sys.stderr)
+    for s in skipped:
+        print(f"spec-check: SKIPPED: {s} ({INTERNAL_HINT})")
+    skip_note = f", {len(skipped)} check(s) SKIPPED" if skipped else ""
     if errors:
         for e in errors:
             print("spec-check:", e, file=sys.stderr)
-        print(f"spec-check: FAILED with {len(errors)} problem(s), {len(warnings)} warning(s); {total} requirements ({summary})",
+        print(f"spec-check: FAILED with {len(errors)} problem(s), {len(warnings)} warning(s){skip_note}; {total} requirements ({summary})",
               file=sys.stderr)
         return 1
-    print(f"spec-check: OK - {total} requirements traced ({summary}); {len(warnings)} warning(s)")
+    print(f"spec-check: OK - {total} requirements traced ({summary}); {len(warnings)} warning(s){skip_note}")
     return 0
 
 

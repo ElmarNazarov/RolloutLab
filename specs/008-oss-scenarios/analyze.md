@@ -3,7 +3,7 @@
 <!-- decisions.md, plan.md, checklist.md and this file were written after delivery (PR #16, PR #26); spec.md
      and the first tasks were written with PR #16. -->
 
-- IDs used: RL-NFR-06, RL-T-08, RL-T-23, RL-FR-06, SD-01; all exist in requirements.yaml and traceability.yaml.
+- IDs used: RL-NFR-06, RL-T-08, RL-T-23, RL-FR-06, SD-01; all exist in the requirement index (specs/revision-manifest.json) and traceability.yaml.
 - Coverage: spec scenarios 1-2 map to T-008-02, 3 to T-008-03, 4 to T-008-04 and T-008-06, 5 to T-008-05,
   6 to T-008-01; every done task names files and tests that exist.
 - Results: TestDockerOSSUmamiGoNoGo records the go/no-go (upstream umami order `OBSERVED_UNSAFE`, planner
