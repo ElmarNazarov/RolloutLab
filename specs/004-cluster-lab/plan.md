@@ -15,6 +15,8 @@
 7. Docs (deployment, compatibility, SECURITY) and traceability RL-FR-35.
 8. `cmd/labproxy` mode stall/forward; `releases.Lock` volumes and `release pin` (`DockerRuntime.PinImage`);
    `ContainerDecl.ImageVolumes`; kind fault rehearsal overlay `deploy/kind/rehearsal-faults`.
+9. Added by PR #21 (010-cluster-lab-nodes): `internal/lab/labnodes.go` (dedicated lab nodes, lost lab pods),
+   `rolloutlab retry`, multi-node kind (`deploy/kind/kind-config.yaml`) with node-loss and restore drills.
 
 Failure model: configuration error -> start-up error; pod start failure -> lab error (never pass);
 infrastructure not ready -> INCONCLUSIVE; unsupported fault -> UNSUPPORTED; foreign or live

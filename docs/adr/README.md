@@ -14,3 +14,4 @@ by the implementer; the owner's approval is tracked under SD-01.
 | [0007](0007-unprivileged-network-delay-proxy.md) | Unprivileged network delay proxy instead of tc/netem |
 | [0008](0008-kafka-avro-and-memcached-lab-clients.md) | Kafka, Avro and Memcached clients in the lab driver |
 | [0009](0009-operator-without-controller-runtime.md) | Kubernetes operator without controller-runtime |
+| [0010](0010-local-spec-kit-templates.md) | Spec Kit folder conventions with local versioned templates |

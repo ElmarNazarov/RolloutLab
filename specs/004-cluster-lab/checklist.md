@@ -8,6 +8,8 @@
 - [x] Helm kube profile renders; refuses missing or open API egress CIDRs (helm template, local).
 - [x] Kind tests compile and skip without `ROLLOUTLAB_TEST_KIND=1`.
 - [x] Kind tests and `scripts/dev/kind-e2e.sh` green in CI job `kind-e2e` (CI run 50897021034).
-- [x] Traceability RL-FR-35 updated; status stays partial until the end-to-end run is green.
+- [x] Traceability RL-FR-35 updated; status stays partial (gaps: noexec lab volumes, no dedicated non-kind cluster) although the end-to-end run is green.
 - [x] Stall and VOLUME additions are test-first (proxy, kube runtime, rehearsal, releases); kind tests compile and skip.
 - [x] Kind fault tests and the fault rehearsal green in `kind-e2e` (CI run 50917809106).
+- [x] Dedicated lab nodes, node loss and restore drills on multi-node kind green in `kind-e2e` (CI run 51106270368; 010-cluster-lab-nodes).
+- [ ] Lab run and drills on a dedicated (non-kind) cluster (T-004-27).

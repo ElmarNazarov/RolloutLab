@@ -6,3 +6,6 @@
   rule holds for every container. `delay` changes meaning (latency instead of pause); pause stays as `stall`.
 - Open assumptions: Docker embedded DNS resolves container names and aliases per connection (the proxy
   dials the target's container name on every accepted connection).
+- Later changes: the Docker tests TestDockerDelayProxyLatency and TestDockerWorkerInterrupt run in the ci.yml
+  lab tests step; the proxy gained mode stall/forward for the Kubernetes lab (004-cluster-lab, PR #14), the
+  Docker lab keeps pausing for `stall`. tc/netem stays a non-goal (ADR 0007).

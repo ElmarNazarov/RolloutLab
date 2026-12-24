@@ -4,6 +4,19 @@ All notable changes are recorded here. The project follows semantic versioning f
 
 ## [Unreleased]
 
+### Added
+- SDD feature folders (SD-03): every folder `specs/001-*` to `specs/017-*` has spec, decisions,
+  plan, checklist, tasks and analyze; tasks are `T-NNN-MM` rows with requirement IDs, files, tests
+  and the delivering PR. Folders 009 to 017 (reference-host bench, cluster lab nodes, team profile
+  operations, observability and fairness, RFCs/SDK/audit, RolloutBench lab, release supply chain,
+  coverage, IR determinism) are backfilled from the merged pull requests and say so.
+- Local Spec Kit templates in `.specify/templates/` and ADR 0010 (Spec Kit folder conventions, no
+  network tool in the pipeline).
+- `scripts/spec/check_features.py` with unit tests, run by `just spec-check` and the CI `spec`
+  job: six files per folder, unique well-formed task IDs, requirement IDs present in
+  traceability.yaml, done tasks naming files and tests that exist, every folder indexed in
+  `specs/README.md`.
+
 ## [0.1.1] - 2026-12-22
 
 ### Security

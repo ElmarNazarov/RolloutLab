@@ -388,8 +388,10 @@ entries:
     tests: [scripts/spec/test_check.py::test_go_exact_name, scripts/spec/test_check.py::test_flow_list_quotes]
   SD-03:
     status: partial
-    artifacts: [docs/adr]
-    gaps: [Per-feature spec/clarify/plan/tasks documents were not produced; design decisions are recorded as ADRs.]
+    artifacts: [docs/adr, docs/adr/0010-local-spec-kit-templates.md, .specify/templates, specs/README.md, scripts/spec/check_features.py]
+    tests: [scripts/spec/test_check_features.py::test_valid_folder_passes, scripts/spec/test_check_features.py::test_missing_file_reported, scripts/spec/test_check_features.py::test_task_id_format_folder_number_and_uniqueness, scripts/spec/test_check_features.py::test_unknown_requirement_anywhere_in_folder, scripts/spec/test_check_features.py::test_done_task_files_and_tests_must_exist, scripts/spec/test_check_features.py::test_readme_must_link_every_folder]
+    notes: "Feature folders specs/001-* to specs/017-* each have spec, decisions, plan, checklist, tasks and analyze from the local Spec Kit templates in .specify/templates (ADR 0010); tasks are T-NNN-MM rows naming requirement IDs, files, tests and the delivering PR. scripts/spec/check_features.py runs in just spec-check and the CI spec job."
+    gaps: ["Folders 009 to 017 were backfilled from merged PRs after delivery, not written before coding as SD-03 requires.", "Traceability entries do not yet name their feature folder or task IDs; the feature to requirement link is checked only from the folder side.", "Master §16.3 contracts, test-plan and acceptance documents per feature are folded into spec, tasks and analyze; ADR 0010 awaits the owner's confirmation under SD-01."]
   SD-04:
     status: implemented
     artifacts: [schemas/embed.go, internal/releases/validate.go, internal/api/openapi.yaml, schemas/result/campaign-result.v1.schema.json]

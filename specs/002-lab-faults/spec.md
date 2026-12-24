@@ -42,4 +42,5 @@
 
 - tc/netem packet shaping (needs NET_ADMIN on guests, ADR 0007); UDP latency; packet loss or bandwidth limits.
 - Latency on undeclared ports of a proxied target (reachable only by container name while proxied).
-- Fault injection in Kubernetes labs (RL-FR-35).
+- Fault injection in Kubernetes labs (RL-FR-35). Delay and stall on the kube lab were added later by
+  feature 004-cluster-lab (PR #6, PR #14): delay through a proxy pod, stall as mode `proxy-stall` of that proxy.
