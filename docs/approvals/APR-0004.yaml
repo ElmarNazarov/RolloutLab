@@ -1,0 +1,8 @@
+id: APR-0004
+subject: [rfc-0002]
+revision: sha256:d85a85ae9f0ca54ea2f8979813f81afca2c95aa33e9e888e84d7902229c368e0
+approver: ElmarNazarov
+role: owner
+decision: approved
+date: 2026-12-25
+notes: "RFC 0002 accepted: built-in finite solver instead of Z3."

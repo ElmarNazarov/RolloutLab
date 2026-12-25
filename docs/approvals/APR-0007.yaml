@@ -1,0 +1,8 @@
+id: APR-0007
+subject: [rfc-0005]
+revision: sha256:9cd6cc4f293da41716429a9a26ce3b4d92db041bffd1d11e127c74ba1cce08bc
+approver: ElmarNazarov
+role: owner
+decision: approved
+date: 2026-12-25
+notes: "RFC 0005 accepted, both items: the Master 8.4 irreversibility rule and the enumerationIncomplete planner gap."

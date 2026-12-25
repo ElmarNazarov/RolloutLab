@@ -1,0 +1,8 @@
+id: APR-0005
+subject: [rfc-0003]
+revision: sha256:ff39e382bc379c55c33e95f554f39669ceef752de5936cebc16f7dfc778a8587
+approver: ElmarNazarov
+role: owner
+decision: approved
+date: 2026-12-25
+notes: "RFC 0003 accepted: minimal web stack."

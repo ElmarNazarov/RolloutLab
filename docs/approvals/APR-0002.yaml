@@ -1,0 +1,8 @@
+id: APR-0002
+subject: [master]
+revision: sha256:b22d9f17d8fa464b61caa9e017559c96817141ccb82eafd75f24bee4955f736f
+approver: ElmarNazarov
+role: owner
+decision: approved
+date: 2026-12-25
+notes: "Technical specification (Master) approved by the owner at this revision; the deviations in RFCs 0001-0005 are accepted alongside it."

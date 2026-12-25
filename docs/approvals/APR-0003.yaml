@@ -1,0 +1,8 @@
+id: APR-0003
+subject: [rfc-0001]
+revision: sha256:91792525b6e1024af0087cf81ad26a41274047630b919c0b214f8c883149d845
+approver: ElmarNazarov
+role: owner
+decision: approved
+date: 2026-12-25
+notes: "RFC 0001 accepted: durable campaigns instead of Temporal."
