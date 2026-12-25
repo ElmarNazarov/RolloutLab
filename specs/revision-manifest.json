@@ -5,7 +5,7 @@
   "documents": {
     "constitution": {
       "path": ".specify/memory/constitution.md",
-      "digest": "sha256:758475b30127479281f61fdfcb97bf2594e1fa9d456999fda2ed500d9b73a985"
+      "digest": "sha256:ad12596fac734f02f8407b49c87e56f8cd9ac77e6418080fa70fc12fdf5f7766"
     },
     "master": {
       "path": "docs/specifications/technical-specification.md",
@@ -14,28 +14,28 @@
     },
     "rfc-0001": {
       "path": "docs/rfcs/0001-durable-campaigns-instead-of-temporal.md",
-      "status": "Proposed",
-      "digest": "sha256:77c58d61e21abbaea39fd9ad76ea2d3748563d7481958dd2eda4470e13629f08"
+      "status": "Accepted",
+      "digest": "sha256:91792525b6e1024af0087cf81ad26a41274047630b919c0b214f8c883149d845"
     },
     "rfc-0002": {
       "path": "docs/rfcs/0002-builtin-finite-solver-instead-of-z3.md",
-      "status": "Proposed",
-      "digest": "sha256:dae66c4688021c6b167f24e132c13a71642b4d1872c7b54d1fe10ed098ef1c8d"
+      "status": "Accepted",
+      "digest": "sha256:d85a85ae9f0ca54ea2f8979813f81afca2c95aa33e9e888e84d7902229c368e0"
     },
     "rfc-0003": {
       "path": "docs/rfcs/0003-minimal-web-stack.md",
-      "status": "Proposed",
-      "digest": "sha256:534705ac7111f7c7637e7c0b6c6a664de0c5db89147303de93e96ba0618dca87"
+      "status": "Accepted",
+      "digest": "sha256:ff39e382bc379c55c33e95f554f39669ceef752de5936cebc16f7dfc778a8587"
     },
     "rfc-0004": {
       "path": "docs/rfcs/0004-operator-without-controller-runtime.md",
-      "status": "Proposed",
-      "digest": "sha256:44601e6f98ac6a3cd03dee7d62051cdc7e861781b784184f9efa4b4ea0925296"
+      "status": "Accepted",
+      "digest": "sha256:dcf5d31f62b3e26f4660cbe2381cce18f1afab9612d8fa7225cda253e1ef5b09"
     },
     "rfc-0005": {
       "path": "docs/rfcs/0005-sd01-irreversibility-and-enumeration-incomplete.md",
-      "status": "Proposed",
-      "digest": "sha256:cb37c1b1b7577ae428622cfe9268685b3dfa18d79b80e1d545fa78d4110dcbaa"
+      "status": "Accepted",
+      "digest": "sha256:9cd6cc4f293da41716429a9a26ce3b4d92db041bffd1d11e127c74ba1cce08bc"
     }
   },
   "requirements": [

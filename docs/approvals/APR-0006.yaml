@@ -1,0 +1,8 @@
+id: APR-0006
+subject: [rfc-0004]
+revision: sha256:dcf5d31f62b3e26f4660cbe2381cce18f1afab9612d8fa7225cda253e1ef5b09
+approver: ElmarNazarov
+role: owner
+decision: approved
+date: 2026-12-25
+notes: "RFC 0004 accepted: operator without controller-runtime."
